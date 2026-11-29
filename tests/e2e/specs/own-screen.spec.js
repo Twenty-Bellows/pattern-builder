@@ -92,7 +92,9 @@ test.describe( 'Pattern Builder’s own screen, beside the Site Editor’s Patte
 			'aria-selected',
 			'true'
 		);
-		await expect( page.getByText( /Connected as E2E Account/ ) ).toBeVisible();
+		await expect(
+			page.getByText( /Connected as E2E Account/ )
+		).toBeVisible();
 		await expect(
 			page.getByRole( 'button', { name: /Personal/ } )
 		).toBeVisible();

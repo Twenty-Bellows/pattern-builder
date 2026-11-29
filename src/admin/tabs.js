@@ -48,11 +48,11 @@ export function browseTabs( hasSiteEditorPatterns ) {
  *
  * An address naming a tab this WordPress does not show, or none there is, opens Theme.
  *
- * @param {Object}                 options           Options.
- * @param {Array<{key: string}>}   options.tabs      The tabs, from `browseTabs()`.
- * @param {string|null|undefined}  options.requested The address's `tab`, if it has one.
- * @param {boolean}                options.connected Whether this user is connected to the
- *                                                   cloud.
+ * @param {Object}                options           Options.
+ * @param {Array<{key: string}>}  options.tabs      The tabs, from `browseTabs()`.
+ * @param {string|null|undefined} options.requested The address's `tab`, if it has one.
+ * @param {boolean}               options.connected Whether this user is connected to the
+ *                                                  cloud.
  * @return {string} A tab key.
  */
 export function initialTab( { tabs, requested, connected } ) {

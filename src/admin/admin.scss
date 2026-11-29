@@ -64,8 +64,9 @@ body.appearance_page_pattern-builder {
 	&__tabs {
 		display: flex;
 		gap: 4px;
-		flex: 1 1 auto;
-		min-width: 0;
+		// The tabs keep their width and the search gives up its own: a tab pushed
+		// under the search is a tab nobody can reach.
+		flex: 1 0 auto;
 	}
 
 	&__tab {
@@ -78,6 +79,7 @@ body.appearance_page_pattern-builder {
 		color: #1e1e1e;
 		cursor: pointer;
 		position: relative;
+		white-space: nowrap;
 
 		&:hover {
 			background: #f0f0f0;
@@ -102,7 +104,12 @@ body.appearance_page_pattern-builder {
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		flex: 0 0 auto;
+		flex: 0 1 auto;
+		min-width: 0;
+
+		.components-button {
+			flex: 0 0 auto;
+		}
 	}
 
 	&__notice {
@@ -113,6 +120,10 @@ body.appearance_page_pattern-builder {
 	&__pointer {
 		margin: 0 0 16px;
 		color: #757575;
+
+		a {
+			white-space: nowrap;
+		}
 	}
 
 	&__body {
@@ -186,7 +197,7 @@ body.appearance_page_pattern-builder {
 
 	&__search {
 		flex: 0 1 auto;
-		min-width: 150px;
+		min-width: 0;
 		max-width: 280px;
 	}
 

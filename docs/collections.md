@@ -7,7 +7,7 @@ How collections work in the plugin. The service side — definitions, tiers, dat
 A **collection** is the unit of organisation, publishing and installation on the cloud. Every uploaded pattern is in exactly one; every account has a locked private **Personal** collection; and **Pattern Builder is the only way to install anything** — a single pattern or a whole collection — for people and for agents. In the plugin that means:
 
 - **Directory tab**: collections first — the collections Twenty Bellows and partner studios publish. Open one, save one pattern or save the whole collection.
-- **Uploaded tab**: your collections, managed here and nowhere else. Upload asks which one.
+- **Uploaded tab**, which WordPress 7.2 shows first and calls **My collections** ([architecture](architecture.md#the-browse-page)): your collections, managed here and nowhere else. Upload asks which one.
 - **Installed patterns** land under a local pattern category named for the collection they came from. Installed into the theme, the theme declares that category itself, so it is still there with Pattern Builder gone.
 - **Agents** get abilities for all of it, through the connection the WordPress user made.
 

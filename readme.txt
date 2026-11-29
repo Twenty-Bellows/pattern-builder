@@ -12,13 +12,13 @@ Edit your theme's block patterns in the WordPress editor, yourself or with Claud
 
 == Description ==
 
-Pattern Builder puts a theme's pattern files and the patterns saved in the editor on one screen under Appearance, opens either kind in the WordPress editor, and writes theme patterns back to the theme's files. Nothing is mirrored into the database, so the theme in your repository is the theme on the site.
+Pattern Builder lists a theme's pattern files beside the patterns saved in the editor, opens either kind in the WordPress editor, and writes theme patterns back to the theme's files. On WordPress 7.2 that list is the Site Editor's own Patterns list; before 7.2 it is a screen under Appearance. Nothing is mirrored into the database, so the theme in your repository is the theme on the site.
 
-It also gives an AI agent a proper set of tools for the same work. Connect Claude from the Agents tab and it can read the site's design system, write patterns that use it, check them before they're saved, and read and write the theme's templates and template parts. Every operation is a tool of its own, so you can let it read freely and approve each change it makes.
+It also gives an AI agent a proper set of tools for the same work. Connect Claude from Appearance > Pattern Builder and it can read the site's design system, write patterns that use it, check them before they're saved, and read and write the theme's templates and template parts. Every operation is a tool of its own, so you can let it read freely and approve each change it makes.
 
 = Working with an agent =
 
-**Connecting is one paste.** The Agents tab checks what a connection needs, installs the MCP Adapter plugin for you when it's missing, creates a password only the agent uses, and hands you a message for Claude Code. Paste it in and Claude sets the connection up itself. Each connection is listed with when it was last used, and any of them can be revoked in one click.
+**Connecting is one paste.** The Agent tab (Agents, before WordPress 7.2) checks what a connection needs, installs the MCP Adapter plugin for you when it's missing, creates a password only the agent uses, and hands you a message for Claude Code. Paste it in and Claude sets the connection up itself. Each connection is listed with when it was last used, and any of them can be revoked in one click.
 
 **What the agent can do.** List, read, render, create and update patterns. Read the design system and add to it: color, spacing and type presets, global styles, block style variations and the layout widths. Find the images the site already has, and add images and fonts. Read, create, change and delete the theme's templates and template parts. With an account connected, upload patterns to patternbuilderwp.com and install from it through your account, without ever holding a cloud credential.
 
@@ -26,23 +26,23 @@ It also gives an AI agent a proper set of tools for the same work. Connect Claud
 
 **The skills that travel with it.** pattern-author is how a pattern gets written: the theme's own design tokens, markup that checks as valid, and sections factored out so a layout is built once and placed many times. design-reproduction is for rebuilding a design that already exists, whether a live site, a screenshot or a Figma file. Claude installs either one from your site with a single command.
 
-**No model inside.** Pattern Builder has no AI in it and sends nothing to any AI service. The tools are WordPress core's Abilities API, served over REST and, through the MCP Adapter plugin, as MCP tools, so any MCP client can connect; the Agents tab writes the message for Claude Code. The agent tools need WordPress 6.9 or later. Everything else works on 6.8.
+**No model inside.** Pattern Builder has no AI in it and sends nothing to any AI service. The tools are WordPress core's Abilities API, served over REST and, through the MCP Adapter plugin, as MCP tools, so any MCP client can connect; the Agent tab writes the message for Claude Code. The agent tools need WordPress 6.9 or later. Everything else works on 6.8.
 
 = Editing patterns yourself =
 
-**Theme and user patterns on one screen.** Theme patterns (the PHP files in your theme's patterns folder, parent theme included) and user patterns (the ones saved in the editor) are browsed together, with the same previews, search and categories, and each opens in the WordPress editor. A theme pattern is written back to its file with everything in its header: title, description, categories, keywords, block types, post types, template types, viewport width, inserter visibility and synced status.
+**Theme and user patterns in one list.** Theme patterns (the PHP files in your theme's patterns folder, parent theme included) and user patterns (the ones saved in the editor) are browsed together, and each opens in the WordPress editor. On WordPress 7.2 they are in the Site Editor's Patterns list, each labelled Theme, Site or Plugin, with its actions in the row's menu; Appearance > Pattern Builder keeps a Theme tab, which also shows the patterns that are not shown in the inserter. Before 7.2, Appearance > Pattern Builder is the list, with a tab for each kind. A theme pattern is written back to its file with everything in its header: title, description, categories, keywords, block types, post types, template types, viewport width, inserter visibility and synced status.
 
 **Synced theme patterns.** A synced pattern kept in a file is placed through the core pattern block, so inserted copies stay linked to the file and each copy can override the content you've opened up for editing. Design stays locked to the theme. Content stays editable.
 
 **Pattern Bindings.** Bind a block's value to a post type's custom fields, to Advanced Custom Fields, or to any registered binding source, picked per attribute from the fields that post type really offers. Or leave a slot for whoever places the pattern to fill in.
 
-**The patterns your plugins register.** The Plugin tab browses them beside your own. A plugin owns those, so they're read-only until you copy one into the theme, which brings its images and every pattern it's built from, and from then on it's yours to edit.
+**The patterns your plugins register.** They are listed beside your own, in the Site Editor on WordPress 7.2 and on the Plugin tab before it. A plugin owns those, so they're read-only until you copy one into the theme, which brings its images and every pattern it's built from, and from then on it's yours to edit.
 
 **Shipping the theme.** A production site that only needs to render synced theme patterns can run Synced Patterns for Themes, the free runtime, instead of this plugin. When the theme is updated, only the theme's changes arrive, and the site uses the patterns without being able to change them.
 
 = Your patterns on other sites =
 
-Everything above works without an account. If you want a pattern somewhere other than the theme it was built in, sign in to patternbuilderwp.com from Appearance > Pattern Builder. A free account keeps up to 25 patterns in a private Personal collection and installs them on any number of connected sites. The Directory tab browses the collections Twenty Bellows and partner studios publish; save one pattern or a whole collection to a site, with the design tokens it needs, as theme patterns or user patterns, images included. A page pattern travels with the patterns it references.
+Everything above works without an account. If you want a pattern somewhere other than the theme it was built in, sign in to patternbuilderwp.com from Appearance > Pattern Builder. A free account keeps up to 25 patterns in a private Personal collection and installs them on any number of connected sites. Your collections are on the My collections tab (Uploaded, before WordPress 7.2). The Directory tab browses the collections Twenty Bellows and partner studios publish; save one pattern or a whole collection to a site, with the design tokens it needs, as theme patterns or user patterns, images included. A page pattern travels with the patterns it references.
 
 Pro is a subscription on your account, $9 a month or $89 a year, not a license for the plugin. It removes the cap, adds private collections of your own, and opens the premium collections. Cancel, and what you've uploaded stays readable and installable.
 
@@ -50,7 +50,7 @@ Pro is a subscription on your account, $9 a month or $89 a year, not a license f
 
 Install it from Plugins > Add New by searching for "Pattern Builder", activate it, and open Appearance > Pattern Builder. Your theme's patterns are already there.
 
-To connect Claude, open the Agents tab on that screen. It tells you what the site still needs, if anything, and gives you the message to paste.
+To connect Claude, open the Agent tab on that screen (Agents, before WordPress 7.2). It tells you what the site still needs, if anything, and gives you the message to paste.
 
 The source is on GitHub, with build instructions in its readme: https://github.com/Twenty-Bellows/pattern-builder
 
@@ -76,7 +76,7 @@ No. Everything that happens on your site works without one. The account on patte
 
 = Which agents can connect? =
 
-The Agents tab writes a message for Claude Code, which sets the connection up itself. Any MCP client that can send an Authorization header connects the same way: the server is at /wp-json/pattern-builder/v1/mcp and the credential is a WordPress Application Password. The same abilities are reachable over plain REST, under wp-abilities/v1, with no MCP involved.
+The Agent tab writes a message for Claude Code, which sets the connection up itself. Any MCP client that can send an Authorization header connects the same way: the server is at /wp-json/pattern-builder/v1/mcp and the credential is a WordPress Application Password. The same abilities are reachable over plain REST, under wp-abilities/v1, with no MCP involved.
 
 = Does the plugin send my patterns to an AI service? =
 
@@ -103,7 +103,7 @@ Yes. Anything registered as post meta with show_in_rest is offered automatically
 1. Appearance > Pattern Builder. Theme patterns as tiles the site draws itself, with the details sidebar for the one selected.
 2. Create Pattern, in the editor's Pattern Builder sidebar. Pick the kind of pattern, and whether it is stored as a file in the theme or as a user pattern.
 3. A theme pattern open in the WordPress editor, with the Pattern Bindings panel naming the blocks whoever places it may change.
-4. The Uploaded tab. Your collections on patternbuilderwp.com, with install and edit for each pattern.
+4. The My collections tab, named Uploaded before WordPress 7.2. Your collections on patternbuilderwp.com, with install and edit for each pattern.
 5. The patterns of one collection: the pages and sections of a whole site, installed as theme patterns and yours to edit.
 
 == Changelog ==
