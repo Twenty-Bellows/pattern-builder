@@ -120,7 +120,8 @@ class Pattern_Builder_References {
 	 *
 	 * @param string $token The pattern's address.
 	 * @return array {
-	 *     files:   array[] Theme pattern, template and template part files: kind, file, path.
+	 *     files:   array[] Theme pattern, template and template part files: kind, file, path,
+	 *                      and for a file of the parent theme's, theme (its slug).
 	 *     plugins: array[] Patterns a plugin registered: name, title.
 	 *     posts:   array[] Rows of any post type but revisions: id, title, postType, status.
 	 * }
@@ -134,16 +135,21 @@ class Pattern_Builder_References {
 	}
 
 	/**
-	 * The places that stop a theme pattern becoming a user pattern: the ones that would be
-	 * left pointing at a database ID a theme cannot carry with it (its own pattern, template
-	 * and template part files), and the ones nothing here can rewrite (a plugin's patterns).
+	 * The places that stop a conversion. For a theme pattern becoming a user pattern: the
+	 * ones that would be left pointing at a database ID a theme cannot carry with it (its
+	 * own pattern, template and template part files, and its parent's). For a user pattern
+	 * becoming a theme pattern: the parent theme's files, which are read and never changed.
+	 * Either way: a plugin's patterns, which nothing here can rewrite.
 	 *
-	 * @param array $places What places() answered.
+	 * @param array  $places What places() answered.
+	 * @param string $to What the pattern is becoming: "user" or "theme".
 	 * @return array[] Each a file or a plugin pattern, as places() describes them, the latter
 	 * with kind "plugin-pattern".
 	 */
-	public static function blockers( array $places ) {
-		$blockers = $places['files'];
+	public static function blockers( array $places, $to = 'user' ) {
+		$blockers = 'theme' === $to
+			? array_values( array_filter( $places['files'], array( self::class, 'is_parents' ) ) )
+			: $places['files'];
 
 		foreach ( $places['plugins'] as $plugin ) {
 			$blockers[] = array_merge( array( 'kind' => 'plugin-pattern' ), $plugin );
@@ -156,16 +162,32 @@ class Pattern_Builder_References {
 	 * The refusal for a conversion the theme's own files stand in the way of.
 	 *
 	 * @param array[] $blockers What blockers() answered.
+	 * @param string  $to What the pattern was becoming: "user" or "theme".
 	 * @return WP_Error
 	 */
-	public static function blocked_error( array $blockers ) {
+	public static function blocked_error( array $blockers, $to = 'user' ) {
 		$named = array();
 		foreach ( array_slice( $blockers, 0, 5 ) as $blocker ) {
-			$named[] = isset( $blocker['file'] ) ? $blocker['file'] : $blocker['name'];
+			$named[] = self::name_of( $blocker );
 		}
 		if ( count( $blockers ) > 5 ) {
 			/* translators: %d: how many more places. */
 			$named[] = sprintf( __( 'and %d more', 'pattern-builder' ), count( $blockers ) - 5 );
+		}
+
+		if ( 'theme' === $to ) {
+			return new WP_Error(
+				'pattern_builder_unreachable_place',
+				sprintf(
+					/* translators: %s: the parent theme files and plugin patterns that place the pattern. */
+					__( 'This pattern cannot become a theme pattern while these place it: %s. Pattern Builder changes only the active theme’s files, so it cannot move the reference in a parent theme’s file or a plugin’s pattern, which would be left pointing at a pattern that is gone. Remove the pattern from those places first.', 'pattern-builder' ),
+					implode( ', ', $named )
+				),
+				array(
+					'status'   => 409,
+					'blockers' => self::without_paths( $blockers ),
+				)
+			);
 		}
 
 		return new WP_Error(
@@ -180,6 +202,49 @@ class Pattern_Builder_References {
 				'blockers' => self::without_paths( $blockers ),
 			)
 		);
+	}
+
+	/**
+	 * What a blocker is called in a message: a parent theme's file with its theme, since the
+	 * active theme can hold a file of the same path.
+	 *
+	 * @param array $blocker A file or a plugin pattern.
+	 * @return string
+	 */
+	private static function name_of( array $blocker ) {
+		if ( ! isset( $blocker['file'] ) ) {
+			return $blocker['name'];
+		}
+
+		return self::is_parents( $blocker ) ? $blocker['theme'] . '/' . $blocker['file'] : $blocker['file'];
+	}
+
+	/**
+	 * Whether a file is the parent theme's, and so one no rewrite reaches.
+	 *
+	 * @param array $file A file, as places() describes it.
+	 * @return bool
+	 */
+	private static function is_parents( array $file ) {
+		return isset( $file['theme'] );
+	}
+
+	/**
+	 * Whether every file a rewrite would change can be written, asked before the first of
+	 * them is.
+	 *
+	 * @param array[] $files Files, as places() describes them.
+	 * @return true|WP_Error The first refusal.
+	 */
+	public static function guard_files( array $files ) {
+		foreach ( $files as $file ) {
+			$writable = Pattern_Builder_Security::guard_theme_write( $file['path'] );
+			if ( is_wp_error( $writable ) ) {
+				return $writable;
+			}
+		}
+
+		return true;
 	}
 
 	/**
@@ -200,24 +265,39 @@ class Pattern_Builder_References {
 	}
 
 	/**
-	 * Point every reference to a pattern, in the database and in the theme's files, at
-	 * another address.
+	 * Point every reference to a pattern, in the database and in the active theme's files,
+	 * at another address.
 	 *
 	 * @param string $from The address the pattern had.
 	 * @param string $to The address it has now.
 	 * @return array|WP_Error { posts: array[], files: array[] } as places() describes them,
-	 * holding only what was rewritten; or the first file that could not be written, in which
-	 * case no row has been touched.
+	 * holding only what was rewritten; or why nothing was: a parent theme's file holds a
+	 * reference no rewrite reaches, or a file could not be written. No row has been touched
+	 * then.
 	 */
 	public static function repoint_everywhere( $from, $to ) {
+		$found   = self::files( $from );
+		$parents = array_values( array_filter( $found, array( self::class, 'is_parents' ) ) );
+
+		if ( $parents ) {
+			$becoming = 0 === strpos( $to, 'ref:' ) ? 'user' : 'theme';
+
+			return self::blocked_error( $parents, $becoming );
+		}
+
+		$writable = self::guard_files( $found );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
 		$files = array();
 
 		// Files first: a write can fail where an update of a row will not, and failing
 		// before any row has moved leaves the references agreeing with one another.
-		foreach ( self::files( $from ) as $file ) {
+		foreach ( $found as $file ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file, read as text.
 			$source  = (string) file_get_contents( $file['path'] );
-			$written = Pattern_Builder_Security::safe_file_write( $file['path'], self::repoint( $source, $from, $to ), self::theme_folders() );
+			$written = Pattern_Builder_Security::safe_file_write( $file['path'], self::repoint( $source, $from, $to ), array( get_stylesheet_directory() ) );
 			if ( is_wp_error( $written ) ) {
 				return $written;
 			}
@@ -296,7 +376,7 @@ class Pattern_Builder_References {
 	 * of the active theme and its parent.
 	 *
 	 * @param string $token The pattern's address.
-	 * @return array[] kind, file (relative to its theme), path.
+	 * @return array[] kind, file (relative to its theme), path, and theme for a parent's.
 	 */
 	private static function files( $token ) {
 		$found = array();
@@ -314,7 +394,7 @@ class Pattern_Builder_References {
 	/**
 	 * Every pattern, template and template part file of the active theme and its parent.
 	 *
-	 * @return array[] kind, file (relative to its theme), path.
+	 * @return array[] kind, file (relative to its theme), path, and theme for a parent's.
 	 */
 	private static function theme_files() {
 		$themes = array( get_stylesheet() => get_stylesheet_directory() );
@@ -339,11 +419,15 @@ class Pattern_Builder_References {
 				$entries = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $directory . '/' . $folder, \FilesystemIterator::SKIP_DOTS ) );
 				foreach ( $entries as $entry ) {
 					if ( $entry->isFile() && strtolower( $entry->getExtension() ) === $kind[1] ) {
-						$files[] = array(
+						$file = array(
 							'kind' => $kind[0],
 							'file' => substr( wp_normalize_path( $entry->getPathname() ), strlen( wp_normalize_path( $directory ) ) + 1 ),
 							'path' => $entry->getPathname(),
 						);
+						if ( get_stylesheet() !== $theme ) {
+							$file['theme'] = $theme;
+						}
+						$files[] = $file;
 					}
 				}
 			}
@@ -357,15 +441,6 @@ class Pattern_Builder_References {
 		);
 
 		return $files;
-	}
-
-	/**
-	 * The folders a rewrite may write into.
-	 *
-	 * @return string[]
-	 */
-	private static function theme_folders() {
-		return array_values( array_unique( array( get_stylesheet_directory(), get_template_directory() ) ) );
 	}
 
 	/**

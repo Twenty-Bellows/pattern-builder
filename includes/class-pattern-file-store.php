@@ -354,6 +354,12 @@ class Pattern_File_Store {
 		$copied     = array();
 		$unresolved = array();
 
+		// A copy can be several files, so whether they can be written is asked before the first.
+		$writable = Pattern_Builder_Security::guard_theme_write( get_stylesheet_directory() . '/patterns' );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
 		$copy = $this->copy_plugin_tree( $pattern, $overrides, array(), $copied, $unresolved );
 
 		if ( is_wp_error( $copy ) ) {
@@ -594,6 +600,11 @@ class Pattern_File_Store {
 		if ( is_wp_error( $writable ) ) {
 			return $writable;
 		}
+		// Before the first write, which is the import's.
+		$writable = Pattern_Builder_Security::guard_theme_write( $this->write_path( $pattern ) );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
 		// Before the import, which would otherwise download the theme's own files and copy them.
 		$pattern = $this->restore_theme_file_links( $pattern );
 		if ( ! isset( $options['import_images'] ) || true === $options['import_images'] ) {
@@ -673,6 +684,21 @@ class Pattern_File_Store {
 		$pattern->id       = $pattern->name;
 		$pattern->filePath = null;
 
+		// Everything knowable up front, before the file is written: what could not be
+		// rewritten, and whether what can be rewritten can be written.
+		$token    = 'ref:' . (int) $post->ID;
+		$places   = Pattern_Builder_References::places( $token );
+		$blockers = Pattern_Builder_References::blockers( $places, 'theme' );
+
+		if ( $blockers ) {
+			return Pattern_Builder_References::blocked_error( $blockers, 'theme' );
+		}
+
+		$writable = Pattern_Builder_References::guard_files( $places['files'] );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
 		$saved = $this->update_theme_pattern( $pattern, $options );
 
 		if ( is_wp_error( $saved ) ) {
@@ -681,7 +707,7 @@ class Pattern_File_Store {
 
 		// Only once the file exists, and before the post goes: at every point in between,
 		// each reference names something that is there.
-		$repointed = Pattern_Builder_References::repoint_everywhere( 'ref:' . (int) $post->ID, 'slug:' . $saved->name );
+		$repointed = Pattern_Builder_References::repoint_everywhere( $token, 'slug:' . $saved->name );
 
 		if ( is_wp_error( $repointed ) ) {
 			// No row has moved yet, so the post is still what everything names: take the file back out.
@@ -720,6 +746,16 @@ class Pattern_File_Store {
 			);
 		}
 
+		$filepath = $this->get_pattern_filepath( $pattern );
+		$has_file = ! is_wp_error( $filepath ) && $filepath;
+
+		if ( $has_file ) {
+			$refused = $this->refuse_if_parent_owns( $filepath, __( 'This pattern cannot become a user pattern from here, because converting it deletes its file.', 'pattern-builder' ) );
+			if ( $refused ) {
+				return $refused;
+			}
+		}
+
 		$token    = 'slug:' . $pattern->name;
 		$blockers = Pattern_Builder_References::blockers( Pattern_Builder_References::places( $token ) );
 
@@ -727,8 +763,13 @@ class Pattern_File_Store {
 			return Pattern_Builder_References::blocked_error( $blockers );
 		}
 
-		$filepath = $this->get_pattern_filepath( $pattern );
-		$created  = $this->create_user_pattern( $pattern );
+		// The file goes last, so whether it can go is asked first.
+		$writable = $has_file ? Pattern_Builder_Security::guard_theme_write( $filepath, true ) : true;
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
+		$created = $this->create_user_pattern( $pattern );
 
 		if ( is_wp_error( $created ) ) {
 			return $created;
@@ -742,14 +783,8 @@ class Pattern_File_Store {
 			return $repointed;
 		}
 
-		if ( ! is_wp_error( $filepath ) && $filepath ) {
-			$deleted = Pattern_Builder_Security::safe_file_delete(
-				$filepath,
-				array(
-					get_stylesheet_directory() . '/patterns',
-					get_template_directory() . '/patterns',
-				)
-			);
+		if ( $has_file ) {
+			$deleted = Pattern_Builder_Security::safe_file_delete( $filepath, array( get_stylesheet_directory() . '/patterns' ) );
 
 			if ( is_wp_error( $deleted ) ) {
 				return $deleted;
@@ -825,11 +860,12 @@ class Pattern_File_Store {
 			return $path;
 		}
 
-		$allowed_dirs = array(
-			get_stylesheet_directory() . '/patterns',
-			get_template_directory() . '/patterns',
-		);
-		$deleted      = Pattern_Builder_Security::safe_file_delete( $path, $allowed_dirs );
+		$refused = $this->refuse_if_parent_owns( $path, __( 'This pattern cannot be deleted from here.', 'pattern-builder' ) );
+		if ( $refused ) {
+			return $refused;
+		}
+
+		$deleted = Pattern_Builder_Security::safe_file_delete( $path, array( get_stylesheet_directory() . '/patterns' ) );
 
 		if ( is_wp_error( $deleted ) ) {
 			return $deleted;
@@ -901,6 +937,63 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * The file a write of a pattern goes to, which is always the active theme's: the
+	 * pattern's own file when it has one there, and otherwise a new one. A pattern whose
+	 * file is the parent theme's gets a file of the same slug in the active theme, which
+	 * WordPress and get_theme_patterns() both read in place of the parent's.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern about to be written.
+	 * @return string Absolute path.
+	 */
+	private function write_path( Abstract_Pattern $pattern ) {
+		$path = $this->get_pattern_filepath( $pattern );
+		if ( ! is_wp_error( $path ) && 'active' === Pattern_Builder_Security::theme_of( $path ) ) {
+			return $path;
+		}
+
+		$own = $this->find_theme_pattern( $pattern->name );
+		if ( $own && isset( $own->filePath ) && 'active' === Pattern_Builder_Security::theme_of( $own->filePath ) ) {
+			return $own->filePath;
+		}
+
+		$path   = $this->path_for_name( $pattern->name );
+		$base   = substr( $path, 0, -4 );
+		$suffix = 2;
+
+		// The name the file would take can already be another pattern's, in the active theme.
+		while ( file_exists( $path ) && trim( get_file_data( $path, array( 'slug' => 'Slug' ) )['slug'] ) !== $pattern->name ) {
+			$path = $base . '-' . $suffix . '.php';
+			++$suffix;
+		}
+
+		return $path;
+	}
+
+	/**
+	 * The refusal for an operation that would have to remove a parent theme's pattern file.
+	 *
+	 * @param string $path The pattern's file.
+	 * @param string $message What cannot be done, in a sentence ending the same way for each.
+	 * @return WP_Error|null Null when the file is not the parent theme's.
+	 */
+	private function refuse_if_parent_owns( $path, $message ) {
+		if ( 'parent' !== Pattern_Builder_Security::theme_of( $path ) ) {
+			return null;
+		}
+
+		return new WP_Error(
+			'pattern_builder_parent_theme_read_only',
+			sprintf(
+				/* translators: 1: what cannot be done, as a sentence, 2: the parent theme's slug. */
+				__( '%1$s It belongs to the parent theme, %2$s, and Pattern Builder changes only the active theme’s files; a parent theme’s are read, never changed. Editing the pattern saves a copy into the active theme, which is used in place of the parent’s.', 'pattern-builder' ),
+				$message,
+				get_template()
+			),
+			array( 'status' => 403 )
+		);
+	}
+
+	/**
 	 * Writes a theme pattern's PHP file to disk.
 	 *
 	 * @param Abstract_Pattern $pattern The pattern to write.
@@ -912,10 +1005,7 @@ class Pattern_File_Store {
 			return $writable;
 		}
 
-		$path = $this->get_pattern_filepath( $pattern );
-		if ( is_wp_error( $path ) ) {
-			$path = $this->path_for_name( $pattern->name );
-		}
+		$path = $this->write_path( $pattern );
 
 		$formatted_content = $this->format_block_markup( $pattern->content );
 		$file_content      = $this->build_pattern_file_metadata( $pattern ) . $formatted_content . "\n";
@@ -935,17 +1025,16 @@ class Pattern_File_Store {
 			);
 		}
 
-		$allowed_dirs = array(
-			get_stylesheet_directory() . '/patterns',
-			get_template_directory() . '/patterns',
-		);
-		$response     = Pattern_Builder_Security::safe_file_write( $path, $file_content, $allowed_dirs );
+		$response = Pattern_Builder_Security::safe_file_write( $path, $file_content, array( get_stylesheet_directory() . '/patterns' ) );
 
 		if ( is_wp_error( $response ) ) {
 			return $response;
 		}
 
 		self::forget_compiled( $path );
+
+		// A parent theme's pattern was just written into the active theme: that is its file now.
+		$pattern->filePath = $path; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
 
 		return $pattern;
 	}

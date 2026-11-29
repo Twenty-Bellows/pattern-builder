@@ -69,6 +69,7 @@ class Pattern_Builder_Migration {
 
 		$report = array(
 			'rewritten_files' => array(),
+			'left_files'      => array(),
 			'rewritten_posts' => array(),
 			'deleted_mirrors' => 0,
 			'time'            => time(),
@@ -86,7 +87,7 @@ class Pattern_Builder_Migration {
 		}
 
 		if ( $ref_map ) {
-			$report['rewritten_files'] = $this->rewrite_theme_files( $ref_map );
+			$report['rewritten_files'] = $this->rewrite_theme_files( $ref_map, $report['left_files'] );
 			$report['rewritten_posts'] = $this->rewrite_post_content( $ref_map );
 
 			foreach ( array_keys( $ref_map ) as $mirror_id ) {
@@ -103,12 +104,15 @@ class Pattern_Builder_Migration {
 	}
 
 	/**
-	 * Rewrites mirror-post refs inside theme pattern files.
+	 * Rewrites mirror-post refs inside the active theme's pattern files.
 	 *
-	 * @param array $ref_map Mirror post ID => pattern slug.
+	 * @param array    $ref_map Mirror post ID => pattern slug.
+	 * @param string[] $left Set to the files that hold such a ref and were not rewritten,
+	 * each as "{theme}/{path}": the parent theme's, which are read and never changed, and
+	 * any the host would not let be written.
 	 * @return string[] Paths of the files that changed.
 	 */
-	private function rewrite_theme_files( array $ref_map ) {
+	private function rewrite_theme_files( array $ref_map, &$left = array() ) {
 		$rewritten   = array();
 		$directories = array( get_stylesheet_directory() . '/patterns' );
 
@@ -137,17 +141,12 @@ class Pattern_Builder_Migration {
 					continue;
 				}
 
-				$result = Pattern_Builder_Security::safe_file_write(
-					$file,
-					$updated,
-					array(
-						get_stylesheet_directory() . '/patterns',
-						get_template_directory() . '/patterns',
-					)
-				);
+				$result = Pattern_Builder_Security::safe_file_write( $file, $updated, array( get_stylesheet_directory() . '/patterns' ) );
 
 				if ( ! is_wp_error( $result ) ) {
 					$rewritten[] = $file;
+				} else {
+					$left[] = basename( dirname( $directory ) ) . '/patterns/' . basename( $file );
 				}
 			}
 		}
@@ -287,7 +286,8 @@ class Pattern_Builder_Migration {
 			return;
 		}
 
-		$changed                = $report['deleted_mirrors'] || $report['rewritten_files'] || $report['rewritten_posts'];
+		$left                   = isset( $report['left_files'] ) ? (array) $report['left_files'] : array();
+		$changed                = $report['deleted_mirrors'] || $report['rewritten_files'] || $report['rewritten_posts'] || $left;
 		$report['acknowledged'] = true;
 		update_option( self::REPORT_OPTION, $report, false );
 
@@ -308,5 +308,19 @@ class Pattern_Builder_Migration {
 				)
 			)
 		);
+
+		if ( $left ) {
+			printf(
+				'<div class="notice notice-warning is-dismissible"><p><strong>%s</strong> %s</p></div>',
+				esc_html__( 'Pattern Builder 2.0:', 'pattern-builder' ),
+				esc_html(
+					sprintf(
+						/* translators: %s: theme files, comma separated. */
+						__( 'These theme files still place a pattern through a mirror post that no longer exists, and were not rewritten, because Pattern Builder changes only the active theme’s files and only where the site allows file changes: %s. In each, replace the wp:block reference with a wp:pattern one naming the pattern’s slug.', 'pattern-builder' ),
+						implode( ', ', $left )
+					)
+				)
+			);
+		}
 	}
 }

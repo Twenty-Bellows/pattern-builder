@@ -437,6 +437,15 @@ class Pattern_Builder_Fonts {
 	private static function install_into_theme( $slug, $name, $stack, $faces ) {
 		$directory = get_stylesheet_directory() . Pattern_Builder_Assets::THEME_FONT_DIR;
 
+		// The files and then theme.json: both are asked about before either is touched.
+		foreach ( array( $directory, Pattern_Builder_Theme_Json::theme_json_path() ) as $target ) {
+			$writable = Pattern_Builder_Security::guard_theme_write( $target );
+
+			if ( is_wp_error( $writable ) ) {
+				return $writable;
+			}
+		}
+
 		if ( ! is_dir( $directory ) ) {
 			wp_mkdir_p( $directory );
 		}
@@ -455,10 +464,7 @@ class Pattern_Builder_Fonts {
 			$written = Pattern_Builder_Security::safe_file_write(
 				$directory . $filename,
 				$file,
-				array(
-					get_stylesheet_directory() . '/assets',
-					get_template_directory() . '/assets',
-				)
+				array( get_stylesheet_directory() . '/assets' )
 			);
 
 			if ( is_wp_error( $written ) ) {

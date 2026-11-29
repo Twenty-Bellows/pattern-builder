@@ -278,6 +278,11 @@ class Pattern_Builder_Assets {
 	 */
 	private static function store_in_theme( $temp, $filename ) {
 		$directory = get_stylesheet_directory() . self::THEME_IMAGE_DIR;
+		$writable  = Pattern_Builder_Security::guard_theme_write( $directory );
+
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
 
 		if ( ! is_dir( $directory ) ) {
 			wp_mkdir_p( $directory );
@@ -292,7 +297,6 @@ class Pattern_Builder_Assets {
 			array(
 				dirname( $temp ),
 				get_stylesheet_directory() . '/assets',
-				get_template_directory() . '/assets',
 			)
 		);
 

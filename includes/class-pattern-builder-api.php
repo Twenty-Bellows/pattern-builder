@@ -149,14 +149,23 @@ class Pattern_Builder_API {
 			);
 		}
 
+		// Either conversion changes the theme's files, so whether it can is said before the question is asked.
+		$path     = $is_theme ? $this->store->get_pattern_filepath( $this->store->find_theme_pattern( (string) $request['id'] ) ) : '';
+		$writable = is_string( $path ) && '' !== $path
+			? Pattern_Builder_Security::guard_theme_write( $path, true )
+			: Pattern_Builder_Security::guard_theme_write();
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
 		$places   = Pattern_Builder_References::places( $is_theme ? 'slug:' . $request['id'] : 'ref:' . (int) $request['id'] );
-		$blockers = $is_theme ? Pattern_Builder_References::blockers( $places ) : array();
+		$blockers = Pattern_Builder_References::blockers( $places, $is_theme ? 'user' : 'theme' );
 
 		return rest_ensure_response(
 			array(
 				'blockers'  => Pattern_Builder_References::without_paths( $blockers ),
 				// A blocked conversion rewrites nothing, and a theme pattern's files are its blockers.
-				'files'     => $is_theme ? array() : Pattern_Builder_References::without_paths( $places['files'] ),
+				'files'     => $blockers ? array() : Pattern_Builder_References::without_paths( $places['files'] ),
 				'posts'     => array_slice( $places['posts'], 0, self::PREVIEW_NAMED_POSTS ),
 				'postTotal' => count( $places['posts'] ),
 			)
