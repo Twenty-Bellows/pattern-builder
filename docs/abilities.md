@@ -289,6 +289,25 @@ changed when one comes back, and trying again does not help:
   pattern into the active theme under the same slug, where it is used in place
   of the parent's.
 
+A write into the theme also removes what names a row of this site's database
+(an attachment's `id` and its `wp-image-N` class, a navigation's `ref`, a query's
+term and author filters, and the rest of the table in
+[`architecture.md`](architecture.md#what-a-theme-write-removes)), because
+`create-pattern` and `update-pattern` end in the same
+`Pattern_File_Store::update_theme_pattern()` as every other theme write. The `pattern`
+they answer with is the pattern as stored, so it and its `hash` already describe
+the markup without them, and an agent that sent an `id` reads back markup with
+none. When anything was removed the answer also carries `removed`: `attributes`,
+each one taken out with whether the block can show something else without it,
+and each address left pointing at this site; and `messages`, the sentences worth
+passing on to a person. The same save moves a video, an audio file or a download
+from the media library into the theme's `assets/media`, as it moves images into
+`assets/images`. A
+`core/block` is the one thing refused rather than removed,
+`pattern_builder_site_pattern_in_theme` (400), naming the site pattern: store it
+as a theme pattern and reference it with `core/pattern`. A user pattern
+(`source: "user"`) is written as sent.
+
 A reference resolves through the registry *or* the theme's files, because a
 pattern written a request ago is registered only on the next `init` — which is
 what lets a page be stored in the same session as its sections, and what

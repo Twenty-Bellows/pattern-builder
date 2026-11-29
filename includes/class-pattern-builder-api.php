@@ -616,10 +616,12 @@ class Pattern_Builder_API {
 		$patterns  = $this->store->get_theme_patterns();
 		$processed = 0;
 		$errors    = array();
+		$changed   = array();
 
 		foreach ( $patterns as $pattern ) {
 			try {
-				$result = $this->store->update_theme_pattern( $pattern, $options );
+				$removed = array();
+				$result  = $this->store->update_theme_pattern( $pattern, $options, $removed );
 
 				if ( is_wp_error( $result ) ) {
 					$errors[] = array(
@@ -630,6 +632,14 @@ class Pattern_Builder_API {
 				}
 
 				++$processed;
+
+				$messages = Pattern_Builder_Site_Data::messages( $removed );
+				if ( $messages ) {
+					$changed[] = array(
+						'pattern'  => $pattern->name,
+						'messages' => $messages,
+					);
+				}
 			} catch ( \Throwable $error ) {
 				$errors[] = array(
 					'pattern' => $pattern->name,
@@ -656,6 +666,11 @@ class Pattern_Builder_API {
 
 		if ( $errors ) {
 			$response['errors'] = $errors;
+		}
+
+		// The patterns that can show something else now, and why.
+		if ( $changed ) {
+			$response['removed'] = $changed;
 		}
 
 		return new WP_REST_Response( $response, 200 );

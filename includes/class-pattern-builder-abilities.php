@@ -2380,6 +2380,7 @@ class Pattern_Builder_Abilities {
 						'pattern'         => array( 'type' => 'object' ),
 						'addedCategories' => $this->added_categories_schema(),
 						'warnings'        => $this->warnings_schema(),
+						'removed'         => $this->removed_schema(),
 					),
 				),
 				'execute_callback'    => array( $this, 'execute_create_pattern' ),
@@ -2419,6 +2420,7 @@ class Pattern_Builder_Abilities {
 						),
 						'addedCategories' => $this->added_categories_schema(),
 						'warnings'        => $this->warnings_schema(),
+						'removed'         => $this->removed_schema(),
 					),
 				),
 				'execute_callback'    => array( $this, 'execute_update_pattern' ),
@@ -2751,7 +2753,8 @@ class Pattern_Builder_Abilities {
 
 		$pattern = new Abstract_Pattern( $this->pattern_args( $input ) );
 		$store   = new Pattern_File_Store();
-		$result  = $store->update_theme_pattern( $pattern );
+		$removed = array();
+		$result  = $store->update_theme_pattern( $pattern, array(), $removed );
 
 		if ( is_wp_error( $result ) ) {
 			return $result;
@@ -2761,7 +2764,7 @@ class Pattern_Builder_Abilities {
 		$summary         = $this->summarize( $result );
 		$summary['hash'] = $this->pattern_hash( $result );
 
-		return $this->with_category_note( $this->with_warnings( array( 'pattern' => $summary ) + $categorized, array_merge( $this->description_warnings( $result->description ), Pattern_Builder_Composition_Checks::warnings( $result->content ) ) ), $summary );
+		return $this->with_removed( $this->with_category_note( $this->with_warnings( array( 'pattern' => $summary ) + $categorized, array_merge( $this->description_warnings( $result->description ), Pattern_Builder_Composition_Checks::warnings( $result->content ) ) ), $summary ), $removed );
 	}
 
 	/**
@@ -2852,13 +2855,14 @@ class Pattern_Builder_Abilities {
 
 		$pattern = new Abstract_Pattern( $args );
 		$store   = new Pattern_File_Store();
-		$result  = $store->update_theme_pattern( $pattern );
+		$removed = array();
+		$result  = $store->update_theme_pattern( $pattern, array(), $removed );
 
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
 
-		return $this->updated( $result, $existing, $input, $before, $reverted, $this->add_new_categories( $new_categories ) );
+		return $this->with_removed( $this->updated( $result, $existing, $input, $before, $reverted, $this->add_new_categories( $new_categories ) ), $removed );
 	}
 
 	/**
@@ -3208,6 +3212,59 @@ class Pattern_Builder_Abilities {
 		}
 
 		return $warnings;
+	}
+
+	/**
+	 * Add what a write into the theme removed to its answer, when it removed anything.
+	 *
+	 * @param array   $answer The answer.
+	 * @param array[] $removed What Pattern_File_Store::update_theme_pattern() reported.
+	 * @return array
+	 */
+	private function with_removed( $answer, $removed ) {
+		if ( is_array( $answer ) && $removed ) {
+			$answer['removed'] = Pattern_Builder_Site_Data::report( $removed );
+		}
+
+		return $answer;
+	}
+
+	/**
+	 * The schema of what a write into the theme took out of the markup.
+	 *
+	 * @return array
+	 */
+	private function removed_schema() {
+		return array(
+			'type'        => 'object',
+			'description' => 'Present when the write into the theme took something out of the markup because it named a row of this site’s database, which a theme file cannot carry to another site. The pattern in this answer is the pattern as stored, without them.',
+			'properties'  => array(
+				'attributes' => array(
+					'type'        => 'array',
+					'description' => 'Each attribute removed, or each address left pointing at this site.',
+					'items'       => array(
+						'type'       => 'object',
+						'properties' => array(
+							'block'          => array( 'type' => 'string' ),
+							'attribute'      => array( 'type' => 'string' ),
+							'changesDisplay' => array(
+								'type'        => 'boolean',
+								'description' => 'True when the block can show something else without it: a menu, a filter on a list, a chosen user.',
+							),
+							'siteUrl'        => array(
+								'type'        => 'string',
+								'description' => 'An address on this site that is still in the markup, because it could not be moved into the theme or turned into a call.',
+							),
+						),
+					),
+				),
+				'messages'   => array(
+					'type'        => 'array',
+					'description' => 'A sentence for each thing worth telling the person: what can show something else now, and what still points at this site.',
+					'items'       => array( 'type' => 'string' ),
+				),
+			),
+		);
 	}
 
 	/**

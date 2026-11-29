@@ -28,6 +28,11 @@ class Pattern_Builder_Assets {
 	const THEME_FONT_DIR = '/assets/fonts/';
 
 	/**
+	 * Where the video, audio and downloads a pattern shows are kept in the theme.
+	 */
+	const THEME_MEDIA_DIR = '/assets/media/';
+
+	/**
 	 * The longest edge a stored image keeps, in pixels.
 	 */
 	const MAX_DIMENSION = 2400;

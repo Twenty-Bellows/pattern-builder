@@ -1,7 +1,7 @@
 /**
  * WordPress dependencies
  */
-import { useEffect } from '@wordpress/element';
+import { useEffect, useRef } from '@wordpress/element';
 import { useSelect, useDispatch } from '@wordpress/data';
 import apiFetch from '@wordpress/api-fetch';
 
@@ -12,6 +12,7 @@ import {
 	getLocalizePatternsSetting,
 	getImportImagesSetting,
 } from './localStorage';
+import { savedWithoutMessage } from './createThemePattern';
 
 /**
  * The id core's editor gives the notice it raises when a save fails.
@@ -99,6 +100,41 @@ export const PatternSaveMonitor = () => {
 			createErrorNotice( failure, { id: SAVE_NOTICE } );
 		}
 	}, [ failure, createErrorNotice ] );
+	// A save answers with what it took out of the blocks. The editor's own blocks keep
+	// what they had, so every later save removes the same again: it is said once, and
+	// again only when it changes.
+	const removed = useSelect(
+		( select ) => {
+			if ( postType !== 'pb_pattern' ) {
+				return '';
+			}
+
+			const { getCurrentPostId, isSavingPost } = select( 'core/editor' );
+
+			return isSavingPost()
+				? null
+				: savedWithoutMessage(
+						select( 'core' ).getEntityRecord(
+							'postType',
+							'pb_pattern',
+							getCurrentPostId()
+						)
+				  );
+		},
+		[ postType ]
+	);
+	const said = useRef( '' );
+	const { createWarningNotice } = useDispatch( 'core/notices' );
+	useEffect( () => {
+		if ( removed === null || removed === said.current ) {
+			return;
+		}
+
+		said.current = removed;
+		if ( removed ) {
+			createWarningNotice( removed, { id: 'pattern-builder-removed' } );
+		}
+	}, [ removed, createWarningNotice ] );
 	const { lockPostAutosaving } = useDispatch( 'core/editor' ) || {};
 	useEffect( () => {
 		if ( postType === 'pb_pattern' && lockPostAutosaving ) {

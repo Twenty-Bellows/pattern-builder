@@ -66,7 +66,7 @@ class Pattern_Builder_Cloud_Porter {
 			}
 		);
 
-		$content    = $this->strip_attachment_identity( $content );
+		$content    = Pattern_Builder_Site_Data::strip_attachment_identity( $content );
 		$variations = Pattern_Builder_Block_Style_Variations::carried_by( $content );
 		if ( is_wp_error( $variations ) ) {
 			return $variations;
@@ -554,56 +554,6 @@ class Pattern_Builder_Cloud_Porter {
 	}
 
 	/**
-	 * Media blocks and the attributes that name a local attachment.
-	 *
-	 * @return array Block name => attribute keys.
-	 */
-	private function attachment_attributes() {
-		return array(
-			'core/image'      => array( 'id' ),
-			'core/cover'      => array( 'id' ),
-			'core/media-text' => array( 'mediaId' ),
-			'core/video'      => array( 'id' ),
-			'core/audio'      => array( 'id' ),
-			'core/gallery'    => array( 'ids' ),
-		);
-	}
-
-	/**
-	 * Forget which attachment an image was here.
-	 *
-	 * @param string $content Block markup.
-	 * @return string
-	 */
-	private function strip_attachment_identity( $content ) {
-		$blocks = implode( '|', array_map( 'preg_quote', array_keys( $this->attachment_attributes() ) ) );
-		$blocks = str_replace( 'core/', '', $blocks );
-
-		$content = preg_replace_callback(
-			'/<!--\s+wp:(' . $blocks . ')\s+(\{.*?\})\s+(\/?)-->/s',
-			function ( $matches ) {
-				$attributes = json_decode( $matches[2], true );
-				if ( ! is_array( $attributes ) ) {
-					return $matches[0];
-				}
-
-				foreach ( $this->attachment_attributes()[ 'core/' . $matches[1] ] as $key ) {
-					unset( $attributes[ $key ] );
-				}
-				return $attributes
-					? '<!-- wp:' . $matches[1] . ' ' . serialize_block_attributes( $attributes ) . ' ' . $matches[3] . '-->'
-					: '<!-- wp:' . $matches[1] . ' ' . $matches[3] . '-->';
-			},
-			$content
-		);
-		$content = preg_replace( '/\s*\bwp-image-\d+\b/', '', $content );
-		$content = preg_replace( '/\s+class="\s*"/', '', $content );
-		$content = preg_replace( '/\s+data-id="\d+"/', '', $content );
-
-		return $content;
-	}
-
-	/**
 	 * Name the attachments a downloaded pattern's images just became.
 	 *
 	 * @param string $content Block markup, placeholders already resolved.
@@ -638,8 +588,8 @@ class Pattern_Builder_Cloud_Porter {
 	 */
 	private function name_attachments_in_blocks( $blocks, $attachments ) {
 		foreach ( $blocks as &$block ) {
-			$keys = isset( $this->attachment_attributes()[ $block['blockName'] ] )
-				? $this->attachment_attributes()[ $block['blockName'] ]
+			$keys = isset( Pattern_Builder_Site_Data::ATTACHMENT_ATTRIBUTES[ $block['blockName'] ] )
+				? Pattern_Builder_Site_Data::ATTACHMENT_ATTRIBUTES[ $block['blockName'] ]
 				: array();
 
 			foreach ( $keys as $key ) {
@@ -1437,15 +1387,27 @@ class Pattern_Builder_Cloud_Porter {
 			)
 		);
 
-		$saved = $this->store->update_theme_pattern( $pattern );
+		// The post a package's `core/block` names was its author's, and is not on this site
+		// whatever post has that number here: the theme write would name the wrong pattern.
+		if ( Pattern_Builder_Site_Data::site_pattern_references( $content ) ) {
+			return new WP_Error(
+				'pb_cloud_pattern_did_not_travel',
+				__( 'This pattern places a pattern that was kept in its author’s site database and did not travel with it, so it can’t be installed into the theme. It can still be installed as a user pattern, where that part will show nothing.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$removed = array();
+		$saved   = $this->store->update_theme_pattern( $pattern, array(), $removed );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
 
 		return array(
-			'type'  => 'theme',
-			'id'    => $saved->name,
-			'title' => $saved->title,
+			'type'    => 'theme',
+			'id'      => $saved->name,
+			'title'   => $saved->title,
+			'removed' => Pattern_Builder_Site_Data::report( $removed ),
 		);
 	}
 }
