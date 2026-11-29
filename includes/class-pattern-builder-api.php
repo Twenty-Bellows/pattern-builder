@@ -69,6 +69,36 @@ class Pattern_Builder_API {
 
 		register_rest_route(
 			'pattern-builder/v1',
+			'/theme-tokens',
+			array(
+				'args' => array(
+					'type' => array(
+						'description' => __( 'What the pattern is now.', 'pattern-builder' ),
+						'type'        => 'string',
+						'enum'        => array( 'user', 'plugin' ),
+						'required'    => true,
+					),
+					'id'   => array(
+						'description' => __( 'A user pattern\'s post ID, or a plugin pattern\'s registered name.', 'pattern-builder' ),
+						'type'        => 'string',
+						'required'    => true,
+					),
+				),
+				array(
+					'methods'             => 'GET',
+					'callback'            => array( $this, 'get_theme_tokens' ),
+					'permission_callback' => array( $this, 'convert_permission_callback' ),
+				),
+				array(
+					'methods'             => 'POST',
+					'callback'            => array( $this, 'add_theme_tokens' ),
+					'permission_callback' => array( $this, 'convert_permission_callback' ),
+				),
+			)
+		);
+
+		register_rest_route(
+			'pattern-builder/v1',
 			'/instances',
 			array(
 				'methods'             => 'GET',
@@ -231,6 +261,65 @@ class Pattern_Builder_API {
 				'postTotal' => $instances['postTotal'],
 			)
 		);
+	}
+
+	/**
+	 * The colors, sizes and typefaces a pattern uses that the theme does not define, before it
+	 * is moved or copied into the theme.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error As Pattern_Builder_Cloud_Tokens::missing_from_theme() describes.
+	 */
+	public function get_theme_tokens( $request ) {
+		$content = $this->content_of_incoming_pattern( $request );
+
+		return is_wp_error( $content )
+			? $content
+			: rest_ensure_response( Pattern_Builder_Cloud_Tokens::missing_from_theme( $content ) );
+	}
+
+	/**
+	 * Writes into the theme the presets a pattern uses that the site's Global Styles define and
+	 * the theme does not. The values are read here, never taken from the request.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error `{ added: array }`, slugs keyed by type.
+	 */
+	public function add_theme_tokens( $request ) {
+		$content = $this->content_of_incoming_pattern( $request );
+		if ( is_wp_error( $content ) ) {
+			return $content;
+		}
+
+		$added = Pattern_Builder_Cloud_Tokens::add_to_theme( Pattern_Builder_Cloud_Tokens::missing_from_theme( $content )['addable'] );
+
+		return is_wp_error( $added ) ? $added : rest_ensure_response( array( 'added' => (object) $added ) );
+	}
+
+	/**
+	 * The markup of a pattern that could come into the theme: a user pattern's, or a plugin's.
+	 *
+	 * @param WP_REST_Request $request A request with `type` and `id`.
+	 * @return string|WP_Error The markup, or that there is no such pattern.
+	 */
+	private function content_of_incoming_pattern( $request ) {
+		if ( 'plugin' === $request['type'] ) {
+			$pattern = $this->store->find_plugin_pattern( (string) $request['id'] );
+			$content = $pattern ? $pattern->content : null;
+		} else {
+			$post    = get_post( (int) $request['id'] );
+			$content = $post && 'wp_block' === $post->post_type ? $post->post_content : null;
+		}
+
+		if ( null === $content ) {
+			return new WP_Error(
+				'pattern_builder_pattern_not_found',
+				__( 'No pattern with that name or ID exists.', 'pattern-builder' ),
+				array( 'status' => 404 )
+			);
+		}
+
+		return (string) $content;
 	}
 
 	/**

@@ -31,6 +31,17 @@ class Pattern_Builder_Site_Editor {
 	const ACTIONS_MODULE = '@pattern-builder/pattern-actions';
 
 	/**
+	 * The script module that narrows one of core's own actions, apart from the plugin's so
+	 * that the only thing it can fail to load for is core's module itself.
+	 */
+	const CORE_ACTIONS_MODULE = '@pattern-builder/core-pattern-actions';
+
+	/**
+	 * Core's action that copies any pattern into a site pattern.
+	 */
+	const CORE_DUPLICATE = 'duplicate-pattern';
+
+	/**
 	 * The script module holding the JavaScript half of the fields the plugin changes.
 	 */
 	const FIELDS_MODULE = '@pattern-builder/pattern-fields';
@@ -39,8 +50,9 @@ class Pattern_Builder_Site_Editor {
 	 * The plugin's script modules, as id => path below `build/` without its extension.
 	 */
 	const MODULES = array(
-		self::ACTIONS_MODULE => 'site-editor/pattern-actions',
-		self::FIELDS_MODULE  => 'site-editor/pattern-fields',
+		self::ACTIONS_MODULE      => 'site-editor/pattern-actions',
+		self::CORE_ACTIONS_MODULE => 'site-editor/core-pattern-actions',
+		self::FIELDS_MODULE       => 'site-editor/pattern-fields',
 	);
 
 	/**
@@ -134,7 +146,70 @@ class Pattern_Builder_Site_Editor {
 	}
 
 	/**
-	 * Registers the plugin's actions on the Patterns list.
+	 * The plugin's actions on the Patterns list, in the order a menu lists them. Each is
+	 * offered on one kind of row, which its half of the script module decides.
+	 *
+	 * @return array[] Action definitions.
+	 */
+	public static function action_definitions(): array {
+		$actions = array(
+			array(
+				'id'        => 'pattern-builder-move-to-theme',
+				'label'     => __( 'Move to theme', 'pattern-builder' ),
+				'isPrimary' => true,
+			),
+			array(
+				'id'        => 'pattern-builder-copy-to-theme',
+				'label'     => __( 'Copy to theme', 'pattern-builder' ),
+				'isPrimary' => true,
+			),
+			array(
+				'id'        => 'pattern-builder-edit',
+				'label'     => __( 'Edit', 'pattern-builder' ),
+				'isPrimary' => true,
+			),
+			array(
+				'id'                => 'pattern-builder-rename',
+				'label'             => __( 'Rename', 'pattern-builder' ),
+				'modalHeader'       => __( 'Rename', 'pattern-builder' ),
+				'modalFocusOnMount' => 'firstContentElement',
+			),
+			array(
+				'id'                => 'pattern-builder-duplicate',
+				'label'             => _x( 'Duplicate', 'action label', 'pattern-builder' ),
+				'modalHeader'       => _x( 'Duplicate pattern', 'action label', 'pattern-builder' ),
+				'modalFocusOnMount' => 'firstContentElement',
+			),
+			array(
+				'id'    => 'pattern-builder-move-to-site',
+				'label' => __( 'Move to site', 'pattern-builder' ),
+			),
+		);
+
+		// The plugin works disconnected, and then there is no collection to save to.
+		if ( Pattern_Builder_Cloud::is_connected() ) {
+			$actions[] = array(
+				'id'          => 'pattern-builder-save-to-collection',
+				'label'       => __( 'Save to my collection', 'pattern-builder' ),
+				'modalHeader' => __( 'Save to my collection', 'pattern-builder' ),
+				'modalSize'   => 'medium',
+			);
+		}
+
+		$actions[] = array(
+			'id'    => 'pattern-builder-delete',
+			'label' => __( 'Delete', 'pattern-builder' ),
+		);
+
+		return $actions;
+	}
+
+	/**
+	 * Registers the plugin's actions on the Patterns list ahead of the ones already there,
+	 * and has core's Duplicate offered only where a site pattern is the right result.
+	 *
+	 * The registry has no way to insert before an action or to change one, so the actions
+	 * registered so far are taken out and put back after the plugin's, each as it was.
 	 *
 	 * @return void
 	 */
@@ -143,19 +218,26 @@ class Pattern_Builder_Site_Editor {
 			return;
 		}
 
-		wp_register_entity_actions(
-			self::ORIGIN,
-			self::ENTITY_KIND,
-			self::ENTITY_NAME,
-			array(
-				array(
-					'id'        => 'pattern-builder-edit',
-					'label'     => __( 'Edit', 'pattern-builder' ),
-					'isPrimary' => true,
-				),
-			),
-			self::ACTIONS_MODULE
-		);
+		$modules = array();
+		foreach ( wp_get_registered_entity_action_modules( self::ENTITY_KIND, self::ENTITY_NAME ) as $module ) {
+			$modules += array_fill_keys( $module['actions'], $module['id'] );
+		}
+
+		$registered = wp_unregister_entity_actions( self::ENTITY_KIND, self::ENTITY_NAME );
+
+		wp_register_entity_actions( self::ORIGIN, self::ENTITY_KIND, self::ENTITY_NAME, self::action_definitions(), self::ACTIONS_MODULE );
+
+		foreach ( $registered as $action ) {
+			$origin = $action['origin']['registeredBy'] ?? 'core';
+			$module = $modules[ $action['id'] ] ?? null;
+			unset( $action['origin'] );
+
+			if ( self::CORE_DUPLICATE === $action['id'] && self::has_module( self::CORE_ACTIONS_MODULE ) ) {
+				$module = self::CORE_ACTIONS_MODULE;
+			}
+
+			wp_register_entity_actions( $origin, self::ENTITY_KIND, self::ENTITY_NAME, array( $action ), $module );
+		}
 	}
 
 	/**

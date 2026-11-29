@@ -35,12 +35,15 @@ export function describePost( post ) {
  * Asks before a conversion that reaches beyond the pattern itself, or says why one cannot
  * happen.
  *
- * @param {Object}   props           Component props.
- * @param {Object}   props.preview   What `pattern-builder/v1/conversion` answered.
- * @param {boolean}  props.toTheme   Whether the pattern is becoming a theme pattern.
- * @param {boolean}  props.isBusy    Whether the conversion is running.
- * @param {Function} props.onConfirm Called to go ahead.
- * @param {Function} props.onCancel  Called to close without converting.
+ * @param {Object}   props                Component props.
+ * @param {Object}   props.preview        What `pattern-builder/v1/conversion` answered.
+ * @param {boolean}  props.toTheme        Whether the pattern is becoming a theme pattern.
+ * @param {boolean}  props.isBusy         Whether the conversion is running.
+ * @param {Function} props.onConfirm      Called to go ahead.
+ * @param {Function} props.onCancel       Called to close without converting.
+ * @param {string}   [props.title]        The question, where the caller words it itself.
+ * @param {string}   [props.confirmLabel] The button that goes ahead, likewise.
+ * @param {Element}  [props.children]     Anything else to ask, above the buttons.
  */
 export function PatternConversionDialog( {
 	preview,
@@ -48,9 +51,14 @@ export function PatternConversionDialog( {
 	isBusy,
 	onConfirm,
 	onCancel,
+	title,
+	confirmLabel,
+	children,
 } ) {
 	const blocked = preview.blockers.length > 0;
 	const unnamed = preview.postTotal - preview.posts.length;
+	const inUse =
+		preview.files.length + preview.posts.length + preview.postTotal > 0;
 
 	if ( blocked ) {
 		return (
@@ -102,20 +110,23 @@ export function PatternConversionDialog( {
 	return (
 		<Modal
 			title={
-				toTheme
+				title ??
+				( toTheme
 					? __( 'Convert to a Theme Pattern?', 'pattern-builder' )
-					: __( 'Convert to a User Pattern?', 'pattern-builder' )
+					: __( 'Convert to a User Pattern?', 'pattern-builder' ) )
 			}
 			onRequestClose={ isBusy ? () => {} : onCancel }
 			className="pattern-builder-conversion"
 			size="medium"
 		>
-			<p>
-				{ __(
-					'This pattern is in use. Each of these places will be updated to point at the converted pattern, and will keep any content it fills in.',
-					'pattern-builder'
-				) }
-			</p>
+			{ inUse && (
+				<p>
+					{ __(
+						'This pattern is in use. Each of these places will be updated to point at the converted pattern, and will keep any content it fills in.',
+						'pattern-builder'
+					) }
+				</p>
+			) }
 			<ul>
 				{ preview.files.map( ( place ) => (
 					<li key={ place.file }>
@@ -140,6 +151,7 @@ export function PatternConversionDialog( {
 					</li>
 				) }
 			</ul>
+			{ children }
 			<Flex justify="flex-end">
 				<FlexItem>
 					<Button
@@ -157,7 +169,7 @@ export function PatternConversionDialog( {
 						disabled={ isBusy }
 						onClick={ onConfirm }
 					>
-						{ __( 'Convert', 'pattern-builder' ) }
+						{ confirmLabel ?? __( 'Convert', 'pattern-builder' ) }
 					</Button>
 				</FlexItem>
 			</Flex>

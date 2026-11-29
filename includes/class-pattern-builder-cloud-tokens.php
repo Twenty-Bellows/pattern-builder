@@ -225,6 +225,88 @@ class Pattern_Builder_Cloud_Tokens {
 	}
 
 	/**
+	 * The presets a pattern's markup uses that the theme does not define: the ones the site's
+	 * Global Styles do, which have a value that could be written into the theme, and the ones
+	 * nothing on the site defines, which have none.
+	 *
+	 * @param string $content Serialized block markup.
+	 * @return array {
+	 *     addable: array[] PBP tokens, each `{ type, slug, name, value }`.
+	 *     unknown: array[] References with no value here, each `{ type, slug }`.
+	 * }
+	 */
+	public static function missing_from_theme( $content ) {
+		$addable = array();
+		$unknown = array();
+
+		foreach ( self::referenced( (string) $content ) as $type => $slugs ) {
+			foreach ( $slugs as $slug ) {
+				if ( self::find_preset( $type, $slug, array( 'theme', 'default' ) ) ) {
+					continue;
+				}
+
+				$preset = self::find_preset( $type, $slug, array( 'custom' ) );
+				$value  = $preset ? self::preset_value( $type, $preset ) : '';
+
+				if ( '' === $value || false === self::sanitize_value( $type, $value ) ) {
+					$unknown[] = array(
+						'type' => $type,
+						'slug' => $slug,
+					);
+					continue;
+				}
+
+				$addable[] = array(
+					'type'  => $type,
+					'slug'  => $slug,
+					'name'  => isset( $preset['name'] ) ? (string) $preset['name'] : ucwords( str_replace( '-', ' ', $slug ) ),
+					'value' => $value,
+				);
+			}
+		}
+
+		return array(
+			'addable' => $addable,
+			'unknown' => $unknown,
+		);
+	}
+
+	/**
+	 * Writes presets into the theme's `theme.json`, whatever else on the site defines them.
+	 *
+	 * @param array $tokens PBP token list, normally `missing_from_theme()`'s `addable`.
+	 * @return array|WP_Error Slugs written, keyed by type.
+	 */
+	public static function add_to_theme( $tokens ) {
+		$to_write = array();
+		$written  = array();
+
+		foreach ( (array) $tokens as $token ) {
+			$value = self::sanitize_value( $token['type'], (string) $token['value'] );
+			if ( false === $value ) {
+				continue;
+			}
+
+			$token['value']               = $value;
+			$to_write[ $token['type'] ][] = $token;
+			$written[ $token['type'] ][]  = $token['slug'];
+		}
+
+		if ( ! $to_write ) {
+			return array();
+		}
+
+		$result = Pattern_Builder_Theme_Json::edit(
+			'theme',
+			function ( $config ) use ( $to_write ) {
+				return self::merge_settings( $config, $to_write );
+			}
+		);
+
+		return is_wp_error( $result ) ? $result : $written;
+	}
+
+	/**
 	 * Write tokens into the chosen home.
 	 *
 	 * @param array  $tokens PBP token list (normally missing() output).
@@ -324,11 +406,12 @@ class Pattern_Builder_Cloud_Tokens {
 	 * Find a preset by slug in this site's merged settings, preferring user customizations
 	 * over the theme over core defaults.
 	 *
-	 * @param string $type Token type.
-	 * @param string $slug Preset slug.
+	 * @param string   $type    Token type.
+	 * @param string   $slug    Preset slug.
+	 * @param string[] $origins Where to look, in order: `custom`, `theme`, `default`.
 	 * @return array|null Preset entry.
 	 */
-	public static function find_preset( $type, $slug ) {
+	public static function find_preset( $type, $slug, $origins = array( 'custom', 'theme', 'default' ) ) {
 		$types = self::types();
 		if ( ! isset( $types[ $type ] ) ) {
 			return null;
@@ -338,17 +421,17 @@ class Pattern_Builder_Cloud_Tokens {
 		if ( ! is_array( $presets ) ) {
 			return null;
 		}
-		$origins = array();
-		foreach ( array( 'custom', 'theme', 'default' ) as $origin ) {
+		$lists = array();
+		foreach ( $origins as $origin ) {
 			if ( isset( $presets[ $origin ] ) && is_array( $presets[ $origin ] ) ) {
-				$origins[] = $presets[ $origin ];
+				$lists[] = $presets[ $origin ];
 			}
 		}
-		if ( ! $origins && array_values( $presets ) === $presets ) {
-			$origins[] = $presets;
+		if ( ! $lists && 3 === count( $origins ) && array_values( $presets ) === $presets ) {
+			$lists[] = $presets;
 		}
 
-		foreach ( $origins as $list ) {
+		foreach ( $lists as $list ) {
 			foreach ( $list as $entry ) {
 				if ( is_array( $entry ) && isset( $entry['slug'] ) && strtolower( (string) $entry['slug'] ) === strtolower( (string) $slug ) ) {
 					return $entry;

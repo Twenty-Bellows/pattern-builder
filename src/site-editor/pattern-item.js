@@ -112,3 +112,17 @@ export function getThemePattern( item ) {
 
 	return { id: slug, name: slug, title: item.title ?? '', source: 'theme' };
 }
+
+/**
+ * The title of a row's pattern, as text.
+ *
+ * @param {Object} item A row of the Patterns list.
+ * @return {string} The title, empty when the pattern has none.
+ */
+export function getPatternTitle( item ) {
+	const title = item?.title;
+
+	return typeof title === 'string'
+		? title
+		: title?.raw ?? title?.rendered ?? '';
+}
