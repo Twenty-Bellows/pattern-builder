@@ -291,8 +291,257 @@ class Test_Json_Text extends WP_UnitTestCase {
 		$this->assertStringEndsWith( ', "other": "x\/é"}', Pattern_Builder_Json_Text::update( $text, $data ) );
 	}
 
-	public function test_text_that_is_not_json_is_written_out_whole() {
-		$this->assertSame( array( 'a' => 1 ), json_decode( Pattern_Builder_Json_Text::update( "{ 'a': 1, }\n", array( 'a' => 1 ) ), true ) );
+	/**
+	 * Text that is not JSON.
+	 *
+	 * @return array[]
+	 */
+	public function not_json() {
+		return array(
+			'a trailing comma' => array( "{ \"a\": 1, }\n" ),
+			'a comment'        => array( "{\n\t// note\n\t\"a\": 1\n}\n" ),
+			'single quotes'    => array( "{ 'a': 1 }" ),
+			'nothing'          => array( '' ),
+			'half a file'      => array( '{ "a": [ 1, 2' ),
+			'too deep'         => array( str_repeat( '[', 600 ) . str_repeat( ']', 600 ) ),
+		);
+	}
+
+	/**
+	 * @dataProvider not_json
+	 *
+	 * @param string $text Text that is not JSON.
+	 */
+	public function test_text_that_is_not_json_is_refused_and_never_repaired( $text ) {
+		$result = Pattern_Builder_Json_Text::update( $text, array( 'a' => 1 ) );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'pattern_builder_json_invalid', $result->get_error_code() );
+	}
+
+	public function test_a_number_json_cannot_say_is_refused() {
+		foreach ( array( NAN, INF ) as $number ) {
+			$result = Pattern_Builder_Json_Text::update( '{"a": 1}', array( 'a' => $number ) );
+
+			$this->assertWPError( $result );
+			$this->assertSame( 'pattern_builder_json_unwritable', $result->get_error_code() );
+		}
+	}
+
+	public function test_a_space_before_a_comma_is_how_the_next_item_is_set_out_too() {
+		$this->assertSame( '{ "a": [ 1 , 2 , 3 ] }', Pattern_Builder_Json_Text::update( '{ "a": [ 1 , 2 ] }', array( 'a' => array( 1, 2, 3 ) ) ) );
+		$this->assertFalse( Pattern_Builder_Json_Text::$reformatted );
+		$this->assertSame( '{ "a": 1 , "b": 2 , "c": 3 }', Pattern_Builder_Json_Text::update( '{ "a": 1 , "b": 2 }', array( 'a' => 1, 'b' => 2, 'c' => 3 ) ) );
+		$this->assertSame( '{ "a": [ 1 ] }', Pattern_Builder_Json_Text::update( '{ "a": [ 1 , 2 ] }', array( 'a' => array( 1 ) ) ) );
+		$this->assertSame( "[\n\t1\n\t,\n\t2\n\t,\n\t3\n]", Pattern_Builder_Json_Text::update( "[\n\t1\n\t,\n\t2\n]", array( 1, 2, 3 ) ) );
+	}
+
+	public function test_presets_are_matched_by_slug_so_only_the_one_that_changed_is_rewritten() {
+		$text = "{\n\t\"palette\": [\n\t\t{ \"slug\": \"a\", \"color\": \"#AAA\" },\n\t\t{ \"slug\": \"b\", \"color\": \"#BBB\" },\n\t\t{ \"slug\": \"c\", \"color\": \"#CCC\" },\n\t\t{ \"slug\": \"d\", \"color\": \"#DDD\" }\n\t]\n}\n";
+		$item = static function ( $slug, $color ) {
+			return array(
+				'slug'  => $slug,
+				'color' => $color,
+			);
+		};
+
+		// One removed, a later one changed, one put in between two that stay.
+		$result = Pattern_Builder_Json_Text::update( $text, array( 'palette' => array( $item( 'a', '#AAA' ), $item( 'c', '#CCC' ), $item( 'x', '#000' ), $item( 'd', '#123' ) ) ) );
+
+		$this->assertSame(
+			"{\n\t\"palette\": [\n\t\t{ \"slug\": \"a\", \"color\": \"#AAA\" },\n\t\t{ \"slug\": \"c\", \"color\": \"#CCC\" },\n\t\t{\n\t\t\t\"slug\": \"x\",\n\t\t\t\"color\": \"#000\"\n\t\t},\n\t\t{ \"slug\": \"d\", \"color\": \"#123\" }\n\t]\n}\n",
+			$result
+		);
+		$this->assertFalse( Pattern_Builder_Json_Text::$reformatted );
+	}
+
+	public function test_a_new_empty_value_is_an_object_unless_theme_json_keeps_a_list_there() {
+		$result = Pattern_Builder_Json_Text::update(
+			"{\n\t\"version\": 3\n}\n",
+			array(
+				'version'  => 3,
+				'settings' => array(
+					'custom' => array(),
+					'color'  => array( 'palette' => array() ),
+				),
+				'styles'   => array(),
+			)
+		);
+
+		$this->assertSame( "{\n\t\"version\": 3,\n\t\"settings\": {\n\t\t\"custom\": {},\n\t\t\"color\": {\n\t\t\t\"palette\": []\n\t\t}\n\t},\n\t\"styles\": {}\n}\n", $result );
+	}
+
+	/**
+	 * A random document: nested objects and lists of every kind of value.
+	 *
+	 * @param int $depth How far down it may go.
+	 * @return mixed
+	 */
+	private function random_value( $depth ) {
+		$strings = array( 'a', 'x y', '{', '}', ',', ':', '"', '\\', "\n", "\t", '/', 'é', '日本', '</style>', 'http://x/y', '', 'a"b', "\r\n" );
+		$keys    = array( 'a', 'b', 'c', 'name', 'slug', 'settings', 'styles', 'palette', 'k"q', 'k\\b', 'ké', 'a b', '{', 'x:y' );
+
+		if ( $depth <= 0 || mt_rand( 0, 9 ) < 4 ) {
+			switch ( mt_rand( 0, 7 ) ) {
+				case 0:
+					return null;
+				case 1:
+					return (bool) mt_rand( 0, 1 );
+				case 2:
+					return mt_rand( -500, 500 );
+				case 3:
+					return mt_rand( -50000, 50000 ) / 1000 + 0.0005;
+				default:
+					return $strings[ mt_rand( 0, count( $strings ) - 1 ) ] . $strings[ mt_rand( 0, count( $strings ) - 1 ) ];
+			}
+		}
+
+		$value = array();
+		$count = array( 0, 1, 2, 3, 5 )[ mt_rand( 0, 4 ) ];
+		$named = (bool) mt_rand( 0, 1 );
+		for ( $index = 0; $index < $count; $index++ ) {
+			if ( $named ) {
+				$value[ $keys[ mt_rand( 0, count( $keys ) - 1 ) ] . ( mt_rand( 0, 2 ) ? '' : 'k' . mt_rand( 0, 50 ) ) ] = $this->random_value( $depth - 1 );
+			} else {
+				$value[] = mt_rand( 0, 3 ) ? $this->random_value( $depth - 1 ) : array(
+					'slug'  => 's' . mt_rand( 0, 6 ),
+					'color' => '#' . mt_rand( 100, 999 ),
+				);
+			}
+		}
+
+		return $value;
+	}
+
+	/**
+	 * A value written the way some file somewhere is: any indentation, any spacing.
+	 *
+	 * @param mixed  $value  The value.
+	 * @param array  $format How to write it.
+	 * @param string $indent The indentation so far.
+	 * @return string
+	 */
+	private function written( $value, $format, $indent = '' ) {
+		if ( ! is_array( $value ) ) {
+			return json_encode( $value, $format['flags'] | JSON_PRESERVE_ZERO_FRACTION ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- The exact bytes are the test.
+		}
+
+		$list  = array_is_list( $value );
+		$items = array();
+		foreach ( $value as $key => $item ) {
+			$text    = $this->written( $item, $format, $indent . $format['unit'] );
+			$items[] = $list ? $text : json_encode( (string) $key, $format['flags'] ) . $format['colon'] . $text; // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- The exact bytes are the test.
+		}
+
+		$open  = $list ? '[' : '{';
+		$close = $list ? ']' : '}';
+		if ( ! $items ) {
+			return $open . $close;
+		}
+		if ( $format['inline'] || ( $format['short'] && strlen( implode( '', $items ) ) < 50 && false === strpos( implode( '', $items ), "\n" ) ) ) {
+			return $open . $format['pad'] . implode( $format['comma'], $items ) . $format['pad'] . $close;
+		}
+
+		$line = $format['newline'] . $indent . $format['unit'];
+
+		return $open . $line . implode( ',' . $line, $items ) . $format['newline'] . $indent . $close;
+	}
+
+	/**
+	 * A tree with one thing about it changed at random.
+	 *
+	 * @param mixed $value A tree.
+	 * @return mixed
+	 */
+	private function edited( $value ) {
+		if ( is_array( $value ) && $value && mt_rand( 0, 9 ) < 6 ) {
+			$keys           = array_keys( $value );
+			$key            = $keys[ mt_rand( 0, count( $keys ) - 1 ) ];
+			$value[ $key ] = $this->edited( $value[ $key ] );
+
+			return $value;
+		}
+		if ( ! is_array( $value ) ) {
+			return $this->random_value( 2 );
+		}
+
+		$list = array_is_list( $value );
+		switch ( mt_rand( 0, 6 ) ) {
+			case 0:
+				if ( $list ) {
+					$value[] = $this->random_value( 2 );
+				} else {
+					$value[ 'n' . mt_rand( 0, 99 ) ] = $this->random_value( 2 );
+				}
+				return $value;
+			case 1:
+				if ( $list ) {
+					array_unshift( $value, $this->random_value( 2 ) );
+				}
+				return $value;
+			case 2:
+				if ( $value ) {
+					$keys = array_keys( $value );
+					unset( $value[ $keys[ mt_rand( 0, count( $keys ) - 1 ) ] ] );
+				}
+				return $list ? array_values( $value ) : $value;
+			case 3:
+				if ( $list ) {
+					shuffle( $value );
+				}
+				return $value;
+			case 4:
+				if ( $list && $value ) {
+					array_splice( $value, mt_rand( 0, count( $value ) ), 0, array( $this->random_value( 2 ) ) );
+				}
+				return $value;
+			case 5:
+				return array();
+			default:
+				return $this->random_value( 2 );
+		}
+	}
+
+	public function test_random_documents_take_random_changes_without_ever_being_written_out_whole() {
+		mt_srand( 20261129 );
+
+		for ( $round = 0; $round < 1500; $round++ ) {
+			$document = array(
+				'version'  => 3,
+				'settings' => $this->random_value( 3 ),
+				'styles'   => $this->random_value( 4 ),
+			);
+			$minified = ! mt_rand( 0, 5 );
+			$format   = array(
+				'unit'    => array( "\t", '  ', '    ', '   ' )[ mt_rand( 0, 3 ) ],
+				'newline' => mt_rand( 0, 4 ) ? "\n" : "\r\n",
+				'colon'   => $minified ? ':' : array( ': ', ':', ' : ' )[ mt_rand( 0, 2 ) ],
+				'inline'  => $minified,
+				'short'   => (bool) mt_rand( 0, 1 ),
+				'pad'     => $minified ? '' : array( '', ' ' )[ mt_rand( 0, 1 ) ],
+				'comma'   => $minified ? ',' : array( ', ', ',', ' , ' )[ mt_rand( 0, 2 ) ],
+				'flags'   => array( 0, JSON_UNESCAPED_SLASHES, JSON_UNESCAPED_UNICODE, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE )[ mt_rand( 0, 3 ) ],
+			);
+			$text     = ( mt_rand( 0, 11 ) ? '' : "\xEF\xBB\xBF" ) . $this->written( $document, $format ) . array( "\n", '', "\n\n", "\r\n" )[ mt_rand( 0, 3 ) ];
+			$read     = $this->decoded( $text );
+
+			$this->assertSame( $text, Pattern_Builder_Json_Text::update( $text, $read ), 'Writing back what was read changed the text.' );
+
+			$data = $read;
+			for ( $edit = mt_rand( 1, 3 ); $edit > 0; $edit-- ) {
+				$data = $this->edited( $data );
+			}
+			if ( ! is_array( $data ) ) {
+				$data = array( $data );
+			}
+
+			$result = Pattern_Builder_Json_Text::update( $text, $data );
+			$this->assertIsString( $result );
+			$this->assertFalse( Pattern_Builder_Json_Text::$reformatted, "Round {$round} was written out whole:\n{$text}\n" . wp_json_encode( $data ) );
+			$this->assertTrue( Pattern_Builder_Json_Text::same( $this->decoded( $result ), $data ), "Round {$round} does not read back as the data." );
+			$this->assertSame( $result, Pattern_Builder_Json_Text::update( $result, $data ), "Round {$round} changed again when written a second time." );
+			$this->assertSame( 0 === strpos( $text, "\xEF\xBB\xBF" ), 0 === strpos( $result, "\xEF\xBB\xBF" ) );
+		}
 	}
 
 	public function test_a_new_file_is_written_with_tabs_and_a_last_newline() {

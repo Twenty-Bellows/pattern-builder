@@ -163,6 +163,12 @@ class Pattern_Builder_Theme_Json {
 			$text = Pattern_Builder_Json_Text::update( $original, $data );
 		}
 
+		if ( is_wp_error( $text ) ) {
+			return $text;
+		}
+		if ( Pattern_Builder_Json_Text::$reformatted ) {
+			wp_trigger_error( __METHOD__, sprintf( 'Pattern Builder rewrote %s whole: a change to it did not read back as the data it was given.', basename( $path ) ) );
+		}
 		if ( $text === $original ) {
 			return true;
 		}
