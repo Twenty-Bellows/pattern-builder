@@ -2,8 +2,10 @@
 
 A WordPress plugin for creating, editing and organising block patterns in the
 admin. Theme patterns (PHP files in `patterns/`) and user patterns (`wp_block`
-posts) are managed in one interface, edited in the WordPress editor, and
-optionally shared through [patternbuilderwp.com](https://patternbuilderwp.com).
+posts) are managed in one interface — the Site Editor's own Patterns list on
+WordPress 7.2, the plugin's screen under Appearance before it — edited in the
+WordPress editor, and optionally shared through
+[patternbuilderwp.com](https://patternbuilderwp.com).
 Patterns a plugin registers are browsable beside them; copying one into the
 theme, with the patterns it places, makes it yours to edit. On a development or
 staging site, saving a template or a template part in the Site Editor writes

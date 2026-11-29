@@ -122,11 +122,28 @@ class Site {
 	/**
 	 * Has the site carry a pattern a plugin registered, `e2e-plugin/banner`,
 	 * titled Plugin Banner, from the next request until the next reset.
+	 *
+	 * @param {Object}  [options]
+	 * @param {boolean} [options.inserter=true] Whether the plugin has it shown
+	 *                                          in the inserter.
 	 */
-	async registerPluginPattern() {
+	async registerPluginPattern( { inserter = true } = {} ) {
 		await this.requestUtils.rest( {
 			method: 'POST',
 			path: `${ HELPER }/plugin-pattern`,
+			data: { inserter },
+		} );
+	}
+
+	/**
+	 * Connects the test user to a stand-in for patternbuilderwp.com that the
+	 * site answers for itself: an account with an empty Personal collection.
+	 * It lasts until the next reset, and nothing leaves the site.
+	 */
+	async connectCloudAccount() {
+		await this.requestUtils.rest( {
+			method: 'POST',
+			path: `${ HELPER }/cloud-account`,
 		} );
 	}
 

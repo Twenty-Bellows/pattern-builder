@@ -32,6 +32,25 @@ class Pattern_Builder_Admin {
 	}
 
 	/**
+	 * Where a pattern opens in the editor: this screen, in its edit mode.
+	 *
+	 * @param Abstract_Pattern $pattern A theme pattern or a user pattern.
+	 * @return string Admin URL.
+	 */
+	public static function edit_url( Abstract_Pattern $pattern ) {
+		$args = array(
+			'page'    => self::PAGE_SLUG,
+			'pattern' => rawurlencode( (string) $pattern->id ),
+		);
+
+		if ( 'theme' !== $pattern->source ) {
+			$args['type'] = 'user';
+		}
+
+		return add_query_arg( $args, admin_url( 'themes.php' ) );
+	}
+
+	/**
 	 * Lets this screen's editor edit block bindings.
 	 *
 	 * Core maps `edit_block_binding` to `do_not_allow` for an editor context
@@ -214,12 +233,30 @@ class Pattern_Builder_Admin {
 						'tileBase'         => $pattern ? '' : Pattern_Builder_Preview::tile_base(),
 						'designVersion'    => $pattern ? '' : Pattern_Builder_Preview::design_version(),
 						'agents'           => $pattern ? null : Pattern_Builder_Mcp::client_state(),
-					)
+					) + ( $pattern ? array() : self::browse_state() )
 				)
 			),
 			'before'
 		);
 		do_action( 'enqueue_block_editor_assets' );
+	}
+
+	/**
+	 * What decides the browse screen's tabs and the one it opens on.
+	 *
+	 * @return array {
+	 *     @type string $siteEditorPatternsUrl The Site Editor's Patterns list, where Pattern
+	 *                                         Builder is in it; an empty string anywhere else.
+	 *     @type bool   $connected             Whether the current user is connected to the cloud.
+	 * }
+	 */
+	public static function browse_state(): array {
+		return array(
+			'siteEditorPatternsUrl' => Pattern_Builder_Site_Editor::is_available()
+				? admin_url( 'site-editor.php?p=%2Fpattern' )
+				: '',
+			'connected'             => Pattern_Builder_Cloud::is_connected(),
+		);
 	}
 
 	/**
