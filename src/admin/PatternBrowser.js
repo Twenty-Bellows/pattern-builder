@@ -41,7 +41,6 @@ import { AgentsTab } from './AgentsTab';
 import {
 	browseTabs,
 	initialTab,
-	THEME,
 	USER,
 	PLUGIN,
 	UPLOADED,
