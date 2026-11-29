@@ -171,9 +171,9 @@ class Test_Site_Data extends Pattern_Test_Case {
 		}
 	}
 
-	public function test_no_case_keeps_an_attachment_class_or_a_row_id() {
+	public function test_no_case_keeps_an_attachment_on_an_image_or_a_row_in_its_attributes() {
 		foreach ( $this->cases() as $case ) {
-			$this->assertDoesNotMatchRegularExpression( '/wp-image-\d|data-id=|"(?:id|mediaId|ref|userId|parentPageID|selectedAuthor)":/', $case['after'], $case['name'] );
+			$this->assertDoesNotMatchRegularExpression( '/<img[^>]*\sclass="[^"]*wp-image-\d|<a[^>]*\sdata-id=|"(?:id|mediaId|ref|userId|parentPageID|selectedAuthor)":/', $case['after'], $case['name'] );
 		}
 	}
 

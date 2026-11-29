@@ -177,5 +177,43 @@
             "core/cover id"
         ],
         "editor": false
+    },
+    {
+        "name": "An image with a caption that talks about its class",
+        "before": "<!-- wp:image {\"id\":12,\"sizeSlug\":\"large\",\"linkDestination\":\"none\"} -->\n<figure class=\"wp-block-image size-large\"><img src=\"http://example.org/wp-content/uploads/2026/01/photo.jpg\" alt=\"\" class=\"wp-image-12\"/><figcaption class=\"wp-element-caption\">The class is wp-image-12 here</figcaption></figure>\n<!-- /wp:image -->",
+        "after": "<!-- wp:image {\"sizeSlug\":\"large\",\"linkDestination\":\"none\"} -->\n<figure class=\"wp-block-image size-large\"><img src=\"http://example.org/wp-content/uploads/2026/01/photo.jpg\" alt=\"\"/><figcaption class=\"wp-element-caption\">The class is wp-image-12 here</figcaption></figure>\n<!-- /wp:image -->",
+        "removed": [
+            "core/image id"
+        ]
+    },
+    {
+        "name": "An image placed in a paragraph",
+        "before": "<!-- wp:paragraph -->\n<p>Before <img class=\"wp-image-12\" style=\"width: 20px;\" src=\"http://example.org/wp-content/uploads/2026/01/photo.jpg\" alt=\"\"> after, and the words wp-image-12.</p>\n<!-- /wp:paragraph -->",
+        "after": "<!-- wp:paragraph -->\n<p>Before <img style=\"width: 20px;\" src=\"http://example.org/wp-content/uploads/2026/01/photo.jpg\" alt=\"\"> after, and the words wp-image-12.</p>\n<!-- /wp:paragraph -->",
+        "removed": []
+    },
+    {
+        "name": "Media & Text holding an image of its own",
+        "before": "<!-- wp:media-text {\"mediaId\":12,\"mediaType\":\"image\"} -->\n<div class=\"wp-block-media-text is-stacked-on-mobile\"><figure class=\"wp-block-media-text__media\"><img src=\"http://example.org/wp-content/uploads/2026/01/photo.jpg\" alt=\"\" class=\"wp-image-12 size-full\"/></figure><div class=\"wp-block-media-text__content\"><!-- wp:image {\"id\":13,\"sizeSlug\":\"large\",\"linkDestination\":\"none\"} -->\n<figure class=\"wp-block-image size-large\"><img src=\"http://example.org/wp-content/uploads/2026/01/other.jpg\" alt=\"\" class=\"wp-image-13\"/></figure>\n<!-- /wp:image --></div></div>\n<!-- /wp:media-text -->",
+        "after": "<!-- wp:media-text {\"mediaType\":\"image\"} -->\n<div class=\"wp-block-media-text is-stacked-on-mobile\"><figure class=\"wp-block-media-text__media\"><img src=\"http://example.org/wp-content/uploads/2026/01/photo.jpg\" alt=\"\"/></figure><div class=\"wp-block-media-text__content\"><!-- wp:image {\"sizeSlug\":\"large\",\"linkDestination\":\"none\"} -->\n<figure class=\"wp-block-image size-large\"><img src=\"http://example.org/wp-content/uploads/2026/01/other.jpg\" alt=\"\"/></figure>\n<!-- /wp:image --></div></div>\n<!-- /wp:media-text -->",
+        "removed": [
+            "core/media-text mediaId",
+            "core/image id"
+        ]
+    },
+    {
+        "name": "A navigation link bound to the page it named",
+        "before": "<!-- wp:navigation -->\n<!-- wp:navigation-link {\"label\":\"About\",\"type\":\"page\",\"id\":7,\"url\":\"http://example.org/about/\",\"kind\":\"post-type\",\"metadata\":{\"bindings\":{\"url\":{\"source\":\"core/post-data\",\"args\":{\"field\":\"link\"}}}}} /-->\n<!-- /wp:navigation -->",
+        "after": "<!-- wp:navigation -->\n<!-- wp:navigation-link {\"label\":\"About\",\"type\":\"page\",\"url\":\"http://example.org/about/\",\"kind\":\"post-type\"} /-->\n<!-- /wp:navigation -->",
+        "removed": [
+            "core/navigation-link id",
+            "core/navigation-link metadata.bindings.url"
+        ]
+    },
+    {
+        "name": "Words, code and a class someone chose that only look like an attachment",
+        "before": "<!-- wp:paragraph -->\n<p>Add the wp-image-12 class and data-id=\"5\" to it.</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:code -->\n<pre class=\"wp-block-code\"><code>&lt;img class=\"wp-image-12\" data-id=\"3\"&gt; .wp-image-12 { }</code></pre>\n<!-- /wp:code -->\n\n<!-- wp:group {\"className\":\"wp-image-7 hero\",\"layout\":{\"type\":\"constrained\"}} -->\n<div class=\"wp-block-group wp-image-7 hero\"></div>\n<!-- /wp:group -->",
+        "after": "<!-- wp:paragraph -->\n<p>Add the wp-image-12 class and data-id=\"5\" to it.</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:code -->\n<pre class=\"wp-block-code\"><code>&lt;img class=\"wp-image-12\" data-id=\"3\"&gt; .wp-image-12 { }</code></pre>\n<!-- /wp:code -->\n\n<!-- wp:group {\"className\":\"wp-image-7 hero\",\"layout\":{\"type\":\"constrained\"}} -->\n<div class=\"wp-block-group wp-image-7 hero\"></div>\n<!-- /wp:group -->",
+        "removed": []
     }
 ]

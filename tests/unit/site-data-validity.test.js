@@ -12,6 +12,7 @@ global.TextDecoder = util.TextDecoder;
 
 const { parse } = require( '@wordpress/blocks' );
 const { registerCoreBlocks } = require( '@wordpress/block-library' );
+const { findOutdatedBlocks } = require( '../../src/utils/blockValidity' );
 const cases = require( '../php/fixtures/site-data-cases.json' );
 
 /**
@@ -53,6 +54,10 @@ describe( 'markup with this site’s database IDs removed', () => {
 		( name, item ) => {
 			expect( invalid( parse( item.before ) ) ).toEqual( [] );
 			expect( invalid( parse( item.after ) ) ).toEqual( [] );
+			// Valid only as something the block used to save is not what it saves: the
+			// editor would rewrite it on the first edit.
+			expect( findOutdatedBlocks( item.before ) ).toEqual( [] );
+			expect( findOutdatedBlocks( item.after ) ).toEqual( [] );
 			expect( warn ).not.toHaveBeenCalled();
 		}
 	);
