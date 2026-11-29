@@ -65,7 +65,7 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 				array(
 					'methods'             => WP_REST_Server::CREATABLE,
 					'callback'            => array( $this, 'create_item' ),
-					'permission_callback' => array( $this, 'update_items_permissions_check' ),
+					'permission_callback' => array( $this, 'create_item_permissions_check' ),
 					'args'                => $this->get_endpoint_args_for_item_schema( WP_REST_Server::CREATABLE ),
 				),
 				'schema' => array( $this, 'get_public_item_schema' ),
@@ -144,6 +144,47 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 			__( 'Sorry, you are not allowed to manage theme patterns.', 'pattern-builder' ),
 			array( 'status' => rest_authorization_required_code() )
 		);
+	}
+
+	/**
+	 * Checks whether the user can create a pattern: a theme pattern for whoever manages the
+	 * theme, and a duplicate of a user pattern for whoever may read it and create another.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return true|WP_Error
+	 */
+	public function create_item_permissions_check( $request ) {
+		$source = $this->user_pattern_to_duplicate( $request );
+
+		if ( null !== $source
+			&& current_user_can( get_post_type_object( 'wp_block' )->cap->create_posts )
+			&& current_user_can( 'read_post', (int) $source->id ) ) {
+			return true;
+		}
+
+		return $this->update_items_permissions_check( $request );
+	}
+
+	/**
+	 * The user pattern a request asks to duplicate, which is one the library lists.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return Abstract_Pattern|null
+	 */
+	protected function user_pattern_to_duplicate( $request ) {
+		$id = (string) $request['duplicateOf'];
+
+		if ( ! ctype_digit( $id ) ) {
+			return null;
+		}
+
+		foreach ( $this->store->get_user_patterns() as $pattern ) {
+			if ( (int) $pattern->id === (int) $id ) {
+				return $pattern;
+			}
+		}
+
+		return null;
 	}
 
 	/**
@@ -281,6 +322,18 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 			$pattern->id       = $pattern->name;
 		}
 
+		$options = $this->get_save_options( $request );
+
+		// A rename: the one header line changes and the rest of the file is not rewritten.
+		if ( 'user' !== $request['source'] && $pattern->title !== $original->title ) {
+			$as_titled        = clone $original;
+			$as_titled->title = $pattern->title;
+
+			if ( get_object_vars( $as_titled ) === get_object_vars( $pattern ) ) {
+				$options['title_only'] = true;
+			}
+		}
+
 		if ( 'user' === $request['source'] ) {
 			$repointed = null;
 			$converted = $this->store->convert_theme_pattern_to_user( $pattern, $repointed );
@@ -292,7 +345,7 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 			return rest_ensure_response( $this->with_repointed( $this->prepare_pattern_for_response( $converted, $request ), $repointed ) );
 		}
 
-		$saved = $this->store->update_theme_pattern( $pattern, $this->get_save_options( $request ) );
+		$saved = $this->store->update_theme_pattern( $pattern, $options );
 
 		if ( is_wp_error( $saved ) ) {
 			return $this->as_rest_error( $saved );
@@ -345,8 +398,8 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 		$id      = (string) $request['duplicateOf'];
 		$pattern = $this->store->find_theme_pattern( $id );
 
-		if ( null === $pattern && ctype_digit( $id ) && 'wp_block' === get_post_type( (int) $id ) ) {
-			$pattern = Abstract_Pattern::from_post( get_post( (int) $id ) );
+		if ( null === $pattern ) {
+			$pattern = $this->user_pattern_to_duplicate( $request );
 		}
 
 		if ( null === $pattern ) {
@@ -807,7 +860,7 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 					'type'        => 'integer',
 				),
 				'duplicateOf'        => array(
-					'description' => __( 'On creation, the pattern to duplicate: a theme pattern’s namespaced name, which makes another theme pattern, or a user pattern’s post ID, which makes another user pattern. The copy carries everything but the slug and the cloud reference, and is titled as WordPress titles a duplicate unless a title is sent. Only the title is read from the rest of the request. A plugin pattern is copied with fromPlugin instead.', 'pattern-builder' ),
+					'description' => __( 'On creation, the pattern to duplicate: a theme pattern’s namespaced name, which makes another theme pattern, or a user pattern’s post ID, which makes another user pattern. The copy carries everything but the slug, the cloud reference and a plugin origin, and is titled as WordPress titles a duplicate unless a title is sent. Only the title is read from the rest of the request. A plugin pattern is copied with fromPlugin instead.', 'pattern-builder' ),
 					'type'        => array( 'string', 'integer' ),
 				),
 				'fromPlugin'         => array(

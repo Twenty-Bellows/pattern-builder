@@ -4,6 +4,7 @@
 
 import {
 	PATTERN_IN_USE,
+	fileKey,
 	hasInstances,
 	instancesFromError,
 	instancesPath,
@@ -68,5 +69,16 @@ describe( 'instancesFromError', () => {
 			} )
 		).toBeNull();
 		expect( instancesFromError( undefined ) ).toBeNull();
+	} );
+} );
+
+describe( 'fileKey', () => {
+	it( 'tells apart a file a child theme and its parent both hold', () => {
+		const files = [
+			{ kind: 'template', file: 'templates/index.html' },
+			{ kind: 'template', file: 'templates/index.html' },
+		];
+
+		expect( new Set( files.map( fileKey ) ).size ).toBe( 2 );
 	} );
 } );

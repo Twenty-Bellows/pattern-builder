@@ -506,7 +506,13 @@ trashed page that places the pattern is one.
 Two routes carry it. `GET /pattern-builder/v1/instances` takes the same `type`
 and `id` as the conversion route and answers `files`, `plugins`, `posts` (the
 first ten) and `postTotal`, in the shapes that route uses and with no
-filesystem paths; it reads and changes nothing. `DELETE` on the theme pattern
+filesystem paths; it reads and changes nothing. It is for whoever may delete
+the pattern: `edit_theme_options` for a theme pattern, and for a user pattern
+whoever may delete that post, so an Editor is asked about the user patterns an
+Editor can delete. A post the asker may not read is counted in `postTotal` and
+not named, so the count stays true and no title is shown to someone who could
+not have opened the post. The conversion route's answer is built from the same
+`instances()`. `DELETE` on the theme pattern
 route takes `confirmed`, and without it answers the same instances in the
 error's data, so a pattern that came into use between the question and the
 delete is still asked about. The parameter is not core's `force`, which on a
@@ -524,25 +530,35 @@ shows `PatternDeleteDialog` before deleting with `confirmed`.
 a theme pattern from a theme pattern, through `update_theme_pattern()`, and a
 user pattern from a user pattern, through `create_user_pattern()`;
 `Pattern_File_Store::duplicate_pattern()` does both. The answer is the new
-pattern as the collection lists it. The copy is titled with core's own
-`%s (Copy)` in core's text domain, so it reads as WordPress translates it,
-unless the request sends a `title`. A theme copy is named after its original
-with `-copy`, numbered until neither a pattern nor a file has the name, since
-a file in the way would otherwise be written over.
+pattern as the collection lists it. Duplicating a theme pattern takes
+`edit_theme_options`; duplicating a user pattern takes what creating a
+`wp_block` and reading that one take, and only a user pattern the library
+lists is duplicated, so a draft or a trashed one is not found. The copy is
+titled `%s (Copy)`, the words core's editor gives a duplicate, unless the
+request sends a `title`. The string is this plugin's own to translate, because
+core ships its copy only to JavaScript. A theme copy is named after its
+original with `-copy`, and `unused_theme_name()` numbers it until neither a
+pattern nor a file has the name, since a file in the way would otherwise be
+written over. It is always named in the active theme's namespace: a copy of
+`studio/heroes/hero` is `{theme}/hero-copy`, because a three-segment name is a
+cloud name and the copy is not on the cloud.
 
-Every header is carried, the preserved comment lines among them, but two. The
+Every header is carried, the preserved comment lines among them, but two, and
+the same two are left off a user pattern's copy. The
 `Cloud:` reference is dropped: it names the original's copy on the cloud, and
 two local patterns answering to one cloud pattern would each update it over the
 other. An `Origin:` naming a cloud pattern is kept, because whose work a
 pattern started as is as true of the copy. An `Origin:` with a scheme is
 dropped, because `plugin:` is how `find_copy_of_plugin_pattern()` recognises
-the theme's one copy of a registered pattern, and a second pattern carrying it
+the site's one copy of a registered pattern, and a second pattern carrying it
 would make that ambiguous.
 
-The content is the pattern as it was last saved, written as it stands: images
-it points at elsewhere are not imported, links to the theme's own files go
-back to the calls they were, and a pattern whose file holds localized strings
-is written localized. A file that holds any other PHP is not duplicated
+The content is the pattern as it was last saved. Images it points at elsewhere
+are not imported, and links to the theme's own files go back to the calls they
+were. Localization is all or nothing: the copy of a file that holds any
+localized string is written with every string localized, including ones the
+original had left plain, and the copy of a file that holds none has none. A
+file that holds any other PHP is not duplicated
 (`pattern_file_has_custom_php`), for the reason it is not saved: the pattern
 in hand is the output of one run, and a copy of that is not a copy of the file.
 A plugin's pattern is refused and pointed at `fromPlugin`, which already copies
@@ -550,10 +566,18 @@ one into the theme.
 
 **Rename changes the title only**, as WordPress's own Rename does. A theme
 pattern's slug is its address and a user pattern's post ID is, and neither
-moves, so nothing needs repointing. An update that sends a title and no `name`
-rewrites the `Title:` header in place; the slug, the file's name and every
-reference stay as they were. An update that does send a different `name` still
-moves the file, as the Metadata panel offers, and that path repoints nothing.
+moves, so nothing needs repointing. An update whose only difference from the
+pattern on disk is its title goes through `update_theme_pattern()` with
+`title_only`, which rewrites the `Title:` line as text and leaves every other
+byte of the file alone. A whole write would do more than rename: it re-renders
+the file, so it would flatten localized strings unless asked to localize, and
+import the images the pattern points at. It is also why a file that is a
+program can be renamed though it can't be saved, since the one line changed is
+inside the header comment and `header_value()` keeps the title there. A user
+pattern is renamed through core's route, which leaves its slug alone. An
+update that changes anything else is a whole write as before, and one that
+sends a different `name` still moves the file, as the Metadata panel offers,
+and repoints nothing.
 
 ## Names
 

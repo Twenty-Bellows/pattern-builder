@@ -51,3 +51,16 @@ export function instancesFromError( error ) {
 		? error.data?.instances ?? null
 		: null;
 }
+
+/**
+ * A list key for a theme file that places the pattern. The path alone will not do: it is
+ * relative to its theme, and a child theme and its parent can each hold a file at the same
+ * one.
+ *
+ * @param {Object} place `{ kind, file }`.
+ * @param {number} index Its position in the answer.
+ * @return {string} A key no other file in the answer has.
+ */
+export function fileKey( place, index ) {
+	return `${ index }:${ place.file }`;
+}

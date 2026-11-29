@@ -494,8 +494,8 @@ class Pattern_File_Store {
 	}
 
 	/**
-	 * A namespaced name the theme is not already using, numbering the one given until it is
-	 * free.
+	 * A namespaced name the theme is not already using, numbering the one given until no
+	 * pattern has it and no file is in the way.
 	 *
 	 * @param string $name The namespaced name a copy would like.
 	 * @return string
@@ -503,11 +503,22 @@ class Pattern_File_Store {
 	public function unused_theme_name( $name ) {
 		$suffix = 2;
 
-		while ( null !== $this->find_theme_pattern( $name . '-' . $suffix ) ) {
+		while ( $this->theme_name_is_taken( $name . '-' . $suffix ) ) {
 			++$suffix;
 		}
 
 		return $name . '-' . $suffix;
+	}
+
+	/**
+	 * Whether a new theme pattern cannot take a name: a pattern has it, or the file it would
+	 * be written to is another pattern's.
+	 *
+	 * @param string $name A namespaced name.
+	 * @return bool
+	 */
+	private function theme_name_is_taken( $name ) {
+		return null !== $this->find_theme_pattern( $name ) || file_exists( $this->path_for_name( $name ) );
 	}
 
 	/**
@@ -566,10 +577,66 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * Changes the `Title:` header of a theme pattern's file and nothing else in it, so a
+	 * rename neither re-renders the pattern nor needs to: the file is rewritten as text.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern, carrying its new title.
+	 * @return Abstract_Pattern|WP_Error|null The pattern as re-read from disk; or null when
+	 * the file has no `Title:` line to change, and so has to be written whole.
+	 */
+	private function retitle_theme_pattern_file( Abstract_Pattern $pattern ) {
+		$path = $this->get_pattern_filepath( $pattern );
+		if ( is_wp_error( $path ) ) {
+			return null;
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file, read as text.
+		$source = (string) file_get_contents( $path );
+		$title  = self::header_value( $pattern->title );
+		// The line get_file_data() reads the title from: the first one, and only the first.
+		$retitled = preg_replace_callback(
+			'/^((?:[ \t]*<\?php)?[ \t\/*#@]*Title:)[^\r\n]*/mi',
+			static function ( $matches ) use ( $title ) {
+				return $matches[1] . ' ' . $title;
+			},
+			$source,
+			1,
+			$count
+		);
+
+		if ( ! is_string( $retitled ) || 1 !== $count ) {
+			return null;
+		}
+
+		// A title cannot leave the comment it is written into; this is the check that it did not.
+		if ( Abstract_Pattern::find_custom_php( $retitled ) !== Abstract_Pattern::find_custom_php( $source ) ) {
+			return null;
+		}
+
+		$written = Pattern_Builder_Security::safe_file_write(
+			$path,
+			$retitled,
+			array(
+				get_stylesheet_directory() . '/patterns',
+				get_template_directory() . '/patterns',
+			)
+		);
+
+		if ( is_wp_error( $written ) ) {
+			return $written;
+		}
+
+		self::forget_compiled( $path );
+		$this->flush_pattern_caches();
+
+		return Abstract_Pattern::from_file( $path );
+	}
+
+	/**
 	 * Makes a second pattern out of one: a theme pattern from a theme pattern, a user pattern
 	 * from a user pattern. The copy carries everything the pattern does but what names the
 	 * pattern itself: its slug, its `Cloud:` reference, and an `Origin:` that says it is this
-	 * theme's copy of a plugin's pattern.
+	 * site's copy of a plugin's pattern.
 	 *
 	 * @param Abstract_Pattern $pattern The pattern to duplicate.
 	 * @param string           $title The copy's title, or '' for the one WordPress gives a
@@ -587,12 +654,16 @@ class Pattern_File_Store {
 
 		if ( ! is_string( $title ) || '' === trim( $title ) ) {
 			/* translators: %s: Existing pattern title */
-			$title = sprintf( _x( '%s (Copy)', 'pattern' ), $pattern->title ); // phpcs:ignore WordPress.WP.I18n.MissingArgDomain -- WordPress's own string for a duplicated pattern, so it reads as WordPress translates it.
+			$title = sprintf( _x( '%s (Copy)', 'pattern', 'pattern-builder' ), $pattern->title );
 		}
 
 		$copy        = clone $pattern;
 		$copy->title = $title;
 		$copy->cloud = '';
+
+		if ( ! self::is_cloud_origin( $copy->origin ) ) {
+			$copy->origin = '';
+		}
 
 		if ( 'user' === $pattern->source ) {
 			if ( ! current_user_can( get_post_type_object( 'wp_block' )->cap->create_posts ) ) {
@@ -621,11 +692,12 @@ class Pattern_File_Store {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file, read as text.
 		$source = is_wp_error( $source_path ) ? '' : (string) file_get_contents( $source_path );
 
-		if ( ! self::is_cloud_origin( $copy->origin ) ) {
-			$copy->origin = '';
-		}
+		// A copy is this theme's work, whatever namespace its original was installed under.
+		$wanted = 0 === strpos( $pattern->name, get_stylesheet() . '/' )
+			? $pattern->name . '-copy'
+			: get_stylesheet() . '/' . basename( $pattern->name ) . '-copy';
 
-		$copy->name     = $this->unused_copy_name( $pattern->name );
+		$copy->name     = $this->theme_name_is_taken( $wanted ) ? $this->unused_theme_name( $wanted ) : $wanted;
 		$copy->id       = $copy->name;
 		$copy->filePath = null; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
 
@@ -637,24 +709,6 @@ class Pattern_File_Store {
 				'localize'      => 1 === preg_match( '/<\?php\s+echo\s+(?:' . implode( '|', Abstract_Pattern::LOCALIZED_STRING_FUNCTIONS ) . ')\s*\(/', $source ),
 			)
 		);
-	}
-
-	/**
-	 * A name for a copy of a theme pattern that no pattern has and no file is in the way of.
-	 *
-	 * @param string $name The namespaced name of the pattern being copied.
-	 * @return string
-	 */
-	private function unused_copy_name( $name ) {
-		$wanted = $name . '-copy';
-		$suffix = 1;
-
-		do {
-			$candidate = 1 === $suffix ? $wanted : $wanted . '-' . $suffix;
-			++$suffix;
-		} while ( null !== $this->find_theme_pattern( $candidate ) || file_exists( $this->path_for_name( $candidate ) ) );
-
-		return $candidate;
 	}
 
 	/**
@@ -721,7 +775,8 @@ class Pattern_File_Store {
 	 *
 	 * @param Abstract_Pattern $pattern The pattern to update.
 	 * @param array            $options Optional settings: 'localize' (bool),
-	 * 'import_images' (bool).
+	 * 'import_images' (bool), 'title_only' (bool) to change the `Title:` header's line and
+	 * no other byte of the file.
 	 * @return Abstract_Pattern|WP_Error The pattern as re-read from disk, or an error.
 	 */
 	public function update_theme_pattern( Abstract_Pattern $pattern, $options = array() ) {
@@ -735,6 +790,13 @@ class Pattern_File_Store {
 		$pattern->name = self::namespaced_name( $pattern->name );
 		if ( 'theme' === $pattern->source ) {
 			$pattern->id = $pattern->name;
+		}
+
+		if ( ! empty( $options['title_only'] ) ) {
+			$retitled = $this->retitle_theme_pattern_file( $pattern );
+			if ( null !== $retitled ) {
+				return $retitled;
+			}
 		}
 
 		$writable = $this->refuse_if_file_has_custom_php( $pattern );
@@ -919,13 +981,16 @@ class Pattern_File_Store {
 		$pattern = $this->export_pattern_image_assets( $pattern );
 
 		$post_id = wp_insert_post(
-			array(
-				'post_title'   => $pattern->title,
-				'post_name'    => basename( $pattern->name ),
-				'post_content' => $pattern->content,
-				'post_excerpt' => $pattern->description,
-				'post_type'    => 'wp_block',
-				'post_status'  => 'publish',
+			// wp_insert_post() takes slashed data, and block attributes are full of backslashes.
+			wp_slash(
+				array(
+					'post_title'   => $pattern->title,
+					'post_name'    => basename( $pattern->name ),
+					'post_content' => $pattern->content,
+					'post_excerpt' => $pattern->description,
+					'post_type'    => 'wp_block',
+					'post_status'  => 'publish',
+				)
 			),
 			true
 		);

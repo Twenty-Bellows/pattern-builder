@@ -1,7 +1,8 @@
-import { __, _n, sprintf } from '@wordpress/i18n';
+import { __, sprintf } from '@wordpress/i18n';
 import { Button, Flex, FlexItem, Modal } from '@wordpress/components';
 
 import { describePost } from './PatternConversionDialog';
+import { fileKey } from '../utils/patternDeletion';
 
 /**
  * Asks before deleting a pattern that is in use.
@@ -34,8 +35,8 @@ export function PatternDeleteDialog( {
 				) }
 			</p>
 			<ul>
-				{ instances.files.map( ( place ) => (
-					<li key={ place.file }>
+				{ instances.files.map( ( place, index ) => (
+					<li key={ fileKey( place, index ) }>
 						<code>{ place.file }</code>
 					</li>
 				) ) }
@@ -51,12 +52,7 @@ export function PatternDeleteDialog( {
 					<li>
 						{ sprintf(
 							/* translators: %d: how many more posts. */
-							_n(
-								'and %d more',
-								'and %d more',
-								unnamed,
-								'pattern-builder'
-							),
+							__( 'and %d more', 'pattern-builder' ),
 							unnamed
 						) }
 					</li>

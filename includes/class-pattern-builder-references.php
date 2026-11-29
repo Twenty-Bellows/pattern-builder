@@ -199,21 +199,33 @@ class Pattern_Builder_References {
 
 	/**
 	 * A pattern's instances as they leave the server: where it is placed, with no paths and
-	 * with only the first posts named.
+	 * with only the first posts named. A post the current user may not read is counted and
+	 * not named.
 	 *
 	 * @param array $places What places() answered.
 	 * @return array {
 	 *     files:     array[] Theme files that place it: kind, file.
 	 *     plugins:   array[] Patterns a plugin registered that place it: name, title.
 	 *     posts:     array[] The first rows that place it: id, title, postType, status.
-	 *     postTotal: int     How many rows in all.
+	 *     postTotal: int     How many rows in all, named or not.
 	 * }
 	 */
 	public static function instances( array $places ) {
+		$named = array();
+
+		foreach ( $places['posts'] as $post ) {
+			if ( count( $named ) >= self::NAMED_POSTS ) {
+				break;
+			}
+			if ( current_user_can( 'read_post', $post['id'] ) ) {
+				$named[] = $post;
+			}
+		}
+
 		return array(
 			'files'     => self::without_paths( $places['files'] ),
 			'plugins'   => $places['plugins'],
-			'posts'     => array_slice( $places['posts'], 0, self::NAMED_POSTS ),
+			'posts'     => $named,
 			'postTotal' => count( $places['posts'] ),
 		);
 	}

@@ -281,19 +281,62 @@ class Test_Pattern_Delete_Duplicate extends Pattern_Test_Case {
 		$this->assertSame( 404, $response->get_status() );
 	}
 
-	public function test_the_instances_route_is_for_whoever_may_delete() {
-		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+	public function test_the_instances_route_is_for_whoever_may_delete_the_pattern() {
+		$this->theme_pattern();
+		$block = self::factory()->post->create( array( 'post_type' => 'wp_block' ) );
+		$ask   = function ( $type, $id ) {
+			return $this->dispatch(
+				'GET',
+				'/pattern-builder/v1/instances',
+				array(
+					'type' => $type,
+					'id'   => (string) $id,
+				)
+			)->get_status();
+		};
 
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->assertSame( 200, $ask( 'user', $block ), 'an editor may delete a user pattern' );
+		$this->assertSame( 403, $ask( 'theme', 'pb-template-test/hero' ), 'and may not delete a theme pattern' );
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
+		$this->assertSame( 403, $ask( 'user', $block ) );
+	}
+
+	public function test_a_post_the_user_may_not_read_is_counted_and_not_named() {
+		$author    = self::factory()->user->create( array( 'role' => 'author' ) );
+		$block     = self::factory()->post->create(
+			array(
+				'post_type'   => 'wp_block',
+				'post_author' => $author,
+			)
+		);
+		$reference = '<!-- wp:block {"ref":' . $block . '} /-->';
+		$readable  = $this->page_placing( $reference );
+		self::factory()->post->create(
+			array(
+				'post_type'    => 'page',
+				'post_status'  => 'draft',
+				'post_title'   => 'Unannounced',
+				'post_content' => $reference,
+			)
+		);
+
+		wp_set_current_user( $author );
 		$response = $this->dispatch(
 			'GET',
 			'/pattern-builder/v1/instances',
 			array(
 				'type' => 'user',
-				'id'   => '1',
+				'id'   => (string) $block,
 			)
 		);
+		$data     = $response->get_data();
 
-		$this->assertSame( 403, $response->get_status() );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array( $readable ), wp_list_pluck( $data['posts'], 'id' ) );
+		$this->assertSame( 2, $data['postTotal'] );
+		$this->assertStringNotContainsString( 'Unannounced', wp_json_encode( $data ) );
 	}
 
 	public function test_a_user_pattern_in_use_is_deleted_only_once_confirmed() {
@@ -513,6 +556,102 @@ class Test_Pattern_Delete_Duplicate extends Pattern_Test_Case {
 		$this->assertSame( 'me/mine/callout', get_post_meta( $block, Pattern_File_Store::META_CLOUD, true ) );
 	}
 
+	public function test_a_user_pattern_is_duplicated_backslashes_and_all() {
+		$content = '<!-- wp:paragraph {"metadata":{"name":"A \u0022quoted\u0022 \u002d\u002d name"}} -->' . "\n<p>C:\\path</p>\n<!-- /wp:paragraph -->";
+		$block   = self::factory()->post->create(
+			array(
+				'post_type'    => 'wp_block',
+				'post_title'   => wp_slash( 'A \\ B' ),
+				'post_content' => wp_slash( $content ),
+			)
+		);
+		$this->assertSame( $content, get_post( $block )->post_content );
+		$this->assertSame( 'A \\ B', get_post( $block )->post_title );
+
+		$data = $this->dispatch( 'POST', '/pattern-builder/v1/patterns', array( 'duplicateOf' => $block ) )->get_data();
+
+		$this->assertSame( $content, get_post( $data['id'] )->post_content );
+		$this->assertSame( 'A \\ B (Copy)', get_post( $data['id'] )->post_title );
+	}
+
+	public function test_converting_to_a_user_pattern_keeps_its_backslashes() {
+		$content = '<!-- wp:paragraph {"metadata":{"name":"A \u0022quoted\u0022 \u002d\u002d name"}} -->' . "\n<p>Hello</p>\n<!-- /wp:paragraph -->";
+		$pattern = $this->theme_pattern( 'hero', array( 'content' => $content ) );
+		$this->assertStringContainsString( '\u0022quoted\u0022', $pattern->content );
+
+		$converted = $this->store->convert_theme_pattern_to_user( $pattern );
+
+		$this->assertNotWPError( $converted );
+		$this->assertSame( $pattern->content, get_post( $converted->id )->post_content );
+	}
+
+	public function test_a_user_copy_does_not_claim_to_be_the_copy_of_a_plugin_pattern() {
+		$block = self::factory()->post->create( array( 'post_type' => 'wp_block' ) );
+		update_post_meta( $block, Pattern_File_Store::META_ORIGIN, 'plugin:a-plugin/hero' );
+
+		$data = $this->dispatch( 'POST', '/pattern-builder/v1/patterns', array( 'duplicateOf' => $block ) )->get_data();
+
+		$this->assertSame( '', get_post_meta( $data['id'], Pattern_File_Store::META_ORIGIN, true ) );
+		$this->assertSame( '', $data['origin'] );
+	}
+
+	public function test_only_a_user_pattern_the_library_lists_is_duplicated() {
+		$draft   = self::factory()->post->create(
+			array(
+				'post_type'   => 'wp_block',
+				'post_status' => 'draft',
+			)
+		);
+		$trashed = self::factory()->post->create( array( 'post_type' => 'wp_block' ) );
+		wp_trash_post( $trashed );
+		$before = count( get_posts( array( 'post_type' => 'wp_block', 'post_status' => 'any', 'numberposts' => -1 ) ) );
+
+		$this->assertSame( 404, $this->dispatch( 'POST', '/pattern-builder/v1/patterns', array( 'duplicateOf' => $draft ) )->get_status() );
+		$this->assertSame( 404, $this->dispatch( 'POST', '/pattern-builder/v1/patterns', array( 'duplicateOf' => $trashed ) )->get_status() );
+		$this->assertSame( $before, count( get_posts( array( 'post_type' => 'wp_block', 'post_status' => 'any', 'numberposts' => -1 ) ) ) );
+	}
+
+	public function test_an_editor_duplicates_a_user_pattern_and_not_a_theme_pattern() {
+		$this->theme_pattern();
+		$block = self::factory()->post->create(
+			array(
+				'post_type'  => 'wp_block',
+				'post_title' => 'Callout',
+			)
+		);
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+
+		$user = $this->dispatch( 'POST', '/pattern-builder/v1/patterns', array( 'duplicateOf' => $block ) );
+
+		$this->assertSame( 201, $user->get_status() );
+		$this->assertSame( 'Callout (Copy)', get_post( $user->get_data()['id'] )->post_title );
+
+		$theme = $this->dispatch( 'POST', '/pattern-builder/v1/patterns', array( 'duplicateOf' => 'pb-template-test/hero' ) );
+
+		$this->assertSame( 403, $theme->get_status() );
+		$this->assertNull( $this->store->find_theme_pattern( 'pb-template-test/hero-copy' ) );
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
+		$this->assertSame( 403, $this->dispatch( 'POST', '/pattern-builder/v1/patterns', array( 'duplicateOf' => $block ) )->get_status() );
+	}
+
+	public function test_a_copy_of_a_cloud_pattern_is_named_in_the_themes_namespace() {
+		$this->theme_pattern(
+			'x',
+			array(
+				'name'  => 'studio/heroes/hero',
+				'cloud' => 'studio/heroes/hero',
+			)
+		);
+		$this->assertArrayHasKey( 'studio/heroes/hero', $this->store->cloud_names() );
+
+		$data = $this->dispatch( 'POST', '/pattern-builder/v1/patterns', array( 'duplicateOf' => 'studio/heroes/hero' ) )->get_data();
+
+		$this->assertSame( 'pb-template-test/hero-copy', $data['id'] );
+		$this->assertSame( $this->theme_dir . '/patterns/hero-copy.php', $data['filePath'] );
+		$this->assertSame( array( 'studio/heroes/hero' ), array_keys( $this->store->cloud_names() ) );
+	}
+
 	public function test_a_plugin_pattern_is_not_duplicated() {
 		$this->register_pattern( 'a-plugin/landing', '<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->' );
 
@@ -548,6 +687,59 @@ class Test_Pattern_Delete_Duplicate extends Pattern_Test_Case {
 		$this->assertSame( array( 'hero.php' ), array_values( array_diff( scandir( $this->theme_dir . '/patterns' ), array( '.', '..' ) ) ) );
 		$this->assertSame( str_replace( ' * Title: Hero', ' * Title: Renamed', $before ), file_get_contents( $pattern->filePath ) );
 		$this->assertSame( $reference, get_post( $page )->post_content );
+	}
+
+	public function test_renaming_rewrites_one_line_of_a_file_a_save_would_change() {
+		$upload = wp_upload_dir()['baseurl'] . '/2026/11/photo.png';
+		$path   = $this->pattern_file(
+			'hero.php',
+			"<?php\n/**\n * Title: Hero\n * Slug: pb-template-test/hero\n * Categories: banner\n *\n * @package Acme\n */\n?>\n"
+			. "<!-- wp:paragraph -->\n<p><?php echo wp_kses_post( 'Hello there', 'pb-template-test' ); ?></p>\n<!-- /wp:paragraph -->\n"
+			. "<!-- wp:image -->\n<figure class=\"wp-block-image\"><img src=\"" . $upload . "\" alt=\"\"/></figure>\n<!-- /wp:image -->\n"
+			. "<!-- wp:paragraph --><p>Title: not this one</p><!-- /wp:paragraph -->\n"
+		);
+		$before = file_get_contents( $path );
+
+		$fetched = 0;
+		$count   = static function ( $pre ) use ( &$fetched ) {
+			++$fetched;
+
+			return $pre;
+		};
+		add_filter( 'pre_http_request', $count );
+		$response = $this->dispatch( 'PUT', '/pattern-builder/v1/patterns/pb-template-test/hero', array( 'title' => 'Renamed */ now' ) );
+		remove_filter( 'pre_http_request', $count );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 'Renamed * / now', $response->get_data()['title']['raw'] );
+		$this->assertSame( str_replace( ' * Title: Hero', ' * Title: Renamed * / now', $before ), file_get_contents( $path ) );
+		$this->assertSame( 0, $fetched );
+		$this->assertFalse( Abstract_Pattern::file_has_custom_php( $path ) );
+		$this->assertSame( array( 'hero.php' ), array_values( array_diff( scandir( $this->theme_dir . '/patterns' ), array( '.', '..' ) ) ) );
+	}
+
+	public function test_a_pattern_file_that_is_a_program_can_be_renamed() {
+		$path   = $this->pattern_file(
+			'hero.php',
+			"<?php\n/**\n * Title: Hero\n * Slug: pb-template-test/hero\n */\n?>\n<!-- wp:paragraph -->\n<p><?php echo esc_html( get_bloginfo( 'name' ) ); ?></p>\n<!-- /wp:paragraph -->\n"
+		);
+		$before = file_get_contents( $path );
+
+		$response = $this->dispatch( 'PUT', '/pattern-builder/v1/patterns/pb-template-test/hero', array( 'title' => 'Renamed' ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( str_replace( 'Title: Hero', 'Title: Renamed', $before ), file_get_contents( $path ) );
+
+		$refused = $this->dispatch(
+			'PUT',
+			'/pattern-builder/v1/patterns/pb-template-test/hero',
+			array(
+				'title'       => 'Again',
+				'description' => 'And more',
+			)
+		);
+
+		$this->assertSame( 409, $refused->get_status(), 'anything more than the title is still a write of the whole file' );
 	}
 
 	public function test_renaming_a_user_pattern_changes_its_title_and_nothing_else() {

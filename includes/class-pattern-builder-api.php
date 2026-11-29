@@ -73,7 +73,7 @@ class Pattern_Builder_API {
 			array(
 				'methods'             => 'GET',
 				'callback'            => array( $this, 'get_instances' ),
-				'permission_callback' => array( $this, 'convert_permission_callback' ),
+				'permission_callback' => array( $this, 'instances_permission_callback' ),
 				'args'                => array(
 					'type' => array(
 						'description' => __( 'What the pattern is.', 'pattern-builder' ),
@@ -143,9 +143,47 @@ class Pattern_Builder_API {
 	}
 
 	/**
-	 * How many posts a conversion preview names before it only counts the rest.
+	 * Whether the user may ask where a pattern is placed: whoever may delete it, which for a
+	 * user pattern is whoever may delete that post.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return true|WP_Error
 	 */
-	const PREVIEW_NAMED_POSTS = 10;
+	public function instances_permission_callback( $request ) {
+		$allowed = 'user' === $request['type']
+			? current_user_can( 'delete_post', (int) $request['id'] )
+			: current_user_can( 'edit_theme_options' );
+
+		if ( ! $allowed ) {
+			return new WP_Error(
+				'rest_forbidden',
+				__( 'Sorry, you are not allowed to manage this pattern.', 'pattern-builder' ),
+				array( 'status' => rest_authorization_required_code() )
+			);
+		}
+
+		return true;
+	}
+
+	/**
+	 * The places that reference the pattern a request names by `type` and `id`.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return array|null What Pattern_Builder_References::places() answers, or null when
+	 * there is no such pattern.
+	 */
+	private function places_of_requested_pattern( $request ) {
+		$is_theme = 'theme' === $request['type'];
+		$exists   = $is_theme
+			? null !== $this->store->find_theme_pattern( (string) $request['id'] )
+			: 'wp_block' === get_post_type( (int) $request['id'] );
+
+		if ( ! $exists ) {
+			return null;
+		}
+
+		return Pattern_Builder_References::places( $is_theme ? 'slug:' . $request['id'] : 'ref:' . (int) $request['id'] );
+	}
 
 	/**
 	 * What converting a pattern to the other storage would touch, without touching it.
@@ -159,12 +197,9 @@ class Pattern_Builder_API {
 	 * }
 	 */
 	public function get_conversion_preview( $request ) {
-		$is_theme = 'theme' === $request['type'];
-		$exists   = $is_theme
-			? null !== $this->store->find_theme_pattern( (string) $request['id'] )
-			: 'wp_block' === get_post_type( (int) $request['id'] );
+		$places = $this->places_of_requested_pattern( $request );
 
-		if ( ! $exists ) {
+		if ( null === $places ) {
 			return new WP_Error(
 				'pattern_builder_pattern_not_found',
 				__( 'No pattern was found to convert.', 'pattern-builder' ),
@@ -172,16 +207,16 @@ class Pattern_Builder_API {
 			);
 		}
 
-		$places   = Pattern_Builder_References::places( $is_theme ? 'slug:' . $request['id'] : 'ref:' . (int) $request['id'] );
-		$blockers = $is_theme ? Pattern_Builder_References::blockers( $places ) : array();
+		$is_theme  = 'theme' === $request['type'];
+		$instances = Pattern_Builder_References::instances( $places );
 
 		return rest_ensure_response(
 			array(
-				'blockers'  => Pattern_Builder_References::without_paths( $blockers ),
+				'blockers'  => $is_theme ? Pattern_Builder_References::without_paths( Pattern_Builder_References::blockers( $places ) ) : array(),
 				// A blocked conversion rewrites nothing, and a theme pattern's files are its blockers.
-				'files'     => $is_theme ? array() : Pattern_Builder_References::without_paths( $places['files'] ),
-				'posts'     => array_slice( $places['posts'], 0, self::PREVIEW_NAMED_POSTS ),
-				'postTotal' => count( $places['posts'] ),
+				'files'     => $is_theme ? array() : $instances['files'],
+				'posts'     => $instances['posts'],
+				'postTotal' => $instances['postTotal'],
 			)
 		);
 	}
@@ -193,20 +228,15 @@ class Pattern_Builder_API {
 	 * @return WP_REST_Response|WP_Error As Pattern_Builder_References::instances() describes.
 	 */
 	public function get_instances( $request ) {
-		$is_theme = 'theme' === $request['type'];
-		$exists   = $is_theme
-			? null !== $this->store->find_theme_pattern( (string) $request['id'] )
-			: 'wp_block' === get_post_type( (int) $request['id'] );
+		$places = $this->places_of_requested_pattern( $request );
 
-		if ( ! $exists ) {
+		if ( null === $places ) {
 			return new WP_Error(
 				'pattern_builder_pattern_not_found',
 				__( 'No pattern with that name or ID exists.', 'pattern-builder' ),
 				array( 'status' => 404 )
 			);
 		}
-
-		$places = Pattern_Builder_References::places( $is_theme ? 'slug:' . $request['id'] : 'ref:' . (int) $request['id'] );
 
 		return rest_ensure_response( Pattern_Builder_References::instances( $places ) );
 	}
