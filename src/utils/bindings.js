@@ -21,16 +21,6 @@ export const OVERRIDES_SOURCE = 'core/pattern-overrides';
 export const DEFAULT_ATTRIBUTE = '__default';
 
 /**
- * The two states the per-block control can express on its own.
- *
- * @type {Object<string, string>}
- */
-export const MODE = {
-	STATIC: 'static',
-	OVERRIDES: 'overrides',
-};
-
-/**
  * The bindable attributes of each block type, for WordPress 6.8.
  *
  * 6.9 exposes the table to the editor as a setting, which the panel prefers.
@@ -44,33 +34,6 @@ export const FALLBACK_SUPPORTED_ATTRIBUTES = {
 	'core/image': [ 'id', 'url', 'title', 'alt' ],
 	'core/button': [ 'url', 'text', 'linkTarget', 'rel' ],
 };
-
-/**
- * Every block in a tree that WordPress will resolve bindings for.
- *
- * @param {Object[]}                 blocks              The blocks to walk.
- * @param {Object<string, string[]>} supportedAttributes Bindable attributes by block name.
- * @return {Array<{block: Object, supported: string[]}>} The bindable blocks, in document order.
- */
-export function collectBindableBlocks( blocks, supportedAttributes ) {
-	const found = [];
-
-	const walk = ( list ) => {
-		( list || [] ).forEach( ( block ) => {
-			const supported = supportedAttributes?.[ block.name ];
-
-			if ( supported?.length ) {
-				found.push( { block, supported } );
-			}
-
-			walk( block.innerBlocks );
-		} );
-	};
-
-	walk( blocks );
-
-	return found;
-}
 
 /**
  * Whether a binding points at pattern overrides.
@@ -118,47 +81,6 @@ export function expandBindings( bindings, supported ) {
 	} );
 
 	return expanded;
-}
-
-/**
- * Whether a block's bindings are too detailed for the per-block control.
- *
- * True for anything other than "nothing bound" and "every attribute
- * overridable" — a binding to another source, or overrides on only some
- * attributes. Such a block always shows its attribute rows, whatever post type
- * the panel is listing, so an existing binding is never hidden.
- *
- * @param {?Object}  bindings  A block's `metadata.bindings`.
- * @param {string[]} supported The block type's bindable attributes.
- * @return {boolean} Whether the attribute rows are required.
- */
-export function needsRows( bindings, supported ) {
-	const expanded = expandBindings( bindings, supported );
-	const bound = Object.keys( expanded );
-
-	if ( bound.length === 0 ) {
-		return false;
-	}
-
-	return (
-		bound.length !== supported.length ||
-		! bound.every( ( attribute ) => isOverride( expanded[ attribute ] ) )
-	);
-}
-
-/**
- * Which state the per-block control should show.
- *
- * Only meaningful when `needsRows()` is false.
- *
- * @param {?Object}  bindings  A block's `metadata.bindings`.
- * @param {string[]} supported The block type's bindable attributes.
- * @return {string} One of the `MODE` values.
- */
-export function getBindingMode( bindings, supported ) {
-	return Object.keys( expandBindings( bindings, supported ) ).length === 0
-		? MODE.STATIC
-		: MODE.OVERRIDES;
 }
 
 /**
@@ -211,33 +133,6 @@ export function applyRows( bindings, rows, supported ) {
 	}
 
 	return Object.keys( next ).length > 0 ? next : undefined;
-}
-
-/**
- * The bindings for a block whose every supported attribute is overridable.
- *
- * @param {?Object}  bindings  The block's current `metadata.bindings`.
- * @param {string[]} supported The block type's bindable attributes.
- * @return {Object|undefined} The bindings to write.
- */
-export function bindEverything( bindings, supported ) {
-	const rows = {};
-	supported.forEach( ( attribute ) => {
-		rows[ attribute ] = { source: OVERRIDES_SOURCE };
-	} );
-
-	return applyRows( bindings, rows, supported );
-}
-
-/**
- * The bindings for a block that takes every value from the pattern file.
- *
- * @param {?Object}  bindings  The block's current `metadata.bindings`.
- * @param {string[]} supported The block type's bindable attributes.
- * @return {Object|undefined} The bindings to write.
- */
-export function bindNothing( bindings, supported ) {
-	return applyRows( bindings, {}, supported );
 }
 
 /**

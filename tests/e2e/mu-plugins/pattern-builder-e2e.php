@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Pattern Builder browser test helper
- * Description: Lets the browser tests ask the site its version, read a file of the active theme, list the posts of a type, read the debug log, and put the theme and the database back. Installed on the test sites only: by tests/e2e/wp-env/*.json and by bin/sqlite-site.sh.
+ * Description: Lets the browser tests ask the site its version, read or write a file of the active theme, list the posts of a type, read the debug log, and put the theme and the database back. Installed on the test sites only: by tests/e2e/wp-env/*.json and by bin/sqlite-site.sh.
  *
  * The theme the tests run against is a copy of the fixture theme in
  * tests/e2e/fixtures, made here, so a test that saves a theme pattern writes
@@ -193,6 +193,30 @@ function reset_site() {
 
 	return true;
 }
+
+/**
+ * A custom field of posts for the tests to connect a block's attribute to. A stock site
+ * registers none that the editor offers.
+ */
+add_action(
+	'init',
+	static function () {
+		if ( ! is_test_site() ) {
+			return;
+		}
+
+		register_post_meta(
+			'post',
+			'pattern_builder_e2e_subtitle',
+			array(
+				'label'        => 'Subtitle',
+				'type'         => 'string',
+				'single'       => true,
+				'show_in_rest' => true,
+			)
+		);
+	}
+);
 
 /**
  * The option that, while set, has the site carry a pattern a plugin registered. A reset
@@ -419,15 +443,17 @@ add_action(
 					),
 				),
 				'callback'            => static function ( \WP_REST_Request $request ) {
-					$path = (string) $request['path'];
-					if ( ! is_test_site() || 0 !== validate_file( $path ) ) {
-						return new \WP_Error( 'e2e_bad_path', 'A path inside the theme of a test site, please.', array( 'status' => 400 ) );
+					$path = ltrim( (string) $request['path'], '/' );
+					if ( 0 !== validate_file( $path ) || ! preg_match( '#^(?:(?:patterns|parts|templates)/[^/]+\.(?:php|html)|theme\.json|styles/(?:[^/]+/)?[^/]+\.json)$#', $path ) ) {
+						return new \WP_Error( 'e2e_bad_path', 'A pattern, part, template, theme.json or styles file of the theme, please.', array( 'status' => 400 ) );
 					}
-					$file = get_stylesheet_directory() . '/' . ltrim( $path, '/' );
+					$file = site_theme_dir() . '/' . $path;
 					wp_mkdir_p( dirname( $file ) );
 					file_put_contents( $file, (string) $request['content'] );
-					clearstatcache();
-					return array( 'exists' => is_file( $file ) );
+					// WordPress remembers which pattern files a theme has.
+					wp_get_theme()->delete_pattern_cache();
+					wp_clean_theme_json_cache();
+					return array( 'written' => true );
 				},
 			)
 		);

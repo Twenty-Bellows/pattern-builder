@@ -76,7 +76,10 @@ WordPress on SQLite with this checkout as its plugin, and prints where it put
 it. That directory's `run-phpunit.sh` runs the PHP suite host-native, and
 `serve.sh` serves the site for the browser tests. The directory is deleted and
 rebuilt each time, so the script takes only a new one, an empty one, or one it
-built before.
+built before. Run one WordPress's suite at a time from a checkout: two runs
+share the fixture themes of the WordPress test library and, in the same
+temporary directory, the themes the tests build, and each fails on what the
+other wrote.
 
 Everything passes there except, on a host without a media pipeline,
 `test_convert_theme_image_pattern_exports_assets`. `Test_Mcp` skips unless the
@@ -148,12 +151,21 @@ The things that bite. Each is expanded in the document beside it.
   ([architecture](docs/architecture.md#save-goes-to-the-theme))
 - **A change is never taken for the pattern.** A pattern the editor was sent as
   a copy goes back as a reference only while its blocks equal the pattern's, by
-  name, by attributes under their keys, by HTML and by inner blocks. What may
-  be evened out is a short table of what the editor rewrites by itself, each
-  row with a capture or a test behind it; anything else is a difference, which
-  costs a reference and says so. The other mistake replaces someone's work with
-  the reference, and nothing keeps a copy.
+  name, by attributes under their keys, by HTML and by inner blocks. They are
+  compared with the editor's own writing of the pattern, which the editor sends
+  with the save, and with the pattern's file where it sent none. What may be
+  evened out is a short table of what the editor does only once it shows a
+  block, each row with a capture or a test behind it; anything else is a
+  difference, which costs a reference and says so. The other mistake replaces
+  someone's work with the reference, and nothing keeps a copy. A witness can
+  only put back a reference the file had.
   ([architecture](docs/architecture.md#references-are-restored))
+- **A save to the theme writes over a pattern only if it made it.** A pattern
+  made of a template's media is named `template-media-…` and its header names
+  the template; it is written over for that template alone, while nothing else
+  places it. Anything else gets a new pattern, and blocks that lost their
+  reference to a pattern holding media are refused rather than copied out.
+  ([architecture](docs/architecture.md#nothing-of-this-sites-is-written))
 - **The vendored runtime must stay logic-identical** to
   [synced-patterns-for-themes](https://github.com/Twenty-Bellows/synced-patterns-for-themes):
   `Pattern_Block`, `Pattern_Resolver`, `Block_Markup`,

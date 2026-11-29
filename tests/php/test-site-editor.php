@@ -158,6 +158,18 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		remove_action( 'wp_entity_actions_api_init', array( $present, 'narrow_core_duplicate' ) );
 		remove_action( 'wp_entity_fields_api_init', array( $present, 'update_fields' ) );
 		remove_filter( 'rest_request_after_callbacks', array( $present, 'mark_pattern_sources' ), 20 );
+
+		foreach (
+			array(
+				array( 'wp_entity_actions_api_init', 'register_theme_pattern_actions', PHP_INT_MAX ),
+				array( 'wp_entity_fields_api_init', 'register_pattern_settings', 10 ),
+				array( 'get_entity_view_config_posttype_pb_pattern', 'pattern_settings_form', 10 ),
+			) as list( $hook, $method, $priority )
+		) {
+			$this->assertFalse( has_filter( $hook, array( $absent, $method ) ) );
+			$this->assertSame( $priority, has_filter( $hook, array( $present, $method ) ) );
+			remove_filter( $hook, array( $present, $method ), $priority );
+		}
 	}
 
 	/**
@@ -765,5 +777,217 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$result   = ( new Pattern_Builder_Site_Editor( false ) )->mark_pattern_sources( $response, array(), new WP_REST_Request( 'GET', '/wp/v2/block-patterns/categories' ) );
 
 		$this->assertSame( array( array( 'name' => 'acme/hero' ) ), $result->get_data() );
+	}
+
+	/**
+	 * The settings of a theme pattern, in the order the editor's sidebar lists them: the
+	 * main six, then the ones folded under Advanced.
+	 */
+	const PATTERN_SETTINGS = array( 'title', 'description', 'categories', 'synced', 'inserter', 'postTypes', 'keywords', 'viewportWidth', 'blockTypes', 'templateTypes', 'pattern-slug', 'additionalMetadata' );
+
+	/**
+	 * On an older WordPress a theme pattern's settings are the plugin's own panel, and the
+	 * pages say so.
+	 */
+	public function test_a_theme_patterns_settings_are_not_the_editors_fields_on_an_older_wordpress() {
+		if ( Pattern_Builder_Site_Editor::is_available() ) {
+			$this->markTestSkipped( 'This WordPress has the entity APIs.' );
+		}
+
+		$this->assertFalse( Pattern_Builder_Site_Editor::shows_pattern_settings() );
+	}
+
+	/**
+	 * A theme pattern's settings are the fields of its entity, every one of them and nothing
+	 * else: the fields WordPress gives any post type describe a row a file does not have.
+	 */
+	public function test_a_theme_patterns_settings_are_the_fields_of_its_entity() {
+		$this->require_entity_apis();
+		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::SETTINGS_MODULE ] );
+
+		$this->assertTrue( Pattern_Builder_Site_Editor::shows_pattern_settings() );
+
+		$fields = array_column( wp_get_registered_entity_fields( 'postType', 'pb_pattern' ), null, 'id' );
+
+		$this->assertSame( self::PATTERN_SETTINGS, array_keys( $fields ) );
+		foreach ( $fields as $id => $field ) {
+			$this->assertSame( 'pattern-builder', $field['origin']['registeredBy'], "{$id} is the plugin's." );
+			$this->assertNotSame( '', $field['label'], "{$id} has a label." );
+		}
+
+		$this->assertSame( 'Name', $fields['title']['label'] );
+		$this->assertSame( 'Show in inserter', $fields['inserter']['label'] );
+		$this->assertSame( 'Starter pattern for', $fields['postTypes']['label'] );
+		$this->assertSame( 'Nothing', $fields['postTypes']['placeholder'] );
+		$this->assertSame( 'toggle', $fields['synced']['Edit'] );
+		$this->assertSame( 'toggle', $fields['inserter']['Edit'] );
+		// What it offers is the module's to say, so that anything may also be typed.
+		$this->assertArrayNotHasKey( 'elements', $fields['postTypes'] );
+		$this->assertArrayNotHasKey( 'elements', $fields['blockTypes'] );
+
+		$modules = array_column( wp_get_registered_entity_field_modules( 'postType', 'pb_pattern' ), 'fields', 'id' );
+
+		$this->assertSame( array( Pattern_Builder_Site_Editor::SETTINGS_MODULE => self::PATTERN_SETTINGS ), $modules );
+	}
+
+	/**
+	 * Every field but the slug edits the property of a theme pattern's record it is named
+	 * after, which is how an edit in the sidebar reaches the pattern's file.
+	 */
+	public function test_each_field_is_named_after_what_a_save_writes() {
+		$this->require_entity_apis();
+
+		$writable = array_keys( ( new \TwentyBellows\PatternBuilder\Pattern_Builder_REST_Patterns_Controller() )->get_item_schema()['properties'] );
+
+		foreach ( array_column( Pattern_Builder_Site_Editor::pattern_settings_fields(), 'id' ) as $id ) {
+			if ( 'pattern-slug' === $id ) {
+				continue;
+			}
+
+			$this->assertContains( $id, $writable, "{$id} is a property of a theme pattern's record." );
+		}
+	}
+
+	/**
+	 * The form lists the main settings in the design's order and folds the rest away, and
+	 * names no field that is not registered.
+	 */
+	public function test_the_form_lays_out_the_main_settings_and_folds_the_rest_under_advanced() {
+		$this->require_entity_apis();
+		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::SETTINGS_MODULE ] );
+
+		$form = wp_get_entity_view_config( 'postType', 'pb_pattern' )['form'];
+		$ids  = array_map(
+			static function ( $field ) {
+				return is_array( $field ) ? $field['id'] : $field;
+			},
+			$form['fields']
+		);
+
+		$this->assertSame( array( 'type' => 'panel' ), $form['layout'] );
+		$this->assertSame( array( 'title', 'description', 'categories', 'synced', 'inserter', 'postTypes', 'advanced' ), $ids );
+
+		$advanced = end( $form['fields'] );
+
+		$this->assertSame( 'Advanced', $advanced['label'] );
+		$this->assertSame( 'details', $advanced['layout']['type'] );
+		$this->assertSame( array( 'keywords', 'viewportWidth', 'blockTypes', 'templateTypes', 'pattern-slug', 'additionalMetadata' ), $advanced['children'] );
+		$this->assertSame( self::PATTERN_SETTINGS, array_merge( array_slice( $ids, 0, 6 ), $advanced['children'] ) );
+	}
+
+	/**
+	 * Another post type's form is left as WordPress built it.
+	 */
+	public function test_no_other_post_types_form_is_changed() {
+		$this->require_entity_apis();
+
+		$ids = array_map(
+			static function ( $field ) {
+				return is_array( $field ) ? $field['id'] : $field;
+			},
+			wp_get_entity_view_config( 'postType', 'wp_block' )['form']['fields']
+		);
+
+		$this->assertContains( 'sync-status', $ids );
+		$this->assertNotContains( 'inserter', $ids );
+	}
+
+	/**
+	 * A theme pattern's own menu holds the plugin's actions and no one else's: WordPress's
+	 * Trash would delete the file without asking where the pattern is used, and nothing but
+	 * the plugin knows what a pattern kept as a file is. None of them is a list's action,
+	 * and none shares an id with an action of the Patterns list.
+	 */
+	public function test_a_theme_patterns_menu_holds_the_plugins_actions_only() {
+		$this->require_entity_apis();
+		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::EDITOR_ACTIONS_MODULE ] );
+
+		$registered = wp_get_registered_entity_actions( 'postType', 'pb_pattern' );
+		$actions    = array_column( $registered, 'label', 'id' );
+
+		$this->assertSame(
+			array(
+				'pattern-builder-editor-duplicate'     => 'Duplicate',
+				'pattern-builder-editor-export-json'   => 'Export JSON',
+				'pattern-builder-editor-export-markup' => 'Export markup',
+				'pattern-builder-editor-move-to-site'  => 'Move to site',
+				'pattern-builder-editor-delete'        => 'Delete',
+			),
+			$actions
+		);
+		foreach ( $registered as $action ) {
+			$this->assertSame( 'pattern-builder', $action['origin']['registeredBy'] );
+			$this->assertArrayNotHasKey( 'context', $action, 'It is the editor\'s, not a list\'s.' );
+		}
+
+		$on_the_list = array_column( wp_get_registered_entity_actions( 'postType', 'wp_block' ), 'id' );
+
+		$this->assertSame( array(), array_intersect( array_keys( $actions ), $on_the_list ) );
+		$this->assertArrayHasKey( 'move-to-trash', array_column( wp_get_registered_entity_actions( 'postType', 'page' ), null, 'id' ), 'A page keeps its own.' );
+
+		$modules = array_column( wp_get_registered_entity_action_modules( 'postType', 'pb_pattern' ), 'actions', 'id' );
+
+		$this->assertSame( array( Pattern_Builder_Site_Editor::EDITOR_ACTIONS_MODULE ), array_keys( $modules ) );
+	}
+
+	/**
+	 * An action someone else registers for a theme pattern is dropped, whenever on the
+	 * action they registered it: the plugin's turn is the last.
+	 */
+	public function test_no_one_elses_action_is_left_on_a_theme_pattern() {
+		$this->require_entity_apis();
+		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::EDITOR_ACTIONS_MODULE ] );
+
+		$integration = new Pattern_Builder_Site_Editor( false );
+		$third_party = static function () {
+			wp_register_entity_actions(
+				'someone-else',
+				'postType',
+				'pb_pattern',
+				array(
+					array(
+						'id'    => 'someone-elses-archive',
+						'label' => 'Archive',
+					),
+				)
+			);
+		};
+
+		// The registry fires its action once, so the turn is taken again by hand, in order.
+		$registry = new ReflectionProperty( WP_Entity_Actions_Registry::class, 'instance' );
+		$registry->setAccessible( true );
+		$before = $registry->getValue();
+		$registry->setValue( null, null );
+
+		add_action( 'wp_entity_actions_api_init', $third_party, 10 );
+		add_action( 'wp_entity_actions_api_init', array( $integration, 'register_theme_pattern_actions' ), PHP_INT_MAX );
+
+		$ids = array_column( wp_get_registered_entity_actions( 'postType', 'pb_pattern' ), 'id' );
+
+		remove_action( 'wp_entity_actions_api_init', $third_party, 10 );
+		remove_action( 'wp_entity_actions_api_init', array( $integration, 'register_theme_pattern_actions' ), PHP_INT_MAX );
+		$registry->setValue( null, $before );
+
+		$this->assertNotContains( 'someone-elses-archive', $ids );
+		$this->assertNotContains( 'move-to-trash', $ids );
+		$this->assertContains( 'pattern-builder-editor-delete', $ids );
+	}
+
+	/**
+	 * Someone who cannot manage the theme is offered nothing on a theme pattern, and where the
+	 * theme cannot be written only what writes nothing.
+	 */
+	public function test_a_theme_patterns_actions_follow_what_the_person_and_the_theme_allow() {
+		$this->require_entity_apis();
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->assertSame( array(), Pattern_Builder_Site_Editor::theme_pattern_actions() );
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		add_filter( 'file_mod_allowed', '__return_false' );
+		$ids = array_column( Pattern_Builder_Site_Editor::theme_pattern_actions(), 'id' );
+		remove_filter( 'file_mod_allowed', '__return_false' );
+
+		$this->assertSame( array( 'pattern-builder-editor-export-json', 'pattern-builder-editor-export-markup' ), $ids );
 	}
 }

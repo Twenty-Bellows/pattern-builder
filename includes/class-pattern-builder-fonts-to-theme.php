@@ -53,11 +53,13 @@ class Pattern_Builder_Fonts_To_Theme {
 	 * @param array|null $theme  The theme's family of the same slug, if it has one.
 	 * @param array[]    $styles Each a set of styles in which a use of the family counts:
 	 *                           the saved ones, and the theme's.
+	 * @param bool       $dry    Whether this is only to be looked at: the answer is the one
+	 *                           a save would get, and no file is copied and no folder made.
 	 * @return array|WP_Error|null Null for a family that names no file, which is not this
 	 * class's to place. Otherwise what `move()` answers; for a family nothing uses, the
 	 * family whole in `stays`, with no note.
 	 */
-	public static function place( $family, $theme, $styles ) {
+	public static function place( $family, $theme, $styles, $dry = false ) {
 		$faces = is_array( $family ) && isset( $family['fontFace'] ) && is_array( $family['fontFace'] ) ? $family['fontFace'] : array();
 		if ( ! array_filter( array_map( array( self::class, 'sources_of' ), $faces ) ) ) {
 			return null;
@@ -72,7 +74,7 @@ class Pattern_Builder_Fonts_To_Theme {
 			);
 		}
 
-		return self::move( $family, $theme );
+		return self::move( $family, $theme, $dry );
 	}
 
 	/**
@@ -102,6 +104,64 @@ class Pattern_Builder_Fonts_To_Theme {
 		);
 
 		return $found;
+	}
+
+	/**
+	 * A list of the theme's font families with nothing taken out of it: every family and
+	 * every face the file has, whatever the list to be written left out.
+	 *
+	 * @param array[] $families The families about to be written.
+	 * @param array[] $file     The families the file has.
+	 * @return array[] The families to write.
+	 */
+	public static function never_removed( $families, $file ) {
+		$families = array_values( $families );
+		$slug_of  = static function ( $family ) {
+			return is_array( $family ) && isset( $family['slug'] ) && is_scalar( $family['slug'] ) ? (string) $family['slug'] : null;
+		};
+
+		foreach ( array_values( $file ) as $index => $own ) {
+			$slug = $slug_of( $own );
+			if ( null === $slug ) {
+				continue;
+			}
+
+			$at = null;
+			foreach ( $families as $position => $family ) {
+				if ( $slug_of( $family ) === $slug ) {
+					$at = $position;
+					break;
+				}
+			}
+			if ( null === $at ) {
+				array_splice( $families, min( $index, count( $families ) ), 0, array( $own ) );
+				continue;
+			}
+
+			$faces = isset( $own['fontFace'] ) && is_array( $own['fontFace'] ) ? array_values( $own['fontFace'] ) : array();
+			$now   = isset( $families[ $at ]['fontFace'] ) && is_array( $families[ $at ]['fontFace'] ) ? $families[ $at ]['fontFace'] : array();
+			$kept  = array_map( array( self::class, 'identity' ), $now );
+			$lost  = false;
+			foreach ( $faces as $face ) {
+				$lost = $lost || ! in_array( self::identity( $face ), $kept, true );
+			}
+			if ( $lost ) {
+				// The file's faces as the file has them, and after them any the list adds.
+				$families[ $at ]['fontFace'] = self::with_faces(
+					$faces,
+					array_values(
+						array_filter(
+							$now,
+							static function ( $face ) use ( $faces ) {
+								return ! in_array( self::identity( $face ), array_map( array( self::class, 'identity' ), $faces ), true );
+							}
+						)
+					)
+				);
+			}
+		}
+
+		return $families;
 	}
 
 	/**
@@ -135,13 +195,15 @@ class Pattern_Builder_Fonts_To_Theme {
 	 *
 	 * @param array      $family A font family as the site's styles hold it.
 	 * @param array|null $theme  The theme's family of the same slug, if it has one.
+	 * @param bool       $dry    Whether nothing is to be copied: each file is named as a save
+	 *                           would name it, and `files` is empty.
 	 * @return array|WP_Error {
 	 *     family: the family to write into the theme, its sources `file:./` paths, or null
 	 *     when no face could be moved; stays: the family with the faces left on the site, or
 	 *     null; files: the files this call created, as the theme names them; notes: string[]
 	 * }. An error when the theme cannot be written: nothing this call copied is left behind.
 	 */
-	public static function move( $family, $theme ) {
+	public static function move( $family, $theme, $dry = false ) {
 		$faces = is_array( $family ) && isset( $family['fontFace'] ) && is_array( $family['fontFace'] ) ? array_values( $family['fontFace'] ) : array();
 
 		$sources = array();
@@ -170,7 +232,7 @@ class Pattern_Builder_Fonts_To_Theme {
 			}
 
 			foreach ( array( dirname( $directory ), untrailingslashit( $directory ) ) as $folder ) {
-				if ( ! file_exists( $folder ) && ! in_array( $folder, self::$made, true ) ) {
+				if ( ! $dry && ! file_exists( $folder ) && ! in_array( $folder, self::$made, true ) ) {
 					self::$made[] = $folder;
 				}
 			}
@@ -192,7 +254,7 @@ class Pattern_Builder_Fonts_To_Theme {
 
 			$written = array();
 			foreach ( $sources[ $index ] as $source ) {
-				$copied = self::copy_into_theme( $source[1], $slug, $face, $directory );
+				$copied = self::copy_into_theme( $source[1], $slug, $face, $directory, $dry );
 				if ( is_wp_error( $copied ) ) {
 					foreach ( $created as $relative ) {
 						Pattern_Builder_Security::safe_file_delete( get_stylesheet_directory() . '/' . $relative, array( get_stylesheet_directory() ) );
@@ -391,10 +453,11 @@ class Pattern_Builder_Fonts_To_Theme {
 	 * @param string $slug      The family's slug.
 	 * @param array  $face      The face the file is of.
 	 * @param string $directory The theme's fonts folder, with its trailing slash.
+	 * @param bool   $dry       Whether the file is only to be named, and not written.
 	 * @return array|WP_Error { name: the file's name in the folder, created: whether this
 	 * call wrote it }
 	 */
-	private static function copy_into_theme( $file, $slug, $face, $directory ) {
+	private static function copy_into_theme( $file, $slug, $face, $directory, $dry = false ) {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file in the fonts folder.
 		$bytes = file_get_contents( $file );
 		if ( false === $bytes ) {
@@ -449,6 +512,13 @@ class Pattern_Builder_Fonts_To_Theme {
 
 			++$number;
 			$name = $base . '-' . $number . '.' . $extension;
+		}
+
+		if ( $dry ) {
+			return array(
+				'name'    => $name,
+				'created' => false,
+			);
 		}
 
 		$written = Pattern_Builder_Security::safe_file_replace( $directory . $name, $bytes, array( get_stylesheet_directory() . '/assets' ) );

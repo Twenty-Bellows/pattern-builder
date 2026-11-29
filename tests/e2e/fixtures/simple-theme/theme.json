@@ -38,11 +38,6 @@
 			"name": "footer",
 			"title": "Footer",
 			"area": "footer"
-		},
-		{
-			"name": "header-pattern",
-			"title": "Header Pattern",
-			"area": "header"
 		}
 	]
 }

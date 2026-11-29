@@ -167,7 +167,8 @@ export function isFontLibraryOpen( doc ) {
 }
 
 /**
- * The request header that names the style variation chosen since styles were last saved.
+ * The request header that names the style variation a save of styles is of: what
+ * `nextStyleClaim()` last returned.
  */
 export const VARIATION_HEADER = 'X-Pattern-Builder-Style-Variation';
 
@@ -176,6 +177,96 @@ export const VARIATION_HEADER = 'X-Pattern-Builder-Style-Variation';
  * the theme's styles, and a save of styles sends it back.
  */
 export const BASE_HEADER = 'X-Pattern-Builder-Styles-Base';
+
+/**
+ * The request header that says a save of styles is the person's word to write all the
+ * site's styles into the theme, and not that save's changes alone.
+ */
+export const EVERYTHING_HEADER = 'X-Pattern-Builder-Save-To-Theme';
+
+/**
+ * The event that says something in the page wrote the files the theme's styles are read
+ * from: its colors or sizes into theme.json, a file into `styles/`.
+ */
+export const THEME_STYLES_CHANGED = 'pattern-builder-theme-styles-changed';
+
+/**
+ * Says the files the theme's styles are read from were written by something in this page,
+ * so the editor reads them again and its next save of styles is made over them. Without
+ * it that save is refused, as one made over files someone else changed would be.
+ */
+export function announceThemeStylesChanged() {
+	window.dispatchEvent( new window.CustomEvent( THEME_STYLES_CHANGED ) );
+}
+
+/**
+ * The field of a Global Styles response that says what Save to theme would write of the
+ * site's styles as they are stored.
+ */
+export const STYLES_FIELD = 'pattern_builder_styles';
+
+/**
+ * What Save to theme would write of the site's styles, as the server last said: with the
+ * styles themselves once they are read, and with the page until then.
+ *
+ * @param {Object|undefined} record   The site's styles as saved.
+ * @param {Object|undefined} settings `window.patternBuilderSettings`.
+ * @return {?{path: string, buildsOn: string}} The file it would write and the style
+ *                                             variation the styles build on, or null when
+ *                                             it would change no file.
+ */
+export function stylesToSave( record, settings ) {
+	const said =
+		record && STYLES_FIELD in record
+			? record[ STYLES_FIELD ]?.unsaved
+			: settings?.saveToTheme?.stylesToSave;
+
+	return said?.path
+		? { path: String( said.path ), buildsOn: String( said.buildsOn ?? '' ) }
+		: null;
+}
+
+/**
+ * What the notice on styles that hold something Save to theme would write says: the file
+ * it writes, and, of styles that build on a style variation, the other way to save them.
+ *
+ * @param {{path: string, buildsOn: string}} unsaved What `stylesToSave()` returned.
+ * @return {string} The sentences.
+ */
+export function customizedStylesMessage( unsaved ) {
+	if ( unsaved?.buildsOn ) {
+		return sprintf(
+			/* translators: 1: a style variation's title, 2: a file in the theme, e.g. theme.json. */
+			__(
+				'These styles build on “%1$s”. Save them as the theme’s default styles (%2$s), or choose “%1$s” again to save changes to that variation.',
+				'pattern-builder'
+			),
+			unsaved.buildsOn,
+			unsaved.path
+		);
+	}
+
+	return sprintf(
+		/* translators: %s: a file in the theme, e.g. theme.json. */
+		__(
+			'These styles have customizations that aren’t in the theme. Save to theme writes them to %s.',
+			'pattern-builder'
+		),
+		unsaved?.path ?? 'theme.json'
+	);
+}
+
+/**
+ * Everything a response says of a save of styles that a person should read.
+ *
+ * @param {*} response The parsed body of a REST response.
+ * @return {string[]} The notes, whether or not a file was written.
+ */
+export function styleSaveNotesOf( response ) {
+	const notes = response?.[ THEME_SAVE_FIELD ]?.notes;
+
+	return Array.isArray( notes ) ? notes : [];
+}
 
 /**
  * What a response says of a save of styles that wrote no file of the theme's.
@@ -293,6 +384,46 @@ export function chosenStyleVariation( user, variations ) {
 }
 
 /**
+ * The style variation a save of styles is said to be of: the one the styles equalled after
+ * the last save or pick in this page.
+ *
+ * A pick makes the styles a variation exactly, or empties them for the theme's own; an
+ * edit after it leaves them equal to nothing, and the pick stands. A save leaves the site's
+ * styles equal to the variation it wrote, or empty, and where it left something beside
+ * them, what that save was said to be of stands. Before any save or edit in the page
+ * nothing is said, and the server goes by what the site's styles hold.
+ *
+ * @param {Object}           state
+ * @param {boolean}          state.hasEdits   Whether the styles have unsaved edits.
+ * @param {boolean}          state.saved      Whether styles were saved in this page.
+ * @param {string|undefined} state.atSave     What the last save in this page was said to be of.
+ * @param {string|undefined} state.current    What was said until now.
+ * @param {Object|undefined} state.styles     The styles as they are being edited.
+ * @param {Object[]}         state.variations The theme's style variations.
+ * @return {string|undefined} A variation's title, '' for the theme's own styles, undefined
+ *                            for nothing to say.
+ */
+export function nextStyleClaim( {
+	hasEdits,
+	saved,
+	atSave,
+	current,
+	styles,
+	variations,
+} ) {
+	const equalled = chosenStyleVariation( styles, variations );
+
+	if ( hasEdits ) {
+		return equalled !== undefined ? equalled : current;
+	}
+	if ( ! saved ) {
+		return undefined;
+	}
+
+	return equalled !== undefined ? equalled : atSave;
+}
+
+/**
  * Whether everything a Save held went to the theme: templates and template parts do, and
  * styles do when their save said so.
  *
@@ -397,6 +528,11 @@ export const WITNESSES_PARAM = 'pattern_builder_witnesses';
 export const READ_PARAM = 'pattern_builder_read';
 
 /**
+ * The request parameter that lists the menus saved in the editor since the page loaded.
+ */
+export const MENUS_PARAM = 'pattern_builder_menus';
+
+/**
  * The field of a template's REST response that says which patterns its file references
  * and when it was read.
  */
@@ -487,4 +623,75 @@ export function witnessesOf( slugs, patterns, parse, serialize ) {
 	}
 
 	return witnesses;
+}
+
+/**
+ * Whether a request is one that saves a menu.
+ *
+ * @param {Object} options The options `apiFetch` was called with.
+ * @return {boolean} Whether it creates or updates a `wp_navigation` post.
+ */
+export function isMenuSaveRequest( options ) {
+	const method = String( options?.method ?? 'GET' ).toUpperCase();
+	const target = String( options?.path ?? options?.url ?? '' );
+
+	return (
+		[ 'POST', 'PUT' ].includes( method ) &&
+		/\/wp\/v2\/navigation(\/|\?|$)/.test( target )
+	);
+}
+
+/**
+ * The templates and template parts on screen whose blocks show a menu by its ID.
+ *
+ * A Navigation block belongs to the template part it is inside, and to the template on
+ * screen when it is inside none. Only the active theme's are answered: another theme's
+ * part is not this theme's to write.
+ *
+ * @param {Object[]} blocks The editor's blocks.
+ * @param {number}   menuId A `wp_navigation` post's ID.
+ * @param {?Object}  root   The template the blocks are of: `postType` and `id`, or null
+ *                          when they are of something else.
+ * @param {string}   theme  The active theme's stylesheet.
+ * @return {{postType: string, id: string, blocks: Object[]}[]} Each with its own blocks.
+ */
+export function templatesShowingMenu( blocks, menuId, root, theme ) {
+	const found = new Map();
+	const walk = ( list, owner ) => {
+		for ( const block of list ?? [] ) {
+			let inside = owner;
+
+			if (
+				block?.name === 'core/template-part' &&
+				block.attributes?.slug
+			) {
+				inside = {
+					postType: 'wp_template_part',
+					id: `${ block.attributes.theme || theme }//${
+						block.attributes.slug
+					}`,
+					blocks: block.innerBlocks ?? [],
+				};
+			} else if (
+				block?.name === 'core/navigation' &&
+				owner &&
+				Number( block.attributes?.ref ) === Number( menuId )
+			) {
+				found.set( `${ owner.postType }/${ owner.id }`, owner );
+			}
+
+			walk( block?.innerBlocks, inside );
+		}
+	};
+
+	walk(
+		blocks,
+		TEMPLATE_POST_TYPES.includes( root?.postType ) && root.id
+			? { postType: root.postType, id: root.id, blocks: blocks ?? [] }
+			: null
+	);
+
+	return [ ...found.values() ].filter( ( { id } ) =>
+		String( id ).startsWith( `${ theme }//` )
+	);
 }

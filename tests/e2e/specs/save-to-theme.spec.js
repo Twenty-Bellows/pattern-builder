@@ -1,4 +1,12 @@
+const fs = require( 'fs' );
+const { join } = require( 'path' );
 const { test, expect, skipUnlessWordPress } = require( '../support' );
+
+/**
+ * Patterns shaped like the ones a theme ships, each holding something the editor
+ * rewrites as soon as it shows it.
+ */
+const SURVIVORS = join( __dirname, '../fixtures/save-to-theme-patterns' );
 
 const HEADER = 'simple-theme//header';
 const HEADER_FILE = 'parts/header.html';
@@ -473,6 +481,20 @@ test.describe( 'Saving several things at once in the Site Editor', () => {
 			'simple-theme//page'
 		);
 
+		// Each Navigation block takes the site's menu for itself once it is shown, which
+		// the editor records as an edit of the part around it: one made after the
+		// edit below would take its place.
+		await page.waitForFunction( () => {
+			const { getBlocksByName, getBlockAttributes } =
+				window.wp.data.select( 'core/block-editor' );
+			const menus = getBlocksByName( 'core/navigation' );
+
+			return (
+				menus.length === 2 &&
+				menus.every( ( id ) => getBlockAttributes( id ).ref )
+			);
+		} );
+
 		// The template, edited in the canvas; and a part and a site setting, edited beside it.
 		await editor.insertBlock( {
 			name: 'core/paragraph',
@@ -654,6 +676,15 @@ test.describe( 'A template part that is one pattern with a Navigation block in i
 				content: '<!-- wp:page-list /-->',
 			},
 		} );
+		// Only this test needs them, so they are not the fixture theme's.
+		await site.writeThemeFile(
+			'patterns/theme_header_navigation.php',
+			'<?php\n/**\n * Title: Theme Header With Navigation\n * Slug: simple-theme/theme-header-navigation\n */\n?>\n<!-- wp:group {"layout":{"type":"flex","justifyContent":"space-between"}} -->\n<div class="wp-block-group"><!-- wp:site-title /-->\n\n<!-- wp:navigation /--></div>\n<!-- /wp:group -->\n'
+		);
+		await site.writeThemeFile(
+			'parts/header-pattern.html',
+			'<!-- wp:pattern {"slug":"simple-theme/theme-header-navigation"} /-->\n'
+		);
 
 		await openInSiteEditor(
 			{ admin, page },
@@ -864,9 +895,11 @@ test.describe( 'An image from the media library in a template part', () => {
 		).toBeVisible();
 
 		const reference =
-			'<!-- wp:pattern {"slug":"simple-theme/header-image"} /-->';
+			'<!-- wp:pattern {"slug":"simple-theme/template-media-header-image"} /-->';
 		expect( await site.themeFile( HEADER_FILE ) ).toContain( reference );
-		const pattern = await site.themeFile( 'patterns/header-image.php' );
+		const pattern = await site.themeFile(
+			'patterns/template-media-header-image.php'
+		);
 		expect( pattern ).toContain( 'Inserter: no' );
 		expect( pattern ).toContain( 'get_theme_file_uri(' );
 		expect( pattern ).not.toContain( 'uploads/' );
@@ -893,10 +926,319 @@ test.describe( 'An image from the media library in a template part', () => {
 		expect( file ).toContain( reference );
 		expect(
 			( await site.themeFiles() ).filter( ( path ) =>
-				path.startsWith( 'patterns/header-image' )
+				path.startsWith( 'patterns/template-media-' )
 			)
-		).toEqual( [ 'patterns/header-image.php' ] );
+		).toEqual( [ 'patterns/template-media-header-image.php' ] );
 		expect( await site.posts( 'wp_template_part' ) ).toEqual( [] );
 		expect( await site.debugLog() ).toBe( '' );
+	} );
+} );
+
+test.describe( 'A pattern nobody touched', () => {
+	test( 'keeps its reference through a save, whatever the editor rewrote in it', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		test.slow();
+		const names = fs
+			.readdirSync( SURVIVORS )
+			.filter( ( file ) => file.endsWith( '.php' ) )
+			.map( ( file ) => file.replace( '.php', '' ) )
+			.sort();
+		const reference = ( name ) =>
+			`<!-- wp:pattern {"slug":"simple-theme/survive-${ name }"} /-->`;
+
+		for ( const name of names ) {
+			await site.writeThemeFile(
+				`patterns/survive-${ name }.php`,
+				fs.readFileSync( join( SURVIVORS, `${ name }.php` ), 'utf8' )
+			);
+			await site.writeThemeFile(
+				`parts/survive-${ name }.html`,
+				reference( name ) + '\n'
+			);
+		}
+
+		// What the editor sent for each, kept when a capture is asked for: the tests
+		// of the server compare against exactly this.
+		const sent = {};
+		page.on( 'request', ( request ) => {
+			const part =
+				/template-parts\/simple-theme\/\/survive-([a-z-]+)/.exec(
+					decodeURIComponent( request.url() )
+				);
+			if ( part && request.method() !== 'GET' ) {
+				sent[ part[ 1 ] ] = request.postDataJSON();
+			}
+		} );
+
+		const written = {};
+		for ( const name of names ) {
+			await openInSiteEditor(
+				{ admin, page },
+				'wp_template_part',
+				`simple-theme//survive-${ name }`
+			);
+			// Until the pattern is in the editor as blocks and they have stopped changing.
+			let last = '';
+			await expect( async () => {
+				const now = await page.evaluate( () =>
+					window.wp.blocks.serialize(
+						window.wp.data.select( 'core/block-editor' ).getBlocks()
+					)
+				);
+				const settled = now === last && ! now.includes( 'wp:pattern' );
+				last = now;
+				expect( settled ).toBe( true );
+			} ).toPass( { intervals: [ 400 ] } );
+
+			await page.evaluate( () => {
+				const { dispatch, select } = window.wp.data;
+				dispatch( 'core/block-editor' ).insertBlock(
+					window.wp.blocks.createBlock( 'core/paragraph', {
+						content: 'Below',
+					} ),
+					select( 'core/block-editor' ).getBlockCount(),
+					'',
+					false
+				);
+			} );
+			await saveInSiteEditor( page );
+			await expect(
+				snackbar(
+					page,
+					`Saved to theme · parts/survive-${ name }.html`
+				)
+			).toBeVisible();
+
+			written[ name ] = await site.themeFile(
+				`parts/survive-${ name }.html`
+			);
+		}
+
+		if ( process.env.PATTERN_BUILDER_CAPTURE ) {
+			const registered = await requestUtils.rest( {
+				path: '/wp/v2/block-patterns/patterns',
+			} );
+			fs.writeFileSync(
+				process.env.PATTERN_BUILDER_CAPTURE,
+				JSON.stringify(
+					{
+						wordpress: site.wpVersion,
+						siteUrl: process.env.WP_BASE_URL,
+						patterns: names.map( ( name ) => {
+							const slug = `simple-theme/survive-${ name }`;
+							const pattern = registered.find(
+								( candidate ) => candidate.name === slug
+							);
+
+							return {
+								slug,
+								title: pattern.title,
+								content: pattern.content,
+								saved: sent[ name ].content,
+								witness:
+									sent[ name ].pattern_builder_witnesses[
+										slug
+									],
+							};
+						} ),
+					},
+					null,
+					'\t'
+				) + '\n'
+			);
+		}
+
+		for ( const name of names ) {
+			expect
+				.soft( written[ name ], name )
+				.toBe(
+					reference( name ) +
+						'\n\n<!-- wp:paragraph -->\n<p>Below</p>\n<!-- /wp:paragraph -->\n'
+				);
+		}
+		// Nothing was made of any of them: the patterns are the files they were.
+		expect(
+			( await site.themeFiles() ).filter( ( file ) =>
+				file.startsWith( 'patterns/' )
+			)
+		).toHaveLength( names.length + 7 );
+	} );
+} );
+
+/**
+ * Adds a link to the menu of the first Navigation block on screen, as the block's own
+ * controls do, and waits for the menu to hold it.
+ *
+ * @param {import('@playwright/test').Page} page  The page.
+ * @param {string}                          label The link's label.
+ */
+async function addMenuLink( page, label ) {
+	await page.evaluate( async () => {
+		const { select, dispatch } = window.wp.data;
+		const [ navigation ] =
+			select( 'core/block-editor' ).getBlocksByName( 'core/navigation' );
+
+		await dispatch( 'core/block-editor' ).selectBlock( navigation );
+	} );
+	// The block shows links: a menu of the site's, whose blocks are a list of the
+	// block's own, or the links the file gave it, which are the template's.
+	await page.waitForFunction( () => {
+		const { select } = window.wp.data;
+		const { getBlocksByName, getBlockAttributes, getBlocks } =
+			select( 'core/block-editor' );
+		const [ navigation ] = getBlocksByName( 'core/navigation' );
+		const ref = getBlockAttributes( navigation ).ref;
+
+		return (
+			getBlocks( navigation ).length > 0 &&
+			( ! ref ||
+				select( 'core' ).getEntityRecord(
+					'postType',
+					'wp_navigation',
+					ref
+				) )
+		);
+	} );
+	await page.evaluate( ( text ) => {
+		const { select, dispatch } = window.wp.data;
+		const { getBlocksByName, getBlocks } = select( 'core/block-editor' );
+		const [ navigation ] = getBlocksByName( 'core/navigation' );
+
+		dispatch( 'core/block-editor' ).insertBlock(
+			window.wp.blocks.createBlock( 'core/navigation-link', {
+				label: text,
+				url: '/' + text.toLowerCase() + '/',
+				kind: 'custom',
+			} ),
+			getBlocks( navigation ).length,
+			navigation,
+			false
+		);
+	}, label );
+	// The link is in a menu of the site's, which the editor makes of the file's links
+	// when there was none, and there is something to save.
+	await page.waitForFunction( ( text ) => {
+		const { select } = window.wp.data;
+		const { getBlocksByName, getBlockAttributes, getBlocks } =
+			select( 'core/block-editor' );
+		const [ navigation ] = getBlocksByName( 'core/navigation' );
+		const ref = getBlockAttributes( navigation ).ref;
+
+		return (
+			ref &&
+			getBlocks( navigation ).some(
+				( block ) => block.attributes.label === text
+			) &&
+			select( 'core' ).getEditedEntityRecord(
+				'postType',
+				'wp_navigation',
+				ref
+			)?.id === ref &&
+			select( 'core' ).__experimentalGetDirtyEntityRecords().length > 0
+		);
+	}, label );
+}
+
+test.describe( 'A menu built from a Navigation block', () => {
+	test( 'is written into a block that named none, though the editor saved only the menu', async ( {
+		admin,
+		page,
+		site,
+	} ) => {
+		await site.writeThemeFile( HEADER_FILE, '<!-- wp:navigation /-->\n' );
+
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await addMenuLink( page, 'Shop' );
+		await saveInSiteEditor( page );
+
+		await expect(
+			snackbar( page, 'Saved to theme · parts/header.html' )
+		).toBeVisible();
+		const header = await site.themeFile( HEADER_FILE );
+		expect( header ).toContain(
+			'<!-- wp:navigation-link {"label":"Shop","url":"/shop/","kind":"custom"} /-->'
+		);
+		expect( header ).toMatch( /^<!-- wp:navigation -->\n/ );
+		expect( header ).not.toMatch( /"ref":/ );
+		await expect(
+			notice( page, /was written into its Navigation block/ )
+		).toBeVisible();
+	} );
+
+	test( 'is written into the part that shows it, from the template around the part', async ( {
+		admin,
+		page,
+		site,
+	} ) => {
+		const pageBefore = await site.themeFile( PAGE_FILE );
+
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template',
+			'simple-theme//page'
+		);
+		// The header's Navigation block and the footer's, each inside its part.
+		await page.waitForFunction(
+			() =>
+				window.wp.data
+					.select( 'core/block-editor' )
+					.getBlocksByName( 'core/navigation' ).length === 2
+		);
+		await addMenuLink( page, 'Shop' );
+		await saveInSiteEditor( page );
+
+		// Both parts show the one menu the site has, so both now carry it; the
+		// template around them was not changed and is not written.
+		await expect(
+			snackbar( page, /Saved to theme · parts\// )
+		).toBeVisible();
+		const link =
+			'<!-- wp:navigation-link {"label":"Shop","url":"/shop/","kind":"custom"} /-->';
+		for ( const file of [ HEADER_FILE, 'parts/footer.html' ] ) {
+			await expect
+				.poll( () => site.themeFile( file ), { message: file } )
+				.toContain( link );
+		}
+		expect( await site.themeFile( PAGE_FILE ) ).toBe( pageBefore );
+		expect( await site.posts( 'wp_template_part' ) ).toEqual( [] );
+	} );
+
+	test( 'is written again each time links are added to a menu the file carries', async ( {
+		admin,
+		page,
+		site,
+	} ) => {
+		test.slow();
+		const home =
+			'<!-- wp:navigation-link {"label":"Home","url":"/","kind":"custom"} /-->';
+		await site.writeThemeFile(
+			HEADER_FILE,
+			`<!-- wp:navigation -->\n${ home }\n<!-- /wp:navigation -->\n`
+		);
+
+		for ( const label of [ 'First', 'Second' ] ) {
+			await openInSiteEditor(
+				{ admin, page },
+				'wp_template_part',
+				HEADER
+			);
+			await addMenuLink( page, label );
+			await saveInSiteEditor( page );
+			await expect(
+				snackbar( page, 'Saved to theme · parts/header.html' )
+			).toBeVisible();
+		}
+
+		const link = ( label ) =>
+			`<!-- wp:navigation-link {"label":"${ label }","url":"/${ label.toLowerCase() }/","kind":"custom"} /-->`;
+		expect( await site.themeFile( HEADER_FILE ) ).toBe(
+			`<!-- wp:navigation -->\n${ home }\n\n${ link(
+				'First'
+			) }\n\n${ link( 'Second' ) }\n<!-- /wp:navigation -->\n`
+		);
 	} );
 } );

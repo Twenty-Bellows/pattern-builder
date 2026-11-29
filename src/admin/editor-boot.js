@@ -79,6 +79,10 @@ export function bootPatternEditor( settings ) {
 			settings.editorSettings || {},
 			null
 		);
-		dispatch( editorStore ).removeEditorPanel( 'post-status' );
+		// Where the editor shows a pattern's settings as its own fields, they are part of
+		// the summary this would take away.
+		if ( ! settings.settingsInSidebar ) {
+			dispatch( editorStore ).removeEditorPanel( 'post-status' );
+		}
 	} );
 }

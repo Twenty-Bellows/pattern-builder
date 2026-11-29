@@ -335,20 +335,15 @@ JSON;
 			),
 		);
 
-		Pattern_Builder_Save_To_Theme::set_enabled( false );
-		$this->assertSame( 200, $this->save( $body )->get_status() );
+		$core = $this->core_would( $body );
 		$this->assertSame( self::THEME_JSON, $this->file() );
-		Pattern_Builder_Theme_Json::forget();
-		$core = wp_get_global_stylesheet() . wp_get_global_stylesheet( array( 'custom-css' ) );
-		$this->assertStringContainsString( '#fafafa', $core );
-		$this->assertStringContainsString( '.mine', $core );
+		$this->assertStringContainsString( '#fafafa', $core[0] );
+		$this->assertStringContainsString( '.mine', $core[0] );
 
-		Pattern_Builder_Save_To_Theme::set_enabled( true );
 		$this->assertSame( 200, $this->save( $body )->get_status() );
 		$this->assertArrayNotHasKey( 'styles', $this->kept() );
-		Pattern_Builder_Theme_Json::forget();
 
-		$this->assertSame( $core, wp_get_global_stylesheet() . wp_get_global_stylesheet( array( 'custom-css' ) ) );
+		$this->assertSame( $core, $this->outcome() );
 	}
 
 	public function test_what_was_turned_off_or_removed_is_off_or_gone_in_the_file() {
@@ -790,37 +785,28 @@ JSON;
 		$this->assertArrayNotHasKey( 'typography', $file['styles'] );
 	}
 
-	/**
-	 * What a save that stayed on the site says, and that no file of the theme's changed.
-	 *
-	 * @param WP_REST_Response $response  The save's response.
-	 * @param string           $variation The variation the note is to name.
-	 */
-	private function assert_saved_on_the_site( $response, $variation ) {
-		$this->assertSame( 200, $response->get_status() );
-		$saved = $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ];
-		$this->assertSame( '', $saved['path'] );
-		$this->assertStringContainsString( '“' . $variation . '”', implode( ' ', $saved['notes'] ) );
-		$this->assertArrayNotHasKey( Pattern_Builder_Save_To_Theme::RESPONSE_HEADER, $response->get_headers() );
-		$this->assertSame( self::THEME_JSON, $this->file(), 'theme.json changed.' );
-	}
-
-	public function test_styles_that_build_on_a_variation_nothing_names_are_saved_on_the_site() {
+	public function test_a_variation_sent_with_a_change_and_no_word_adds_to_theme_json_and_takes_nothing_out() {
 		$dark = $this->dark();
 
 		$edited                                  = $dark;
 		$edited['styles']['color']['background'] = '#101010';
 
-		$response = $this->save( $edited );
+		// Not the editor: no word of what was chosen, nor of what the save was made over.
+		$response = $this->save( $edited, null, null );
 
-		$this->assert_saved_on_the_site( $response, 'Dark' );
+		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( self::DARK, $this->file( 'styles/dark.json' ) );
-		// As core would have stored it, so the site shows what the person chose.
+		// Nothing of the theme's is written over or taken out; what would have been is on the site.
+		$file = $this->data();
+		$this->assertSame( array( 'base', 'contrast' ), wp_list_pluck( $file['settings']['color']['palette'], 'slug' ) );
+		$this->assertSame( '#ffffff', $file['settings']['color']['palette'][0]['color'] );
+		$this->assertSame( 'var(--wp--preset--color--base)', $file['styles']['color']['background'] );
+		$this->assertSame( '1.7', $file['styles']['typography']['lineHeight'] );
 		$this->assertSame( '#101010', $this->kept()['styles']['color']['background'] );
-		$this->assertSame( $dark['settings'], $this->kept()['settings'] );
+		$this->assertSame( '#000000', $this->kept()['settings']['color']['palette']['theme'][0]['color'] );
 	}
 
-	public function test_a_site_already_on_a_changed_variation_is_never_written_over_theme_json() {
+	public function test_what_the_site_held_before_the_switch_stays_there_and_only_the_new_change_is_written() {
 		$dark = $this->dark();
 
 		// Chosen and changed while saves of styles stayed on the site.
@@ -828,23 +814,82 @@ JSON;
 		Pattern_Builder_Save_To_Theme::set_enabled( false );
 		$this->save( $dark );
 		Pattern_Builder_Save_To_Theme::set_enabled( true );
+		$stood = $this->kept();
 
-		$dark['styles']['typography']['lineHeight'] = '1.8';
-		$response                                   = $this->save( $dark );
+		$edited                                   = $dark;
+		$edited['styles']['elements']['h1']       = array( 'typography' => array( 'fontSize' => '5rem' ) );
+		$core                                     = $this->core_would( $edited );
+		$response                                 = $this->save( $edited );
 
-		$this->assert_saved_on_the_site( $response, 'Dark' );
+		$this->assertSame( 'theme.json', $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['path'] );
 		$this->assertSame( self::DARK, $this->file( 'styles/dark.json' ) );
-		$this->assertSame( '1.8', $this->kept()['styles']['typography']['lineHeight'] );
-
-		// Choosing it again and making the change is the way to the theme, as the note says.
-		$chosen = $this->dark();
-		$this->save( $chosen, 'Dark' );
-		$chosen['styles']['typography']['lineHeight'] = '1.8';
-		$this->assertSame( 'styles/dark.json', $this->save( $chosen )->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['path'] );
-		$this->assertSame( self::THEME_JSON, $this->file() );
+		// One value went into the file, and nothing the variation carries went with it.
+		$this->assertSame( '5rem', $this->data()['styles']['elements']['h1']['typography']['fontSize'] );
+		$this->assertSame( self::THEME_JSON, preg_replace( '/,\s*"h1": \{[^}]*\{[^}]*\}\s*\}/', '', $this->file() ) );
+		// What stood on the site stands there still.
+		$this->assertSame( $stood['styles'], $this->kept()['styles'] );
+		$this->assertSame( $stood['settings'], $this->kept()['settings'] );
+		$this->assertSame( $core, $this->outcome() );
 	}
 
-	public function test_a_variation_named_and_then_changed_past_recognition_is_saved_on_the_site() {
+	public function test_save_to_theme_writes_all_the_site_holds_and_takes_nothing_out_of_the_theme() {
+		$custom = array(
+			'settings' => array(
+				'color' => array(
+					'palette' => array(
+						'theme'  => array(
+							array(
+								'slug'  => 'contrast',
+								'color' => '#222222',
+								'name'  => 'Contrast',
+							),
+						),
+						'custom' => array(
+							array(
+								'slug'  => 'custom-accent',
+								'color' => '#cc0000',
+								'name'  => 'Accent',
+							),
+						),
+					),
+				),
+			),
+			'styles'   => array( 'typography' => array( 'lineHeight' => '1.9' ) ),
+		);
+		Pattern_Builder_Save_To_Theme::set_enabled( false );
+		$this->save( $custom );
+		Pattern_Builder_Save_To_Theme::set_enabled( true );
+		$core = $this->outcome();
+
+		// A save of what is there changes nothing: none of it is that save's.
+		$response = $this->save( $custom );
+		$this->assertArrayNotHasKey( Pattern_Builder_Save_To_Theme::RESPONSE_FIELD, $response->get_data() );
+		$this->assertSame( self::THEME_JSON, $this->file() );
+
+		// The person's word to write it all.
+		$request = new WP_REST_Request( 'PUT', '/wp/v2/global-styles/' . $this->post_id() );
+		$request->set_header( 'X-Pattern-Builder-Styles-Base', Pattern_Builder_Styles_To_Theme::base_token() );
+		$request->set_header( 'X-Pattern-Builder-Save-To-Theme', '1' );
+		$request->set_param( 'settings', $custom['settings'] );
+		$request->set_param( 'styles', $custom['styles'] );
+		$response = rest_get_server()->dispatch( $request );
+
+		$saved = $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ];
+		$this->assertSame( 'theme.json', $saved['path'] );
+		$file = $this->data();
+		$this->assertSame( '1.9', $file['styles']['typography']['lineHeight'] );
+		$this->assertSame( array( 'base', 'contrast', 'custom-accent' ), wp_list_pluck( $file['settings']['color']['palette'], 'slug' ) );
+		$this->assertSame( '#222222', $file['settings']['color']['palette'][1]['color'] );
+		// The site's list had done without Base, which the file keeps: so the site keeps its list, and says so.
+		$this->assertStringContainsString( 'settings.color.palette: base', implode( ' ', $saved['notes'] ) );
+		$this->assertSame( array( 'contrast', 'custom-accent' ), wp_list_pluck( $this->kept()['settings']['color']['palette']['theme'], 'slug' ) );
+		$this->assertArrayNotHasKey( 'custom', $this->kept()['settings']['color']['palette'] );
+		$this->assertArrayNotHasKey( 'styles', $this->kept() );
+		// The front end is as it was; a color that was the site's is the theme's now.
+		$this->assertSame( $core[0], $this->outcome()[0] );
+	}
+
+	public function test_a_variation_named_by_the_editor_takes_whatever_was_done_to_it() {
 		$dark = $this->dark();
 
 		$edited = array(
@@ -855,8 +900,11 @@ JSON;
 
 		$response = $this->save( $edited, 'Dark' );
 
-		$this->assert_saved_on_the_site( $response, 'Dark' );
-		$this->assertSame( self::DARK, $this->file( 'styles/dark.json' ) );
+		$this->assertSame( 'styles/dark.json', $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['path'] );
+		$this->assertSame( self::THEME_JSON, $this->file() );
+		$file = $this->data( 'styles/dark.json' );
+		$this->assertSame( array( 'text' => '#fafafa' ), $file['styles']['color'] );
+		$this->assertSame( array( 'base' ), wp_list_pluck( $file['settings']['color']['palette'], 'slug' ) );
 	}
 
 	public function test_a_variation_without_a_title_goes_by_its_files_name_as_core_has_it() {
@@ -884,13 +932,13 @@ JSON;
 		$this->assertSame( self::THEME_JSON, $this->file() );
 	}
 
-	public function test_styles_that_come_to_resemble_a_variation_never_touch_its_file() {
+	public function test_styles_that_come_to_resemble_a_variation_are_the_themes_own() {
 		wp_mkdir_p( $this->theme_dir . '/styles' );
 		$warm = '{ "version": 3, "title": "Warm", "settings": { "layout": { "contentSize": "700px" } }, "styles": { "color": { "background": "#fff8f0" }, "typography": { "lineHeight": "1.6" }, "elements": { "link": { "color": { "text": "#aa5500" } } } } }';
 		file_put_contents( $this->theme_dir . '/styles/warm.json', $warm );
 		Pattern_Builder_Theme_Json::forget();
 
-		// Three of Warm's four values, set by hand on the theme's own styles: whose they are cannot be told.
+		// Three of Warm's four values, set by hand on the theme's own styles.
 		$response = $this->save(
 			array(
 				'settings' => array( 'layout' => array( 'contentSize' => '700px' ) ),
@@ -904,28 +952,63 @@ JSON;
 			)
 		);
 
-		$this->assert_saved_on_the_site( $response, 'Warm' );
+		$this->assertSame( 'theme.json', $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['path'] );
 		$this->assertSame( $warm, $this->file( 'styles/warm.json' ) );
+		$this->assertSame( '700px', $this->data()['settings']['layout']['contentSize'] );
+		$this->assertArrayNotHasKey( 'styles', $this->kept() );
 
-		// One of the four is the person's own business.
-		$response = $this->save( array( 'styles' => array( 'typography' => array( 'lineHeight' => '1.6' ) ) ), '' );
+		// And all four: still theirs, with no word and no copy of Warm on the site before.
+		$response = $this->save( array( 'styles' => array( 'elements' => array( 'link' => array( 'color' => array( 'text' => '#aa5500' ) ) ) ) ) );
 		$this->assertSame( 'theme.json', $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['path'] );
 		$this->assertSame( $warm, $this->file( 'styles/warm.json' ) );
 	}
 
-	public function test_the_editors_word_for_a_variation_the_styles_do_not_hold_writes_no_file() {
+	public function test_a_name_the_theme_has_no_variation_of_is_no_word_at_all() {
 		$this->dark();
 
-		$response = $this->save( array( 'styles' => array( 'typography' => array( 'lineHeight' => '1.4' ) ) ), 'Dark' );
-
-		$this->assert_saved_on_the_site( $response, 'Dark' );
-		$this->assertSame( self::DARK, $this->file( 'styles/dark.json' ) );
-
-		// A name the theme has no variation of is no word at all.
 		foreach ( array( 'No Such Variation', '../../x', 'styles/dark.json', 'dark' ) as $index => $forged ) {
 			$response = $this->save( array( 'styles' => array( 'typography' => array( 'lineHeight' => '1.5' . $index ) ) ), $forged );
 			$this->assertSame( 'theme.json', $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['path'] );
 			$this->assertSame( self::DARK, $this->file( 'styles/dark.json' ) );
+		}
+	}
+
+	public function test_a_variation_the_site_uses_is_its_file_whatever_else_the_site_keeps() {
+		$dark = $this->dark();
+		$font = array(
+			'slug'       => 'inter',
+			'name'       => 'Inter',
+			'fontFamily' => 'Inter, sans-serif',
+			'fontFace'   => array(
+				array(
+					'fontFamily' => 'Inter',
+					'src'        => wp_get_upload_dir()['baseurl'] . '/fonts/inter.woff2',
+				),
+			),
+		);
+
+		// Chosen, with a font from the library, which stays on the site.
+		$with_font = $dark;
+		$with_font['settings']['typography']['fontFamilies']['custom'] = array( $font );
+		$this->save( $with_font, 'Dark' );
+		$this->assertSame( array( $font ), $this->kept()['settings']['typography']['fontFamilies']['custom'] );
+		$this->assertSame( self::DARK, $this->file( 'styles/dark.json' ) );
+
+		// Sessions later, with no word from the editor: still the variation's.
+		foreach ( array( '#111111', '#121212', '#131313' ) as $color ) {
+			$edited                                  = $this->kept();
+			$edited['styles']['color']['background'] = $color;
+			$response                                = $this->save(
+				array(
+					'settings' => $edited['settings'],
+					'styles'   => $edited['styles'],
+				)
+			);
+
+			$this->assertSame( 'styles/dark.json', $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['path'] );
+			$this->assertSame( $color, $this->data( 'styles/dark.json' )['styles']['color']['background'] );
+			$this->assertSame( array( $font ), $this->kept()['settings']['typography']['fontFamilies']['custom'] );
+			$this->assertSame( self::THEME_JSON, $this->file() );
 		}
 	}
 
@@ -1009,6 +1092,16 @@ JSON;
 		$this->assertSame( $token, Pattern_Builder_Styles_To_Theme::base_token() );
 		remove_filter( 'gettext_with_context', array( $this, 'in_german' ), 10 );
 
+		// With its keys moved about by hand, too.
+		$moved             = $theme;
+		$moved['settings'] = array_reverse( $theme['settings'], true );
+		file_put_contents( $this->theme_dir . '/theme.json', wp_json_encode( array_reverse( $moved, true ) ) );
+		$this->assertSame( $token, Pattern_Builder_Styles_To_Theme::base_token() );
+
+		// Another version of the schema is another meaning.
+		file_put_contents( $this->theme_dir . '/theme.json', wp_json_encode( array( 'version' => 2 ) + $theme ) );
+		$this->assertNotSame( $token, Pattern_Builder_Styles_To_Theme::base_token() );
+
 		$theme['styles']['color']['text'] = '#123456';
 		file_put_contents( $this->theme_dir . '/theme.json', wp_json_encode( $theme ) );
 		$this->assertNotSame( $token, Pattern_Builder_Styles_To_Theme::base_token() );
@@ -1030,15 +1123,32 @@ JSON;
 			'name'  => 'Brand',
 		);
 
-		$response = $this->save( array( 'settings' => array( 'color' => array( 'palette' => array( 'theme' => $palette ) ) ) ), null, null );
+		$response = $this->save(
+			array(
+				'settings' => array( 'color' => array( 'palette' => array( 'theme' => $palette ) ) ),
+				'styles'   => array(
+					'color'      => array( 'text' => '#333333' ),
+					'typography' => array( 'lineHeight' => '1.5' ),
+				),
+			),
+			null,
+			null
+		);
 
 		$this->assertSame( 200, $response->get_status() );
-		$file = $this->data()['settings']['color']['palette'];
-		$this->assertSame( array( 'base', 'contrast', 'brand' ), wp_list_pluck( $file, 'slug' ) );
-		$this->assertSame( '#fafafa', $file[0]['color'] );
+		$file = $this->data();
+		// A new preset and a new value are added; nothing the theme has is written over or removed.
+		$this->assertSame( array( 'base', 'contrast', 'brand' ), wp_list_pluck( $file['settings']['color']['palette'], 'slug' ) );
+		$this->assertSame( '#ffffff', $file['settings']['color']['palette'][0]['color'] );
+		$this->assertSame( 'var(--wp--preset--color--contrast)', $file['styles']['color']['text'] );
+		$this->assertSame( '1.5', $file['styles']['typography']['lineHeight'] );
+		// And what was not written is on the site, as core would have it, and named.
+		$this->assertSame( '#333333', $this->kept()['styles']['color']['text'] );
+		$this->assertSame( $palette, $this->kept()['settings']['color']['palette']['theme'] );
 		$notes = implode( ' ', $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] );
 		$this->assertStringContainsString( 'settings.color.palette: contrast', $notes );
-		$this->assertStringContainsString( 'nothing was removed', $notes );
+		$this->assertStringContainsString( 'settings.color.palette: base', $notes );
+		$this->assertStringContainsString( 'styles.color.text', $notes );
 	}
 
 	public function test_choosing_typography_alone_never_drops_a_font_family_the_theme_has() {
@@ -1078,10 +1188,33 @@ JSON;
 
 		$this->assertSame( 200, $response->get_status() );
 		$saved = $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ];
-		$this->assertSame( '', $saved['path'] );
-		$this->assertStringContainsString( 'Grotesk', implode( ' ', $saved['notes'] ) );
-		$this->assertSame( $source, $this->file() );
-		$this->assertSame( 'Helvetica, sans-serif', $this->kept()['settings']['typography']['fontFamilies']['theme'][0]['fontFamily'] );
+		$file  = $this->data();
+
+		// What the preset sets is written; the list it would put in place of the theme's is the site's.
+		$this->assertSame( 'theme.json', $saved['path'] );
+		$this->assertSame( '-0.01em', $file['styles']['typography']['letterSpacing'] );
+		$this->assertSame( array( 'body', 'mono' ), wp_list_pluck( $file['settings']['typography']['fontFamilies'], 'slug' ) );
+		$this->assertSame( 'Helvetica, sans-serif', $file['settings']['typography']['fontFamilies'][0]['fontFamily'] );
+		$this->assertSame( array( 'body' ), wp_list_pluck( $this->kept()['settings']['typography']['fontFamilies']['theme'], 'slug' ) );
+		$this->assertArrayNotHasKey( 'styles', $this->kept() );
+		$notes = implode( ' ', $saved['notes'] );
+		$this->assertStringContainsString( '“Grotesk”', $notes );
+		$this->assertStringContainsString( 'mono', $notes );
+
+		// And the next change, to something else, is written like any other.
+		$again                                             = $this->kept();
+		$again['styles']['elements']['link']['color']['text'] = '#123456';
+		$response = $this->save(
+			array(
+				'settings' => $again['settings'],
+				'styles'   => $again['styles'],
+			)
+		);
+		$saved = $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ];
+		$this->assertSame( 'theme.json', $saved['path'] );
+		$this->assertSame( array(), $saved['notes'] );
+		$this->assertSame( '#123456', $this->data()['styles']['elements']['link']['color']['text'] );
+		$this->assertSame( array( 'body', 'mono' ), wp_list_pluck( $this->data()['settings']['typography']['fontFamilies'], 'slug' ) );
 	}
 
 	public function test_a_preset_without_a_slug_never_takes_the_place_of_the_files_list() {
@@ -1147,9 +1280,11 @@ JSON;
 
 		$response = $this->save( array( 'settings' => $sunrise['settings'] ) );
 
+		// Its colors are the theme's colors under other values: all of it is written, and nothing is left to say.
 		$this->assertSame( 'theme.json', $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['path'] );
-		$this->assertStringContainsString( 'Sunrise', implode( ' ', $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] ) );
+		$this->assertSame( array(), $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] );
 		$this->assertSame( '#fff3e0', $this->data()['settings']['color']['palette'][0]['color'] );
+		$this->assertArrayNotHasKey( 'settings', $this->kept() );
 	}
 
 	/**
@@ -1372,6 +1507,35 @@ JSON;
 	}
 
 	/**
+	 * What WordPress's own save of some styles would give a visitor and the editor, with the
+	 * site's styles put back as they were afterwards.
+	 *
+	 * @param array $body { settings, styles }.
+	 * @return array What `outcome()` returns.
+	 */
+	private function core_would( $body ) {
+		$stood = get_post( $this->post_id() )->post_content;
+
+		Pattern_Builder_Save_To_Theme::set_enabled( false );
+		$this->assertSame( 200, $this->save( $body )->get_status() );
+		$outcome = $this->outcome();
+		Pattern_Builder_Save_To_Theme::set_enabled( true );
+
+		wp_update_post(
+			wp_slash(
+				array(
+					'ID'           => $this->post_id(),
+					'post_content' => $stood,
+				)
+			)
+		);
+		clean_post_cache( $this->post_id() );
+		Pattern_Builder_Theme_Json::forget();
+
+		return $outcome;
+	}
+
+	/**
 	 * Saves that add presets to a file that has none of their kind.
 	 *
 	 * @return array[]
@@ -1403,12 +1567,9 @@ JSON;
 		file_put_contents( $this->theme_dir . '/theme.json', $version_2 );
 		$body['styles'] = array( 'typography' => array( 'lineHeight' => '1.6' ) );
 
-		Pattern_Builder_Save_To_Theme::set_enabled( false );
-		$this->save( $body );
-		$core = $this->outcome();
+		$core = $this->core_would( $body );
 		$this->assertSame( $version_2, $this->file() );
 
-		Pattern_Builder_Save_To_Theme::set_enabled( true );
 		$response = $this->save( $body );
 
 		$this->assertSame( 2, $this->data()['version'] );
@@ -1436,10 +1597,7 @@ JSON;
 			),
 		);
 
-		Pattern_Builder_Save_To_Theme::set_enabled( false );
-		$this->save( $body );
-		$core = $this->outcome();
-		Pattern_Builder_Save_To_Theme::set_enabled( true );
+		$core = $this->core_would( $body );
 		$this->save( $body );
 
 		$this->assertSame( array( 'big', 'custom-huge' ), wp_list_pluck( $this->data()['settings']['typography']['fontSizes'], 'slug' ) );
@@ -1449,10 +1607,7 @@ JSON;
 	public function test_turning_appearance_tools_off_over_a_theme_that_has_them_on_does_what_core_does() {
 		$body = array( 'settings' => array( 'appearanceTools' => false ) );
 
-		Pattern_Builder_Save_To_Theme::set_enabled( false );
-		$this->save( $body );
-		$core = $this->outcome();
-		Pattern_Builder_Save_To_Theme::set_enabled( true );
+		$core = $this->core_would( $body );
 		$this->save( $body );
 
 		$this->assertSame( self::THEME_JSON, $this->file() );
@@ -1467,10 +1622,7 @@ JSON;
 		);
 		$body  = array( 'settings' => array( 'color' => array( 'palette' => array( 'custom' => array( $black ) ) ) ) );
 
-		Pattern_Builder_Save_To_Theme::set_enabled( false );
-		$this->save( $body );
-		$core = $this->outcome();
-		Pattern_Builder_Save_To_Theme::set_enabled( true );
+		$core = $this->core_would( $body );
 		$this->save( $body );
 
 		$this->assertSame( self::THEME_JSON, $this->file() );

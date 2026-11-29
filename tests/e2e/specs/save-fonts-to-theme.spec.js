@@ -335,6 +335,51 @@ test.describe( 'A font from the Font Library', () => {
 		expect( await site.debugLog() ).toBe( '' );
 	} );
 
+	test( 'that the theme’s styles already use moves as it is uploaded, and the editor says so once the library is closed', async ( {
+		admin,
+		page,
+		site,
+	} ) => {
+		const theme = JSON.parse( await site.themeFile( 'theme.json' ) );
+		theme.styles = {
+			...theme.styles,
+			elements: { h1: { typography: USES_IT.typography } },
+		};
+		await site.writeThemeFile(
+			'theme.json',
+			JSON.stringify( theme, null, '\t' ) + '\n'
+		);
+
+		const library = await openFontLibrary( { admin, page, site } );
+		await library.getByRole( 'tab', { name: 'Upload' } ).click();
+		await library
+			.locator( 'input[type="file"]' )
+			.setInputFiles( path.join( FONTS, 'pb-test-regular.woff2' ) );
+		await expect(
+			library.getByText( 'Fonts were installed successfully.' )
+		).toBeVisible();
+
+		// The save the library made went to the theme. Nothing is said under its window.
+		await expect.poll( () => site.themeFiles() ).toContain( THEME_FONT );
+		const saved = page.getByTestId( 'snackbar' ).filter( {
+			hasText: `Saved to theme · theme.json, ${ THEME_FONT }`,
+		} );
+		await expect( saved ).toHaveCount( 0 );
+
+		await library.getByRole( 'tab', { name: 'Library' } ).click();
+		const listed = library.getByRole( 'button', { name: /PB Test/ } );
+		await expect( listed ).toHaveCount( 2 );
+		await expect( listed.nth( 0 ) ).toContainText(
+			/1( of |\/)1 (variants )?active/
+		);
+
+		await page.keyboard.press( 'Escape' );
+		await expect( library ).toBeHidden();
+		await expect( saved ).toBeVisible();
+
+		expect( await site.debugLog() ).toBe( '' );
+	} );
+
 	test( 'that the styles use moves with WordPress’s own Save, one that they do not stays, and the front end loads the theme’s file', async ( {
 		admin,
 		editor,

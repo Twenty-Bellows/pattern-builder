@@ -8,8 +8,13 @@ import {
 	canSaveToTheme,
 	chosenStyleVariation,
 	customizedMessage,
+	candidatePatterns,
+	customizedStylesMessage,
+	nextStyleClaim,
+	stylesToSave,
 	isCustomizedTemplate,
 	isFontLibraryOpen,
+	isMenuSaveRequest,
 	isPartialVariation,
 	isStylesSaveRequest,
 	isTemplateCreateRequest,
@@ -18,8 +23,12 @@ import {
 	pathsOf,
 	savedToThemeMessage,
 	siteSaveNotesOf,
+	styleSaveNotesOf,
+	templateOfRequest,
+	templatesShowingMenu,
 	themeSaveOf,
 	wentToThemeOnly,
+	witnessesOf,
 } from '../../src/utils/saveToTheme';
 import { resetSettings } from '../../src/site-editor/settings';
 import templateActions, {
@@ -366,6 +375,197 @@ describe( 'chosenStyleVariation', () => {
 	} );
 } );
 
+describe( 'stylesToSave', () => {
+	const unsaved = { path: 'theme.json', buildsOn: '' };
+
+	it( 'is what the server said with the styles, whatever the page was printed with', () => {
+		expect(
+			stylesToSave(
+				{ pattern_builder_styles: { unsaved } },
+				{ saveToTheme: { stylesToSave: null } }
+			)
+		).toEqual( unsaved );
+		expect(
+			stylesToSave(
+				{ pattern_builder_styles: { unsaved: null } },
+				{ saveToTheme: { stylesToSave: unsaved } }
+			)
+		).toBeNull();
+	} );
+
+	it( 'is what the page was printed with until the styles are read', () => {
+		expect(
+			stylesToSave( undefined, {
+				saveToTheme: { stylesToSave: unsaved },
+			} )
+		).toEqual( unsaved );
+		expect( stylesToSave( { id: 4 }, { saveToTheme: {} } ) ).toBeNull();
+		expect( stylesToSave( undefined, undefined ) ).toBeNull();
+	} );
+
+	it( 'names the file, and the variation the styles build on with the other way to save them', () => {
+		expect( customizedStylesMessage( unsaved ) ).toBe(
+			'These styles have customizations that aren’t in the theme. Save to theme writes them to theme.json.'
+		);
+		expect(
+			customizedStylesMessage( {
+				path: 'theme.json',
+				buildsOn: 'Evening',
+			} )
+		).toBe(
+			'These styles build on “Evening”. Save them as the theme’s default styles (theme.json), or choose “Evening” again to save changes to that variation.'
+		);
+	} );
+} );
+
+describe( 'nextStyleClaim', () => {
+	const evening = {
+		title: 'Evening',
+		styles: { color: { background: '#000' }, border: { radius: '2px' } },
+	};
+	const variations = [ evening ];
+	const tweaked = {
+		styles: { ...evening.styles, color: { background: '#111' } },
+	};
+	const loose = { styles: { color: { text: '#123' } } };
+
+	it( 'says nothing before a save or an edit in the page', () => {
+		expect(
+			nextStyleClaim( {
+				hasEdits: false,
+				saved: false,
+				current: 'Evening',
+				styles: evening,
+				variations,
+			} )
+		).toBeUndefined();
+	} );
+
+	it( 'is the variation picked, and stays it while the pick is edited', () => {
+		const picked = nextStyleClaim( {
+			hasEdits: true,
+			saved: false,
+			styles: evening,
+			variations,
+		} );
+		expect( picked ).toBe( 'Evening' );
+		expect(
+			nextStyleClaim( {
+				hasEdits: true,
+				saved: false,
+				current: picked,
+				styles: tweaked,
+				variations,
+			} )
+		).toBe( 'Evening' );
+	} );
+
+	it( 'is the theme’s own styles once they are picked, and once a save left the site’s styles empty', () => {
+		expect(
+			nextStyleClaim( {
+				hasEdits: true,
+				saved: false,
+				current: 'Evening',
+				styles: {},
+				variations,
+			} )
+		).toBe( '' );
+		// A first save on the theme's own styles said nothing, and the second says ''.
+		const afterSave = nextStyleClaim( {
+			hasEdits: false,
+			saved: true,
+			atSave: undefined,
+			styles: { settings: {}, styles: {} },
+			variations,
+		} );
+		expect( afterSave ).toBe( '' );
+		expect(
+			nextStyleClaim( {
+				hasEdits: true,
+				saved: true,
+				current: afterSave,
+				styles: loose,
+				variations,
+			} )
+		).toBe( '' );
+	} );
+
+	it( 'is the variation a save was written into, for the save after it', () => {
+		// The site's styles are left equal to the variation as its file now reads.
+		const now = { ...evening, styles: tweaked.styles };
+		const afterSave = nextStyleClaim( {
+			hasEdits: false,
+			saved: true,
+			atSave: 'Evening',
+			styles: tweaked,
+			variations: [ now ],
+		} );
+		expect( afterSave ).toBe( 'Evening' );
+		expect(
+			nextStyleClaim( {
+				hasEdits: true,
+				saved: true,
+				current: afterSave,
+				styles: { styles: { ...tweaked.styles, spacing: { gap: 0 } } },
+				variations: [ now ],
+			} )
+		).toBe( 'Evening' );
+	} );
+
+	it( 'stands as the last save had it where that save left something on the site', () => {
+		expect(
+			nextStyleClaim( {
+				hasEdits: false,
+				saved: true,
+				atSave: 'Evening',
+				styles: loose,
+				variations,
+			} )
+		).toBe( 'Evening' );
+		expect(
+			nextStyleClaim( {
+				hasEdits: false,
+				saved: true,
+				atSave: undefined,
+				styles: loose,
+				variations,
+			} )
+		).toBeUndefined();
+	} );
+
+	it( 'goes back to what the last save had when a pick is undone', () => {
+		expect(
+			nextStyleClaim( {
+				hasEdits: false,
+				saved: true,
+				atSave: undefined,
+				current: 'Evening',
+				styles: loose,
+				variations,
+			} )
+		).toBeUndefined();
+	} );
+} );
+
+describe( 'styleSaveNotesOf', () => {
+	it( 'is every note of a save of styles, wherever it went', () => {
+		expect(
+			styleSaveNotesOf( {
+				pattern_builder_theme_save: {
+					path: 'theme.json',
+					notes: [ 'One.' ],
+				},
+			} )
+		).toEqual( [ 'One.' ] );
+		expect(
+			styleSaveNotesOf( {
+				pattern_builder_theme_save: { path: '', notes: [ 'Two.' ] },
+			} )
+		).toEqual( [ 'Two.' ] );
+		expect( styleSaveNotesOf( { id: 1 } ) ).toEqual( [] );
+	} );
+} );
+
 describe( 'siteSaveNotesOf', () => {
 	it( 'is why a save of styles wrote no file of the theme’s', () => {
 		expect(
@@ -574,5 +774,211 @@ describe( 'Save to theme on a row', () => {
 		expect( action.isEligible ).toBe( isSavableToTheme );
 		expect( typeof action.callback ).toBe( 'function' );
 		expect( action.supportsBulk ).toBe( true );
+	} );
+} );
+
+describe( 'templateOfRequest', () => {
+	it( 'names the part a save is of', () => {
+		expect(
+			templateOfRequest( {
+				method: 'PUT',
+				path: '/wp/v2/template-parts/simple-theme//header?_locale=user',
+			} )
+		).toEqual( {
+			postType: 'wp_template_part',
+			id: 'simple-theme//header',
+		} );
+	} );
+
+	it( 'reads an encoded id, and prefers the one the body carries', () => {
+		expect(
+			templateOfRequest( {
+				method: 'POST',
+				path: '/wp/v2/templates/simple-theme%2F%2Fpage',
+			} )
+		).toEqual( { postType: 'wp_template', id: 'simple-theme//page' } );
+		expect(
+			templateOfRequest( {
+				path: '/wp/v2/templates/x',
+				data: { id: 'simple-theme//page' },
+			} )
+		).toEqual( { postType: 'wp_template', id: 'simple-theme//page' } );
+	} );
+
+	it( 'names nothing for a request that creates a template, or is of something else', () => {
+		expect(
+			templateOfRequest( { method: 'POST', path: '/wp/v2/templates' } )
+		).toBeNull();
+		expect( templateOfRequest( { path: '/wp/v2/pages/3' } ) ).toBeNull();
+		expect( templateOfRequest( undefined ) ).toBeNull();
+	} );
+} );
+
+describe( 'candidatePatterns', () => {
+	it( 'lists what the file references and what the editor marked, each once', () => {
+		expect(
+			candidatePatterns(
+				{ pattern_builder_theme: { references: [ 'a/one', 'a/two' ] } },
+				'<!-- wp:group {"metadata":{"patternName":"a/two","name":"Two"}} --><!-- wp:image {"metadata":{"patternName":"a\\/three"}} /-->'
+			)
+		).toEqual( [ 'a/one', 'a/two', 'a/three' ] );
+	} );
+
+	it( 'lists nothing for a template the server said nothing about', () => {
+		expect( candidatePatterns( undefined ) ).toEqual( [] );
+		expect(
+			candidatePatterns( { pattern_builder_theme: null }, '' )
+		).toEqual( [] );
+	} );
+} );
+
+describe( 'witnessesOf', () => {
+	const parse = ( content ) => [ content ];
+	const serialize = ( blocks ) => `editor(${ blocks[ 0 ] })`;
+	const patterns = [
+		{ name: 'a/one', content: 'ONE' },
+		{ name: 'a/two', content: 'TWO' },
+		{ name: 'a/none' },
+	];
+
+	it( 'is the editor’s own writing of each pattern asked for', () => {
+		expect(
+			witnessesOf( [ 'a/one', 'a/two' ], patterns, parse, serialize )
+		).toEqual( { 'a/one': 'editor(ONE)', 'a/two': 'editor(TWO)' } );
+	} );
+
+	it( 'leaves out a pattern the editor does not have, or cannot write', () => {
+		expect(
+			witnessesOf( [ 'a/gone', 'a/none' ], patterns, parse, serialize )
+		).toEqual( {} );
+		expect(
+			witnessesOf(
+				[ 'a/one' ],
+				patterns,
+				() => {
+					throw new Error( 'cannot parse' );
+				},
+				serialize
+			)
+		).toEqual( {} );
+		expect(
+			witnessesOf( [ 'a/one' ], undefined, parse, serialize )
+		).toEqual( {} );
+	} );
+} );
+
+describe( 'isMenuSaveRequest', () => {
+	it( 'is a save of a menu, new or not', () => {
+		expect(
+			isMenuSaveRequest( { method: 'POST', path: '/wp/v2/navigation' } )
+		).toBe( true );
+		expect(
+			isMenuSaveRequest( {
+				method: 'put',
+				path: '/wp/v2/navigation/9?_locale=user',
+			} )
+		).toBe( true );
+	} );
+
+	it( 'is not a read of one, or a save of anything else', () => {
+		expect( isMenuSaveRequest( { path: '/wp/v2/navigation/9' } ) ).toBe(
+			false
+		);
+		expect(
+			isMenuSaveRequest( {
+				method: 'POST',
+				path: '/wp/v2/navigation-fallback',
+			} )
+		).toBe( false );
+		expect(
+			isMenuSaveRequest( {
+				method: 'PUT',
+				path: '/wp/v2/templates/a//b',
+			} )
+		).toBe( false );
+	} );
+} );
+
+describe( 'templatesShowingMenu', () => {
+	const nav = ( ref ) => ( {
+		name: 'core/navigation',
+		attributes: { ref },
+		innerBlocks: [],
+	} );
+	const group = ( ...innerBlocks ) => ( {
+		name: 'core/group',
+		attributes: {},
+		innerBlocks,
+	} );
+	const part = ( slug, innerBlocks, theme ) => ( {
+		name: 'core/template-part',
+		attributes: { slug, theme },
+		innerBlocks,
+	} );
+
+	it( 'is the part a Navigation block is inside', () => {
+		const header = [ group( nav( 9 ) ) ];
+		const blocks = [ part( 'header', header ), nav( 4 ) ];
+
+		expect(
+			templatesShowingMenu(
+				blocks,
+				9,
+				{ postType: 'wp_template', id: 'simple-theme//page' },
+				'simple-theme'
+			)
+		).toEqual( [
+			{
+				postType: 'wp_template_part',
+				id: 'simple-theme//header',
+				blocks: header,
+			},
+		] );
+	} );
+
+	it( 'is the template on screen for a block inside no part', () => {
+		const blocks = [ group( nav( 9 ) ), nav( 9 ) ];
+
+		expect(
+			templatesShowingMenu(
+				blocks,
+				'9',
+				{ postType: 'wp_template_part', id: 'simple-theme//header' },
+				'simple-theme'
+			)
+		).toEqual( [
+			{
+				postType: 'wp_template_part',
+				id: 'simple-theme//header',
+				blocks,
+			},
+		] );
+	} );
+
+	it( 'is nothing for another theme’s part, another menu, or blocks that are no template’s', () => {
+		expect(
+			templatesShowingMenu(
+				[ part( 'header', [ nav( 9 ) ], 'other-theme' ) ],
+				9,
+				null,
+				'simple-theme'
+			)
+		).toEqual( [] );
+		expect(
+			templatesShowingMenu(
+				[ nav( 4 ) ],
+				9,
+				{ postType: 'wp_template', id: 'simple-theme//page' },
+				'simple-theme'
+			)
+		).toEqual( [] );
+		expect(
+			templatesShowingMenu(
+				[ nav( 9 ) ],
+				9,
+				{ postType: 'page', id: 3 },
+				'simple-theme'
+			)
+		).toEqual( [] );
 	} );
 } );
