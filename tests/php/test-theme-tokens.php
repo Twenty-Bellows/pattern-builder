@@ -59,6 +59,10 @@ class Test_Theme_Tokens extends Pattern_Test_Case {
 		);
 		add_filter( 'stylesheet_directory', array( $this, 'theme_dir' ) );
 		add_filter( 'template_directory', array( $this, 'theme_dir' ) );
+		// WordPress remembers for the whole process whether a stylesheet has a theme.json, so
+		// the stand-in goes by a name nothing has asked about.
+		add_filter( 'stylesheet', array( $this, 'stylesheet' ) );
+		add_filter( 'theme_file_path', array( $this, 'theme_file_path' ), 10, 2 );
 		add_filter( 'wp_theme_json_data_theme', array( $this, 'theme_settings' ) );
 		add_filter( 'wp_theme_json_data_user', array( $this, 'site_settings' ) );
 		wp_clean_theme_json_cache();
@@ -72,6 +76,8 @@ class Test_Theme_Tokens extends Pattern_Test_Case {
 	public function tear_down() {
 		remove_filter( 'stylesheet_directory', array( $this, 'theme_dir' ) );
 		remove_filter( 'template_directory', array( $this, 'theme_dir' ) );
+		remove_filter( 'stylesheet', array( $this, 'stylesheet' ) );
+		remove_filter( 'theme_file_path', array( $this, 'theme_file_path' ) );
 		remove_filter( 'wp_theme_json_data_theme', array( $this, 'theme_settings' ) );
 		remove_filter( 'wp_theme_json_data_user', array( $this, 'site_settings' ) );
 		unlink( $this->theme_dir . '/theme.json' );
@@ -87,6 +93,27 @@ class Test_Theme_Tokens extends Pattern_Test_Case {
 	 */
 	public function theme_dir() {
 		return $this->theme_dir;
+	}
+
+	/**
+	 * The stand-in theme's name.
+	 *
+	 * @return string A stylesheet no real theme has.
+	 */
+	public function stylesheet() {
+		return 'pattern-builder-theme-tokens';
+	}
+
+	/**
+	 * Where the stand-in theme's `theme.json` is, for the WordPress versions that ask the
+	 * theme rather than the directory whether it has one.
+	 *
+	 * @param string $path The path core found.
+	 * @param string $file The file asked for.
+	 * @return string The stand-in's, for `theme.json`.
+	 */
+	public function theme_file_path( $path, $file ) {
+		return 'theme.json' === $file ? $this->theme_dir . '/theme.json' : $path;
 	}
 
 	/**

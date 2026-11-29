@@ -17,7 +17,7 @@
  *                     `visitSiteEditorPatterns()`, `siteEditorPatterns`,
  *                     `siteEditorPattern()`, `siteEditorPatternRow()`,
  *                     `setSiteEditorPatternsLayout()` and
- *                     `siteEditorPatternAction()`.
+ *                     `siteEditorPatternAction()`, and `snackbar()`.
  * - `browserErrors`   Every console error and uncaught exception the page has
  *                     raised so far, for a test that asserts there were none.
  *

@@ -233,7 +233,6 @@ test.describe( 'The Actions menu in the Site Editor’s Patterns list', () => {
 	} );
 
 	test( 'Move to site turns a theme pattern into a site pattern', async ( {
-		page,
 		patternBuilder,
 		site,
 	} ) => {
@@ -256,8 +255,37 @@ test.describe( 'The Actions menu in the Site Editor’s Patterns list', () => {
 		);
 	} );
 
-	test( 'Copy to theme makes a theme pattern of a plugin’s', async ( {
+	test( 'Move to site is refused, with the reason, for a pattern a theme file places', async ( {
 		page,
+		patternBuilder,
+		site,
+	} ) => {
+		await patternBuilder.visitSiteEditorPatterns();
+		await patternBuilder.siteEditorPatternAction(
+			'Theme Unsynced Pattern',
+			'Move to site'
+		);
+
+		const refusal = page.getByRole( 'dialog', {
+			name: 'This pattern is used by the theme',
+		} );
+		await expect( refusal ).toContainText(
+			'patterns/theme_nested_pattern.php'
+		);
+		await refusal.getByText( 'Close', { exact: true } ).click();
+		await expect( refusal ).toHaveCount( 0 );
+
+		expect( await site.themeFiles() ).toContain(
+			'patterns/theme_unsynced_pattern.php'
+		);
+		await expect(
+			patternBuilder
+				.siteEditorPattern( 'Theme Unsynced Pattern' )
+				.getByText( 'Theme', { exact: true } )
+		).toBeVisible();
+	} );
+
+	test( 'Copy to theme makes a theme pattern of a plugin’s', async ( {
 		patternBuilder,
 		site,
 	} ) => {

@@ -96,19 +96,29 @@ domain. Actions on `wp_entity_actions_api_init`, the only time
 `wp_register_entity_actions()` accepts them, for `postType` / `wp_block` — the
 entity the Patterns list reads for user patterns and registered patterns alike.
 The hook runs at the default priority, as core's documentation asks, which is
-after core has registered its own actions at priority 0 — so the same callback
-can unregister or replace one of core's. A definition points at its module by
-id, `Pattern_Builder_Site_Editor::ACTIONS_MODULE`, and is skipped by the editor
-if that module gives it no `callback`.
+after core has registered its own actions at priority 0. A definition points at
+its module by id, `Pattern_Builder_Site_Editor::ACTIONS_MODULE`, and is skipped
+by the editor if that module gives it no `callback` or `RenderModal`.
 
-**What decides the order of a row's menu.** Not the priority of the hook alone:
-the menu lists the actions marked `isPrimary` first and the rest after them,
-each group in registration order. Edit is primary, which is what puts it at
-the top of a theme pattern's menu ahead of core's Duplicate, and what makes it
-the action a table or list layout shows on the row itself. Core's own primary
-actions are not offered on a registered pattern, so nothing comes before it.
-An action that has to lead without being primary would need a callback at a
-negative priority, where core's actions do not exist yet to be unregistered.
+**What decides the order of a row's menu.** A menu lists the actions marked
+`isPrimary` first and the rest after them, each group in registration order,
+and the registry can neither insert an action before another nor change one
+that is registered. So `register_actions()` takes out every action registered
+so far, registers the plugin's from `action_definitions()`, and puts the others
+back after them exactly as they were — the same definitions, in the same
+order, under the origin and with the module each had. Core's actions are
+therefore untouched but for where they sit, and one thing more: Duplicate.
+
+**Core's Duplicate.** Core offers `duplicate-pattern` on every pattern, and
+what it makes is always a site pattern. On a theme pattern that is not a
+duplicate, and on a plugin's it is not the copy the list offers. An action's
+eligibility is JavaScript, so when it is put back it is pointed at
+`Pattern_Builder_Site_Editor::CORE_ACTIONS_MODULE`, a module that imports
+core's own, hands back everything core's action has, and adds one condition to
+`isEligible`: not on a theme pattern, not on a plugin's. It is a module of its
+own, with nothing in it but that, because if it fails to load WordPress has no
+Duplicate for patterns at all — so the only thing it can fail for is core's
+module going away.
 
 **How a module reaches the data stores.** Through `window.wp`, exactly as
 core's own `@wordpress/core-actions/*` modules do. WordPress ships
@@ -221,10 +231,71 @@ The Patterns list has two layouts on 7.2, grid and table, and both show the
 link and the label. In the table a theme pattern's row also shows Edit as a
 button, which is what a primary action is.
 
-The one action so far is **Edit**, offered on theme pattern rows only, which
-opens the pattern at the address `getAdminEditorUrl()` builds — the same edit
-mode every other surface uses. Core's own Edit is not offered on those rows, so a row has
-exactly one.
+**The menu of each kind of row.**
+
+| Row | Its menu |
+|---|---|
+| Theme pattern | **Edit**, **Rename**, **Duplicate**, **Move to site**, **Save to my collection**, **Delete** — all the plugin's. None of core's is offered. |
+| Site pattern | **Move to theme**, then core's own, untouched: Delete, Edit, Duplicate, Rename, Export as JSON. |
+| A plugin's pattern | **Copy to theme**, and nothing else. |
+| A pattern the theme asked the directory for | Core's Duplicate. |
+
+Edit, Move to theme and Copy to theme are primary, which puts each at the top
+of its row's menu and on the row itself in the table. The words are
+WordPress's wherever WordPress has them: Rename is a modal titled *Rename*
+with a *Name* field and *Save*, and answers "Name updated"; Duplicate is
+*Duplicate pattern*, starts from "… (Copy)" and answers "“…” duplicated.".
+
+Nothing here does the work. Every action calls a route the plugin's own screen
+already calls, through `src/site-editor/operations.js`, and each is described
+where that route is:
+
+- **Rename** sends the title alone, which rewrites the `Title:` line and
+  nothing else; **Duplicate** sends `duplicateOf`, so the copy is another
+  theme pattern; **Delete** asks `/instances` first and shows
+  `PatternDeleteDialog` only when something places the pattern — one nothing
+  uses is deleted at the click, and the snackbar says which. See
+  [Deleting, duplicating and renaming](#deleting-duplicating-and-renaming).
+- **Move to site** and **Move to theme** are the two conversions, with the
+  `/conversion` preview and `PatternConversionDialog`, blockers included. See
+  [Converting between theme and user](#converting-between-theme-and-user).
+- **Copy to theme** is the plugin copy, `fromPlugin`. See
+  [Patterns a plugin registered](#patterns-a-plugin-registered-plugin).
+- **Save to my collection** is `PatternCloudControls`, the collection picker
+  and upload the editor's sidebar has, in the action's modal. It is registered
+  only for someone connected to the cloud, so a disconnected site's menu simply
+  does not have it. See [`cloud.md`](cloud.md).
+
+An action that always has something to ask has a `RenderModal`, which
+WordPress puts in a modal it opens itself. One that asks only sometimes —
+Delete, the two moves, Copy to theme — has a `callback`, finds out whether
+there is anything to ask, and only then opens the dialog, with `openDialog()`,
+outside the list's own tree. After any of them the list is told to read its
+patterns again, registered and site alike, so rows, labels and counts follow
+without a reload; a failure is an error notice in the server's words, which is
+how the refusal of a parent theme's file, a read-only theme or a pattern file
+that is a program reaches the person.
+
+**The one question about what the theme lacks.** A pattern coming into the
+theme may use colors and sizes the theme does not define. Before Move to theme
+or Copy to theme, `GET /pattern-builder/v1/theme-tokens` reads the pattern's
+own markup with `Pattern_Builder_Cloud_Tokens::missing_from_theme()` and
+answers two lists: the presets the site's Global Styles define and the theme
+does not, each with its value, and the ones nothing on the site defines, which
+have none. If either list holds anything the conversion dialog is shown even
+for a pattern nothing uses, with one checkbox, on by default — "This pattern
+uses 2 colors and 1 font size your theme doesn't have. Add them to the
+theme?" — and beneath it the ones that cannot be added, by slug, since there
+is no value to add and inventing one would be worse than the default they fall
+back to. On yes the `POST` of the same route writes the first list into
+`theme.json` before the pattern arrives, through
+`Pattern_Builder_Theme_Json::edit()` and so through the guard on theme writes;
+the values are read again on the server, never taken from the request. Two
+limits: only the pattern's own markup is read, not the patterns it places, and
+a preset WordPress itself defines counts as one the theme has.
+
+Still closed: bulk actions. None of the plugin's actions takes more than one
+row, so the checkbox of a theme pattern's or a plugin's row stays disabled.
 
 ## Pattern bindings
 
@@ -1197,7 +1268,7 @@ edited it first, or check the theme's pattern files afterwards.
 | `Pattern_Builder_Entity` | The rowless `pb_pattern` post type. |
 | `Pattern_Builder_REST_Patterns_Controller` | String-ID CRUD for theme patterns; the collection also lists `wp_block` so one request paints the library, and answers `?source=plugin` with the registered ones. A create with `duplicateOf` duplicates a pattern, and a delete of a pattern in use waits for `confirmed`. |
 | `Pattern_File_Store` | The file pipeline: theme scanning, the registry read behind the Plugin tab, header round-trip, image import/export, conversions, delete and duplicate, cache flushing. |
-| `Pattern_Builder_API` | `POST /pattern-builder/v1/process-theme` (bulk localize / import images), `GET /pattern-builder/v1/conversion`, what converting a pattern would touch, and `GET /pattern-builder/v1/instances`, where a pattern is placed. |
+| `Pattern_Builder_API` | `POST /pattern-builder/v1/process-theme` (bulk localize / import images), `GET /pattern-builder/v1/conversion`, what converting a pattern would touch, `GET /pattern-builder/v1/instances`, where a pattern is placed, and `/pattern-builder/v1/theme-tokens`, the colors and sizes a pattern uses that the theme lacks. |
 | `Pattern_Builder_Admin` | Appearance → Pattern Builder: the browse grid and the edit-mode boot. |
 | `Pattern_Builder_Editor` | Enqueues the management bundle on block-editor screens. |
 | `Pattern_Builder_Site_Editor` | WordPress 7.2's entity actions and fields for the Site Editor's Patterns list, and the script modules behind them. See [above](#the-site-editors-patterns-list). |
@@ -1233,7 +1304,7 @@ Three classic webpack bundles:
   post.php and rewrites the address bar; a string id would 404 there), and a
   `MainDashboardButton` fill whose Back button returns to the `back` URL.
 
-Two script modules, built by the second of the two configurations
+Three script modules, built by the second of the two configurations
 `webpack.config.js` exports (`--experimental-modules` is what makes there be
 two):
 
@@ -1243,6 +1314,9 @@ two):
 - **`site-editor/pattern-fields`** — registered as
   `@pattern-builder/pattern-fields`: the title and the label of each row of
   that list.
+- **`site-editor/core-pattern-actions`** — registered as
+  `@pattern-builder/core-pattern-actions`: core's Duplicate, kept off the rows
+  where it would make the wrong thing.
 
 A module entry is a line in that configuration's `entry` and a line in
 `Pattern_Builder_Site_Editor::MODULES`. The module configuration waits for the
@@ -1253,11 +1327,11 @@ extraction for `scripts/script-module-externals-plugin.js`, since
 the asset file it writes has the shape of core's own module asset
 files — classic handles under `dependencies`, script modules under
 `module_dependencies`, and a `version`. Core's own field modules,
-`@wordpress/core-fields/*`, are script modules the stock list does not know;
+`@wordpress/core-fields/*` and `@wordpress/core-actions/*`, are script modules the stock list does not know;
 the configuration names them, so the import of one stays an `import` in the
 built file rather than becoming a read of a global that does not exist.
 
-Supporting modules: `src/site-editor/` (`pattern-item`, `settings`, `edit-url`), `src/admin/` (App, PatternBrowser, editor-boot),
+Supporting modules: `src/site-editor/` (`pattern-item`, `settings`, `edit-url`, `operations`, `dialogs`), `src/admin/` (App, PatternBrowser, editor-boot),
 `src/cloud/` (see [`cloud.md`](cloud.md)), `src/components/`, `src/objects/`,
 `src/utils/` (`tileKey`, `patternTree`, `blockValidity`, `patternExport`,
 `telemetry`, `bindings`, `patternConversion`, `repointBlocks`,
