@@ -12,6 +12,7 @@ import {
 	PatternPhpNotice,
 	usePatternCustomPhpSaveLock,
 } from './PatternPhpNotice';
+import { useThemeWriteSaveLock } from './ThemeWriteNotice';
 /**
  * The post types whose editor gets the pattern panels: user patterns (wp_block) and Pattern
  * Builder's file-backed theme patterns (pb_pattern).
@@ -40,6 +41,7 @@ export const PatternBuilderPanel = ( { patternPost, postType } ) => {
 	// rather than from whether one is loaded yet.
 	const hasCustomPhp = !! patternPost?.hasCustomPhp;
 	usePatternCustomPhpSaveLock( hasCustomPhp );
+	useThemeWriteSaveLock( postType === 'pb_pattern' );
 
 	if ( ! patternPost ) {
 		return null;
