@@ -29,6 +29,7 @@ is right.
 | [`docs/cloud.md`](docs/cloud.md) | patternbuilderwp.com: connecting, the proxy, the `pbp/1` porter, what travels with a pattern, `Safe_Css`, accounts and telemetry. |
 | [`docs/collections.md`](docs/collections.md) | Collections as the plugin sees them. |
 | [`docs/dependencies.md`](docs/dependencies.md) | Dependency trees and attribution. |
+| [`docs/browser-tests.md`](docs/browser-tests.md) | The browser tests: the two sites, the helper that resets them, the fixtures a spec starts from, the pull request workflow. |
 
 The service side lives in the
 [patternbuilderwp.com repository](https://github.com/Twenty-Bellows/patternbuilderwp.com),
@@ -45,6 +46,8 @@ Node 18+, PHP 7.4+ with Composer, Docker for `wp-env` and the PHP tests.
 | `composer format` / `composer lint` | PHP formatting and linting (PHPCS, WordPress Coding Standards). |
 | `npm run test:unit` | JavaScript unit tests (no Docker). |
 | `npm run test:php` | PHP tests in wp-env (**Docker**). |
+| `npm run test:e2e` | Browser tests, against the site `WP_BASE_URL` names (Node 20+). |
+| `bin/sqlite-site.sh 7.2 8720` | Build a WordPress on SQLite for the browser tests and the PHP suite (no Docker). |
 | `npm run start` / `npm run stop` / `npm run clean` | wp-env lifecycle. |
 | `npm run plugin-test` | Build, zip and open in WP Playground. |
 | `npm run version-bump` | Bump the patch version everywhere it is tracked; `npm run version-bump -- 2.2.0` sets one outright. |
@@ -67,23 +70,27 @@ counts theme patterns sees two it did not create. It fails somewhere else, in a
 directory nobody thinks to look in, and stashing the test that wrote them does
 not undo it.
 
-**No Docker?** The PHP suite runs host-native on SQLite: download WordPress and
-the `sqlite-database-integration` plugin, copy that plugin's `db.copy` to
-`wp-content/db.php` with its two placeholders filled, write a
-`wp-tests-config.php` whose `ABSPATH` points at that WordPress (any `DB_*`
-values; `DB_DIR`/`DB_FILE` name the database file), then:
+**No Docker?** `bin/sqlite-site.sh <7.2|6.8> <port> [directory]` builds a
+WordPress on SQLite with this checkout as its plugin, and prints where it put
+it. That directory's `run-phpunit.sh` runs the PHP suite host-native, and
+`serve.sh` serves the site for the browser tests.
 
-```
-WP_TESTS_DIR=$(pwd)/vendor/wp-phpunit/wp-phpunit \
-WP_PHPUNIT__TESTS_CONFIG=/path/to/wp-tests-config.php \
-vendor/bin/phpunit
-```
-
-Everything passes there except `test_convert_theme_image_pattern_exports_assets`,
-which needs a media pipeline the sandbox lacks. `Test_Mcp` skips unless the MCP
-Adapter plugin is in that WordPress's plugins directory; wp-env installs a
+Everything passes there on 7.2 except, on a host without a media pipeline,
+`test_convert_theme_image_pattern_exports_assets`. `Test_Mcp` skips unless the
+MCP Adapter plugin is in that WordPress's plugins directory; wp-env installs a
 pinned release, and so must a `.wp-env.override.json` that lists its own
 `plugins`, since that list replaces the base one.
+
+**The browser tests** run on WordPress 7.2 and 6.8, each described by a file in
+`tests/e2e/wp-env/` whose `core` line is the one place its version is named:
+`npx wp-env start --config tests/e2e/wp-env/7.2.json`, then `npm run test:e2e`
+— or, with no Docker, the site above and `WP_BASE_URL=http://localhost:<port>
+npm run test:e2e`. A test site's theme is a copy the tests reset, never
+`dev-assets/themes` in the working tree. A change a person clicks through
+gets a spec. ([browser tests](docs/browser-tests.md))
+
+**Pull requests** run the pre-push checks, `npm run test:unit`, the PHP suite
+and the browser tests on both versions, from `.github/workflows/tests.yml`.
 
 **The cloud round trip** is manual, because it needs a second WordPress:
 `wp eval-file tests/e2e/cloud-roundtrip.php <token> [pattern-id] [tree-pattern]`
@@ -215,9 +222,10 @@ correctly absent.
 - **JavaScript:** ESLint via `@wordpress/scripts`, extended by
   `eslint.config.cjs` for two things — `src/runtime/` is vendored, so two rules
   that disagree with how that upstream is written are turned off *there* and
-  nowhere else; and `svn/`, `dev-assets/` and `.claude/` are ignored, being
-  gitignored directories in the working folder that hold core's code and this
-  plugin's own shipped history rather than anything written here. `.stylelintignore`
+  nowhere else; and `svn/`, `dev-assets/`, `.claude/` and `artifacts/` are
+  ignored, being directories in the working folder that hold core's code, this
+  plugin's own shipped history and what the browser tests leave behind rather
+  than anything written here. `.stylelintignore`
   and `phpcs.xml.dist` carry that same list for the other two linters.
 - **Jest:** `jest-unit.config.js` extends the `@wordpress/scripts` config to
   compile `node_modules` and `.mjs`. Much of the WordPress dependency tree now

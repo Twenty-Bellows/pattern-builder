@@ -77,6 +77,11 @@ const ALLOW = new Set( [
 	// The wp.org working copy the ship scripts check out: in the working folder,
 	// gitignored, so nothing tracked is ever under it.
 	'svn/',
+	// What the browser tests write, gitignored likewise, and two paths inside
+	// the WordPress they run against.
+	'artifacts/',
+	'wp-content/e2e-fixtures/',
+	'wp-content/themes/simple-theme',
 	// Illustrative, and one service nobody should be pointing a pattern at.
 	'patterns/studio-a/heroes/hero.php',
 	'my-theme/hero',
