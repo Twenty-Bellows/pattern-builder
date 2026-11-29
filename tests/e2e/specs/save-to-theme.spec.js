@@ -2194,6 +2194,215 @@ test.describe( 'A picture of the media library placed in a template', () => {
 	} );
 } );
 
+test.describe( 'A picture a save wrote into the template’s own pattern', () => {
+	const index = 'simple-theme//index';
+	const made = async ( site ) =>
+		( await site.themeFiles() ).filter( ( file ) =>
+			file.startsWith( 'patterns/template-media-' )
+		);
+	const pictures = ( page ) =>
+		page.evaluate( () => {
+			const blocks = window.wp.data.select( 'core/block-editor' );
+
+			return blocks
+				.getBlocksByName( 'core/image' )
+				.map( ( id ) => blocks.getBlockAttributes( id ).url );
+		} );
+	const named = ( media ) =>
+		media.source_url
+			.split( '/' )
+			.pop()
+			.replace( /\.\w+$/, '' );
+	const undo = ( page ) =>
+		page.evaluate( () => window.wp.data.dispatch( 'core/editor' ).undo() );
+	const saved = async ( page ) => {
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · templates/index.html' )
+		).toBeVisible();
+	};
+
+	/**
+	 * Every pattern file of the theme but the template's own media patterns.
+	 *
+	 * @param {Object} site The site.
+	 * @return {Promise<Object>} Content by file.
+	 */
+	async function otherPatterns( site ) {
+		return Object.fromEntries(
+			Object.entries( await themeText( site ) ).filter(
+				( [ file ] ) =>
+					file.startsWith( 'patterns/' ) &&
+					! file.startsWith( 'patterns/template-media-' )
+			)
+		);
+	}
+
+	/**
+	 * Uploads two pictures, places the first in the index template and saves.
+	 *
+	 * @param {Object} fixtures              The test's fixtures.
+	 * @param {Object} fixtures.admin        The admin helper.
+	 * @param {Object} fixtures.editor       The editor helper.
+	 * @param {Object} fixtures.page         The page.
+	 * @param {Object} fixtures.requestUtils The REST client.
+	 * @return {Promise<Object[]>} The two uploads.
+	 */
+	async function placeTheFirst( { admin, editor, page, requestUtils } ) {
+		const upload = ( name ) =>
+			requestUtils.uploadMedia( join( __dirname, '../fixtures', name ) );
+		const first = await upload(
+			'simple-theme/assets/images/twenty_bellows_logo.png'
+		);
+		const second = await upload( 'create-theme-pattern-photo.png' );
+
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await editor.insertBlock( {
+			name: 'core/image',
+			attributes: { id: first.id, url: first.source_url, alt: 'Logo' },
+		} );
+		await saved( page );
+
+		return [ first, second ];
+	}
+
+	/**
+	 * Undoes, makes another change so that there is something to save, and saves; then
+	 * the template shows, opened again, the picture the editor showed, from the one
+	 * pattern of its own, and no other pattern of the theme changed.
+	 *
+	 * @param {Object} fixtures        The test's fixtures.
+	 * @param {Object} fixtures.admin  The admin helper.
+	 * @param {Object} fixtures.editor The editor helper.
+	 * @param {Object} fixtures.page   The page.
+	 * @param {Object} fixtures.site   The site.
+	 * @param {number} times           How many times to undo.
+	 * @param {Object} others          The theme's other patterns before, by file.
+	 */
+	async function undoAndSave( { admin, editor, page, site }, times, others ) {
+		for ( let undone = 0; undone < times; undone++ ) {
+			await undo( page );
+		}
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Something else changed' },
+		} );
+		const shown = await pictures( page );
+		expect( shown ).toHaveLength( 1 );
+		const name = shown[ 0 ]
+			.split( '/' )
+			.pop()
+			.replace( /(-\d+)?\.\w+$/, '' );
+		await saved( page );
+
+		expect( await made( site ) ).toEqual( [
+			'patterns/template-media-index-image.php',
+		] );
+		expect(
+			await site.themeFile( 'patterns/template-media-index-image.php' )
+		).toContain( `assets/images/${ name }` );
+		expect( await site.themeFile( 'templates/index.html' ) ).toContain(
+			'<!-- wp:pattern {"slug":"simple-theme/template-media-index-image"} /-->'
+		);
+		const text = await themeText( site );
+		for ( const [ file, content ] of Object.entries( others ) ) {
+			expect( text[ file ], file ).toBe( content );
+		}
+
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await expect
+			.poll( () => pictures( page ) )
+			.toEqual( [
+				expect.stringContaining( `assets/images/${ name }` ),
+			] );
+		expect( await site.debugLog() ).toBe( '' );
+	}
+
+	test( 'changed in it, is what the editor shows, and what it saves after an undo', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const others = await otherPatterns( site );
+		const [ , second ] = await placeTheFirst( {
+			admin,
+			editor,
+			page,
+			requestUtils,
+		} );
+
+		// Opened again, the pattern's picture is changed and saved: the pattern is
+		// written over with it, and the editor shows it from the pattern.
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await page.evaluate( ( media ) => {
+			const { select, dispatch } = window.wp.data;
+			const [ picture ] =
+				select( 'core/block-editor' ).getBlocksByName( 'core/image' );
+			dispatch( 'core/block-editor' ).updateBlockAttributes( picture, {
+				id: media.id,
+				url: media.source_url,
+			} );
+		}, second );
+		await saved( page );
+		expect(
+			await site.themeFile( 'patterns/template-media-index-image.php' )
+		).toContain( named( second ) );
+		await expect
+			.poll( () => pictures( page ) )
+			.toEqual( [ expect.stringContaining( named( second ) ) ] );
+
+		await undoAndSave( { admin, editor, page, site }, 1, others );
+	} );
+
+	test( 'that reused one left behind, is what the editor shows, and what it saves after an undo', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const others = await otherPatterns( site );
+		const [ , second ] = await placeTheFirst( {
+			admin,
+			editor,
+			page,
+			requestUtils,
+		} );
+
+		// Opened again, the picture is taken out and saved, and another placed and
+		// saved, which reuses the pattern the first left behind.
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await page.evaluate( () => {
+			const { select, dispatch } = window.wp.data;
+			const [ picture ] =
+				select( 'core/block-editor' ).getBlocksByName( 'core/image' );
+			dispatch( 'core/block-editor' ).removeBlock( picture, false );
+		} );
+		await saved( page );
+		await editor.insertBlock( {
+			name: 'core/image',
+			attributes: { id: second.id, url: second.source_url, alt: 'Photo' },
+		} );
+		await saved( page );
+		expect( await made( site ) ).toEqual( [
+			'patterns/template-media-index-image.php',
+		] );
+		expect(
+			await site.themeFile( 'patterns/template-media-index-image.php' )
+		).toContain( named( second ) );
+		await expect
+			.poll( () => pictures( page ) )
+			.toEqual( [ expect.stringContaining( named( second ) ) ] );
+
+		await undoAndSave( { admin, editor, page, site }, 2, others );
+	} );
+} );
+
 test.describe( 'A pattern that holds a picture, edited in a template part', () => {
 	const call =
 		"<?php echo esc_url( get_theme_file_uri( 'assets/images/twenty_bellows_logo.png' ) ); ?>";

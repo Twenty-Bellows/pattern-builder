@@ -95,6 +95,14 @@ let saveEnded = true;
 const seenNotices = new WeakSet();
 
 /**
+ * The notices on screen when the save in progress began: an earlier save's, which says
+ * nothing of this one, however long it stays.
+ *
+ * @type {WeakSet<Object>}
+ */
+const earlierNotices = new WeakSet();
+
+/**
  * Whether the editor's own notice of a failed save is still to come, and is to be taken
  * down because the reason is already on screen.
  */
@@ -197,7 +205,8 @@ function replaceCoreNotice() {
 		.find(
 			( candidate ) =>
 				CORE_SUCCESS_NOTICES.includes( candidate.id ) &&
-				candidate.status === 'success'
+				candidate.status === 'success' &&
+				! earlierNotices.has( candidate )
 		);
 	if ( ! notice ) {
 		return;
@@ -493,6 +502,25 @@ async function withEvidence( options ) {
 const patternsWritten = new Set();
 
 /**
+ * Has the editor read the theme's patterns again once a save wrote some, before the
+ * editor takes in the save's answer: the answer references them, and the editor shows a
+ * reference with the pattern as it last read it.
+ *
+ * @param {string[]} names The patterns the save wrote.
+ * @return {Promise<void>} Settled once they are read, or reading failed.
+ */
+async function patternsReadAgain( names ) {
+	names.forEach( ( name ) => patternsWritten.add( name ) );
+	try {
+		await dispatch( coreStore ).invalidateResolution(
+			'getBlockPatterns',
+			[]
+		);
+		await resolveSelect( coreStore ).getBlockPatterns();
+	} catch {}
+}
+
+/**
  * The templates whose next save the person chose to send over a file that changed, by
  * `postType/id`.
  *
@@ -735,14 +763,14 @@ export function installSaveToThemeMonitor() {
 		return menusSaved()
 			.then( () => withEvidence( options ) )
 			.then( ( evidenced ) => next( evidenced ) )
-			.then( ( body ) => {
+			.then( async ( body ) => {
 				dropPreloadedLists();
 
 				const save = themeSaveOf( body );
+				if ( save?.patterns.length ) {
+					await patternsReadAgain( save.patterns );
+				}
 				if ( save ) {
-					save.patterns.forEach( ( name ) =>
-						patternsWritten.add( name )
-					);
 					unannounced.push( save );
 
 					// WordPress says a new template was created, in a snackbar with no name
@@ -766,8 +794,12 @@ export function installSaveToThemeMonitor() {
 
 		if ( beingSaved.length && ! wasSaving && saveEnded ) {
 			saveEnded = false;
-			// A new save: what the last one was refused for no longer stands.
+			// A new save: what the last one was refused for no longer stands, and the
+			// notice it ended with is not this one's.
 			saving.clear();
+			select( noticesStore )
+				.getNotices()
+				.forEach( ( notice ) => earlierNotices.add( notice ) );
 			replaced.clear();
 			coreFailureExpected = false;
 			if (
