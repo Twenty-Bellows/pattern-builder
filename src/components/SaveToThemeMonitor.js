@@ -24,6 +24,7 @@ import {
 	isTemplateSaveRequest,
 	refusalMessage,
 	savedToThemeMessage,
+	pathsOf,
 	themeSaveOf,
 	wentToThemeOnly,
 } from '../utils/saveToTheme';
@@ -148,7 +149,7 @@ export function announceSaves() {
 	unannounced = [];
 	saveEnded = true;
 
-	const message = savedToThemeMessage( saves.map( ( save ) => save.path ) );
+	const message = savedToThemeMessage( pathsOf( saves ) );
 	if ( message ) {
 		dispatch( noticesStore ).createSuccessNotice( message, {
 			id: SAVED_NOTICE,
@@ -206,10 +207,7 @@ function replaceCoreNotice() {
 		base = notice.content;
 	}
 	const saves = [ ...( isOurs ? earlier.saves : [] ), ...unannounced ];
-	const message = savedToThemeMessage(
-		saves.map( ( save ) => save.path ),
-		base
-	);
+	const message = savedToThemeMessage( pathsOf( saves ), base );
 	unannounced = [];
 	replaced.set( notice.id, { base, message, saves } );
 

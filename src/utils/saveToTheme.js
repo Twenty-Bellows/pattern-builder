@@ -91,8 +91,11 @@ export function customizedMessage( postType ) {
  * What a response says about where its save went.
  *
  * @param {*} response The parsed body of a REST response.
- * @return {?{path: string, notes: string[]}} The file written and what a person should
- *                                            know about it, or null for any other response.
+ * @return {?{path: string, notes: string[], files: string[]}} The file written, what a
+ *                                                             person should know about it
+ *                                                             and the files brought into
+ *                                                             the theme beside it, or null
+ *                                                             for any other response.
  */
 export function themeSaveOf( response ) {
 	const save = response?.[ THEME_SAVE_FIELD ];
@@ -104,7 +107,20 @@ export function themeSaveOf( response ) {
 	return {
 		path: save.path,
 		notes: Array.isArray( save.notes ) ? save.notes : [],
+		files: Array.isArray( save.files )
+			? save.files.filter( ( file ) => typeof file === 'string' )
+			: [],
 	};
+}
+
+/**
+ * Every theme file some saves wrote: each save's own, then the files it brought in.
+ *
+ * @param {{path: string, files?: string[]}[]} saves What `themeSaveOf()` made of each.
+ * @return {string[]} Paths inside the theme, in the order a notice names them.
+ */
+export function pathsOf( saves ) {
+	return saves.flatMap( ( save ) => [ save.path, ...( save.files ?? [] ) ] );
 }
 
 /**

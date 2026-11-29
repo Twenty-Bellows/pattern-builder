@@ -12,6 +12,7 @@ import {
 	isTemplateCreateRequest,
 	isTemplateSaveRequest,
 	refusalMessage,
+	pathsOf,
 	savedToThemeMessage,
 	themeSaveOf,
 	wentToThemeOnly,
@@ -129,7 +130,11 @@ describe( 'themeSaveOf', () => {
 					notes: [ 'A note.' ],
 				},
 			} )
-		).toEqual( { path: 'parts/header.html', notes: [ 'A note.' ] } );
+		).toEqual( {
+			path: 'parts/header.html',
+			notes: [ 'A note.' ],
+			files: [],
+		} );
 	} );
 
 	it( 'is null for a response that says nothing of the theme', () => {
@@ -145,7 +150,60 @@ describe( 'themeSaveOf', () => {
 			themeSaveOf( {
 				pattern_builder_theme_save: { path: 'templates/index.html' },
 			} )
-		).toEqual( { path: 'templates/index.html', notes: [] } );
+		).toEqual( { path: 'templates/index.html', notes: [], files: [] } );
+	} );
+
+	it( 'reads the files a save of styles brought into the theme', () => {
+		expect(
+			themeSaveOf( {
+				pattern_builder_theme_save: {
+					path: 'theme.json',
+					files: [ 'assets/fonts/inter-400-normal.woff2', 7 ],
+				},
+			} )
+		).toEqual( {
+			path: 'theme.json',
+			notes: [],
+			files: [ 'assets/fonts/inter-400-normal.woff2' ],
+		} );
+	} );
+} );
+
+describe( 'pathsOf', () => {
+	it( 'names each save’s file and then the files it brought in', () => {
+		expect(
+			pathsOf( [
+				{ path: 'parts/header.html', notes: [] },
+				{
+					path: 'theme.json',
+					notes: [],
+					files: [
+						'assets/fonts/inter-400-normal.woff2',
+						'assets/fonts/inter-700-normal.woff2',
+					],
+				},
+			] )
+		).toEqual( [
+			'parts/header.html',
+			'theme.json',
+			'assets/fonts/inter-400-normal.woff2',
+			'assets/fonts/inter-700-normal.woff2',
+		] );
+	} );
+
+	it( 'makes a font and its theme.json one message', () => {
+		expect(
+			savedToThemeMessage(
+				pathsOf( [
+					{
+						path: 'theme.json',
+						files: [ 'assets/fonts/inter-400-normal.woff2' ],
+					},
+				] )
+			)
+		).toBe(
+			'Saved to theme · theme.json, assets/fonts/inter-400-normal.woff2'
+		);
 	} );
 } );
 
