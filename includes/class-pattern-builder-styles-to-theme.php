@@ -363,7 +363,8 @@ class Pattern_Builder_Styles_To_Theme {
 
 			foreach ( self::leaves( $stored ) as $leaf ) {
 				// The spacing scale is kept by origin as presets are, so it is there under another path.
-				if ( array() !== $leaf[1] && ! in_array( 'spacingScale', $leaf[0], true ) && ! self::has_path( $known, $leaf[0] ) ) {
+				// And core reads appearance tools into the settings they stand for.
+				if ( array() !== $leaf[1] && ! in_array( 'spacingScale', $leaf[0], true ) && 'appearanceTools' !== end( $leaf[0] ) && ! self::has_path( $known, $leaf[0] ) ) {
 					_wp_array_set( $kept, $leaf[0], $leaf[1] );
 					$notes[] = sprintf(
 						/* translators: %s: where a value is in Global Styles, e.g. styles.futureProp. */

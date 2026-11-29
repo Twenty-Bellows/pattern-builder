@@ -15,8 +15,10 @@ import { addQueryArgs } from '@wordpress/url';
 import {
 	STYLES_ENTITY,
 	TEMPLATE_POST_TYPES,
+	VARIATION_HEADER,
 	canResetTemplate,
 	canSaveToTheme,
+	chosenStyleVariation,
 	customizedMessage,
 	isCustomizedTemplate,
 	isStylesSaveRequest,
@@ -67,6 +69,50 @@ let saveEnded = true;
  * Whether a styles save of the save in progress wrote a theme file.
  */
 let stylesWentToTheme = false;
+
+/**
+ * The style variation chosen since styles were last saved: its title, '' for the theme's
+ * own styles, undefined when nothing was chosen. The editor keeps no record of it, and a
+ * variation that was chosen and then changed looks like any other set of styles.
+ *
+ * @type {string|undefined}
+ */
+let chosenVariation;
+
+/**
+ * The styles last looked at, so each state of them is looked at once.
+ */
+let stylesSeen;
+
+/**
+ * Notes which style variation the person chose, while there are unsaved styles.
+ */
+function watchChosenVariation() {
+	const core = select( coreStore );
+	const id = core.__experimentalGetCurrentGlobalStylesId?.();
+	if ( ! id ) {
+		return;
+	}
+
+	const user = core.getEditedEntityRecord( 'root', STYLES_ENTITY, id );
+	if ( user === stylesSeen ) {
+		return;
+	}
+	stylesSeen = user;
+
+	if ( ! core.hasEditsForEntityRecord( 'root', STYLES_ENTITY, id ) ) {
+		chosenVariation = undefined;
+		return;
+	}
+
+	const chosen = chosenStyleVariation(
+		user,
+		core.__experimentalGetCurrentThemeGlobalStylesVariations?.()
+	);
+	if ( chosen !== undefined ) {
+		chosenVariation = chosen;
+	}
+}
 
 /**
  * The notices of WordPress's that have been looked at.
@@ -324,6 +370,20 @@ export function installSaveToThemeMonitor() {
 	installed = true;
 
 	apiFetch.use( ( options, next ) => {
+		if (
+			isStylesSaveRequest( options ) &&
+			chosenVariation !== undefined &&
+			canSaveToTheme( window.patternBuilderSettings )
+		) {
+			options = {
+				...options,
+				headers: {
+					...options.headers,
+					[ VARIATION_HEADER ]: encodeURIComponent( chosenVariation ),
+				},
+			};
+		}
+
 		const response = next( options );
 
 		if ( isStylesSaveRequest( options ) ) {
@@ -390,6 +450,9 @@ export function installSaveToThemeMonitor() {
 			saving.set( `${ kind }/${ name }/${ key }`, { kind, name, key } );
 		}
 
+		if ( canSaveToTheme( window.patternBuilderSettings ) ) {
+			watchChosenVariation();
+		}
 		reportRefusals();
 		replaceCoreNotice();
 	} );
