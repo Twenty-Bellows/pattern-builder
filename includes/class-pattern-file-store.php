@@ -356,7 +356,7 @@ class Pattern_File_Store {
 
 		// A copy can be several files, so whether they can be written is asked before the first.
 		$writable = Pattern_Builder_Security::guard_theme_write( get_stylesheet_directory() . '/patterns' );
-		$bring = $this->plugin_categories_to_bring( $pattern );
+		$bring    = $this->plugin_categories_to_bring( $pattern );
 		if ( $bring && ! is_wp_error( $writable ) ) {
 			$writable = Pattern_Builder_Theme_Categories::plan( $bring );
 		}

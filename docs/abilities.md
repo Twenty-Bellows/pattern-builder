@@ -246,7 +246,25 @@ what lets a page be stored in the same session as its sections, and what
 enforces the bottom-up order the guides prescribe.
 
 Both writes report a category nothing on the site registered under
-`unregisteredCategories`.
+`unregisteredCategories`, and the `note` beside it says what to do: use one
+`list-patterns` reports, or add this one. Neither write invents a category from
+a slug it was handed, because a typing mistake would become a category and the
+label would be a guess.
+
+Adding one is the optional `newCategories` input of the same two writes: a list
+of `{ name, label }`. Each that nothing registers is declared in the theme's
+generated `inc/pattern-categories.php`
+([architecture](architecture.md#pattern-categories)) before the pattern is
+stored, the pattern is filed under all of them as well as under `categories`,
+and the answer lists what was added under `addedCategories`. A name already
+registered is left as it is. It is for theme patterns: sent with a user
+pattern, whose categories are terms that exist as soon as they are named, the
+write is refused with `pb_categories_are_terms`. A refusal from the theme (the
+host forbids file changes, the file was changed by hand) stops the write before
+the pattern is stored. When the theme's `functions.php` could not be given the
+line that loads the file, the pattern is stored and `note` carries the line for
+a person to add. It is an input and not an ability of its own because a
+category exists for the pattern that needs it.
 
 Both also return `warnings`, never refusals, about the description: missing,
 too short to tell two patterns apart (`DESCRIPTION_MIN_WORDS`), longer than one

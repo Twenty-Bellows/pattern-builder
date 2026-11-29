@@ -88,9 +88,11 @@ const ALLOW = new Set( [
 	'studio-a/heroes/hero',
 	'acme/blocks/hero',
 	'placehold.co',
-	// A theme's own directory, a block's own manifest, and the theme.json
-	// property that happens to be spelled like a stylesheet.
+	// A theme's own directory, the file Pattern Builder generates in one, a
+	// block's own manifest, and the theme.json property that happens to be
+	// spelled like a stylesheet.
 	'patterns/',
+	'inc/pattern-categories.php',
 	'block.json',
 	'styles.css',
 ] );

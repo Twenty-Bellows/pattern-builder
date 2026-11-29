@@ -259,9 +259,9 @@ PHP;
 				return null;
 			}
 
-			$translated                           = ! array_key_exists( 4, $matches );
+			$translated                            = ! array_key_exists( 4, $matches );
 			$categories[ $unquote( $matches[1] ) ] = $unquote( $translated ? $matches[2] : $matches[4] );
-			$text_domain                          = $translated ? $unquote( $matches[3] ) : $text_domain;
+			$text_domain                           = $translated ? $unquote( $matches[3] ) : $text_domain;
 		}
 
 		return self::generate( $categories, $text_domain ) === $source
@@ -364,7 +364,7 @@ PHP;
 		}
 
 		foreach ( array(
-			$path                                       => null !== $plan['file'],
+			$path                                         => null !== $plan['file'],
 			get_stylesheet_directory() . '/functions.php' => null !== $plan['functions_source'],
 		) as $file => $changes ) {
 			$writable = $changes ? Pattern_Builder_Security::guard_theme_write( $file ) : true;
@@ -392,7 +392,7 @@ PHP;
 
 		// The file first: a line that loads a file not there yet would stop the site.
 		foreach ( array(
-			self::path()                                => $plan['file'],
+			self::path()                                  => $plan['file'],
 			get_stylesheet_directory() . '/functions.php' => $plan['functions_source'],
 		) as $file => $source ) {
 			if ( null === $source ) {

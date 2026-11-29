@@ -689,7 +689,7 @@ class Pattern_Builder_Abilities {
 			'pattern-builder/list-patterns',
 			array(
 				'label'               => __( 'List patterns', 'pattern-builder' ),
-				'description'         => __( 'Returns the patterns on this site: theme patterns (PHP files in the theme), user patterns (reusable blocks in the database), and the ones a plugin registers, with their names, titles, categories, placement headers and synced status. A plugin pattern is read-only — it lives in the block pattern registry and there is no file or row behind it, so update-pattern refuses one; read it to compose in its style, or copy it from the Plugin tab to get one of your own. A site with a pattern plugin can have hundreds of them, so narrow with `source` when you only want what you can edit, and with search, categories and keywords when you are looking for one: search before writing a pattern, since one nobody can find gets written again. Content is omitted; use get-pattern for one pattern\'s markup. Also returns the pattern categories registered here, which are the only ones the inserter files a pattern under (a category slug nothing registered lands the pattern in Uncategorized), and keywordsInUse, every keyword the listed source carries with how many patterns carry it: filter by those words, and reuse them when you tag a pattern of your own.', 'pattern-builder' ),
+				'description'         => __( 'Returns the patterns on this site: theme patterns (PHP files in the theme), user patterns (reusable blocks in the database), and the ones a plugin registers, with their names, titles, categories, placement headers and synced status. A plugin pattern is read-only — it lives in the block pattern registry and there is no file or row behind it, so update-pattern refuses one; read it to compose in its style, or copy it from the Plugin tab to get one of your own. A site with a pattern plugin can have hundreds of them, so narrow with `source` when you only want what you can edit, and with search, categories and keywords when you are looking for one: search before writing a pattern, since one nobody can find gets written again. Content is omitted; use get-pattern for one pattern\'s markup. Also returns the pattern categories registered here, which are the only ones the inserter files a pattern under (a category slug nothing registered lands the pattern in Uncategorized; when none of them fits, create-pattern and update-pattern add one to the theme through newCategories), and keywordsInUse, every keyword the listed source carries with how many patterns carry it: filter by those words, and reuse them when you tag a pattern of your own.', 'pattern-builder' ),
 				'category'            => self::CATEGORY,
 				'input_schema'        => array(
 					'type'                 => 'object',
@@ -741,7 +741,7 @@ class Pattern_Builder_Abilities {
 						),
 						'categories'    => array(
 							'type'        => 'array',
-							'description' => 'The pattern categories registered on this site: name (the slug a Categories header or a categories input uses) and label. Use one of these, or the pattern is filed under Uncategorized.',
+							'description' => 'The pattern categories registered on this site: name (the slug a Categories header or a categories input uses) and label. Use one of these, or add one to the theme with newCategories on create-pattern or update-pattern; a pattern under a category nothing registers is filed under Uncategorized.',
 							'items'       => array( 'type' => 'object' ),
 						),
 						'keywordsInUse' => array(
@@ -2527,7 +2527,7 @@ class Pattern_Builder_Abilities {
 			),
 			'categories'         => array(
 				'type'        => 'array',
-				'description' => 'Pattern category slugs.',
+				'description' => 'Pattern category slugs, from the categories list-patterns reports. A slug nothing registers files the pattern under Uncategorized; add a category with newCategories instead.',
 				'items'       => array( 'type' => 'string' ),
 			),
 			'newCategories'      => array(

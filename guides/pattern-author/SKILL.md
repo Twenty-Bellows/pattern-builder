@@ -425,9 +425,12 @@ A theme pattern is a PHP file in `patterns/` with a header comment:
 `Title` and `Slug` are required and the slug must be namespaced.
 `references/pattern-kinds.md` lists which other headers each kind needs, and
 how to write a `Description` and `Keywords` someone can find the pattern by.
-`Categories` names slugs the site has **registered** — core's own, or the
-theme's through `register_block_pattern_category()`; an unregistered slug files
-the pattern under Uncategorized, where nobody looks.
+`Categories` names slugs the site has **registered**, which `list-patterns`
+reports; an unregistered slug files the pattern under Uncategorized, where
+nobody looks. Use one that is there when one fits. When none does, add it with
+the pattern: `newCategories` on `create-pattern` and `update-pattern` takes a
+name and a label, and declares the category in the theme itself, so it is
+still there on a site without Pattern Builder.
 
 **A link to a page of the site is `home_url()`, never the site's address.** In
 a theme pattern write `href="<?php echo esc_url( home_url( '/about/' ) ); ?>"`,

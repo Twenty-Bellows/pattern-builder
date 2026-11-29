@@ -8,7 +8,7 @@ A **collection** is the unit of organisation, publishing and installation on the
 
 - **Directory tab**: collections first — the collections Twenty Bellows and partner studios publish. Open one, save one pattern or save the whole collection.
 - **Uploaded tab**: your collections, managed here and nowhere else. Upload asks which one.
-- **Installed patterns** land under a local pattern category named for the collection they came from.
+- **Installed patterns** land under a local pattern category named for the collection they came from. Installed into the theme, the theme declares that category itself, so it is still there with Pattern Builder gone.
 - **Agents** get abilities for all of it, through the connection the WordPress user made.
 
 ### Names (D37)
@@ -47,7 +47,12 @@ Every route stays nonce- and capability-gated and answers 401 disconnected, as t
 - **Search** shows two groups: matching collections as a row of tiles, then matching patterns as the existing grid, each pattern labelled with its collection.
 - **Collection view**: a header with title, owner, description, count, and **Save collection to this site**; then the pattern grid with the details sidebar exactly as today (single-pattern save, already-installed → Edit).
 - **Save collection**: one destination choice (Theme or User); one design-tokens step that computes the union of missing tokens across every pattern and offers **Add tokens & save**; then sequential downloads with "3 of 12" progress, already-installed patterns skipped, failures listed at the end with the rest installed. Premium collections show the Pro prompt before any of it when the account is free.
-- **Landing footprint**: every pattern installed from a collection carries a local pattern category whose slug is `pbwp-{owner}-{slug}` and whose label is the collection's title. Theme patterns get it in `Categories:`; user patterns get the `wp_pattern_category` term. The plugin registers the category label on `init` from a site option (`pattern_builder_collection_categories`) so the inserter shows the title rather than the slug.
+- **Landing footprint**: every pattern installed from a collection carries a local pattern category whose slug is `pbwp-{owner}-{slug}` and whose label is the collection's title. Where that category lives depends on where the pattern went, because the two kinds of pattern are categorised by different things:
+  - A **theme** pattern gets the slug in `Categories:`, and a slug means nothing until something registers it. The install declares it in the theme's generated `inc/pattern-categories.php` ([architecture](architecture.md#pattern-categories)), so a theme built from installed collections keeps their names with the plugin off. `install_cloud_pattern()` asks whether it can be declared before its first write, and an install into the theme is refused when it can't: the host forbids file changes, or the file was changed by hand.
+  - A **user** pattern gets a `wp_pattern_category` term whose slug is the same and whose name is the collection's title. The term is the category: the editor lists a user pattern under its terms and shows the term's name, so nothing is registered for it and nothing is written to the theme. The browse grid's rail reads the term's name the same way.
+  - A pattern's own categories, the ones its author gave it, travel as slugs with no labels. They are filed as they arrive and are not declared: one this site doesn't register shows under Uncategorized until it is added.
+- **Nothing is pruned.** Deleting the last pattern of a collection leaves its category declared in the theme. An empty category shows nowhere, and the file is not Pattern Builder's to take things out of.
+- **Upgrading from 2.3.** Earlier versions kept collection titles in a site option, `pattern_builder_collection_categories`, and registered them on every request, which is exactly what stops working when the plugin is deactivated. On the upgrade, `Pattern_Builder_Migration` calls `move_collection_categories_into_theme()` once, for a user who may edit the theme: the remembered categories the active theme's patterns use are declared in its file. The option is never written again and never emptied, and `register_collection_categories()` still registers, late on `init`, whatever in it nothing else has registered. That is what keeps the names where the step could not write (a host that forbids file changes, a file changed by hand) and for a theme that was not the active one at the upgrade. A category registered only that way counts as one the theme lacks, so Move to theme declares it.
 - **Cloud names**: an installed pattern keeps the name of the cloud pattern it is a copy of (a theme install's own name, and the `Cloud:` header or `pattern_builder_cloud` meta on either kind), and a cloud name carries its collection — so "already installed" is a lookup by name and "installed n of m" on a tile counts the local names under the collection's namespace. Nothing is recorded about the relationship.
 
 ## 4. Uploaded tab
@@ -85,13 +90,14 @@ No ability changes visibility or deletes a collection. The authoring guide's `ab
 
 - `includes/class-pattern-builder-cloud-controller.php`: the routes in §2.
 - `includes/class-pattern-builder-cloud-porter.php`: `install_collection()`, the collection parameter on import, the category footprint.
-- `includes/class-pattern-builder-cloud.php`: `own_pattern()` (a `Cloud:` reference, looked up by name as the connected account), the collection-categories option and its `init` registration.
+- `includes/class-pattern-builder-theme-categories.php`: the theme's generated categories file, which a theme install declares its collection's category in.
+- `includes/class-pattern-builder-cloud.php`: `own_pattern()` (a `Cloud:` reference, looked up by name as the connected account), and the collection categories 2.3 remembered: their move into the theme and the registration kept for what could not move.
 - `includes/class-pattern-builder-abilities.php`: §6.
 - `src/cloud/`: `CloudBrowser.js` splits into `CommunityTab`, `UploadedTab`, `CollectionTile`, `CollectionView`, `CollectionPicker`, `SaveCollectionFlow`, with `cloud.scss` for the tiles; `src/components/PatternCloudPanel.js` gains the picker.
 - `guides/pattern-author/references/abilities.md`, `readme.txt`, `CLAUDE.md`: the documentation.
 
 ## 8. Tests
 
-- **PHP** (`tests/php/`, `pre_http_request` mocked as the cloud tests do today): every new proxy route relays the service's refusals verbatim; `install_collection()` skips installed patterns, continues past a failure and files the category; an installed pattern carries its cloud name; each ability is registered, refuses disconnected, and `install-collection` produces per-pattern results.
+- **PHP** (`tests/php/`, `pre_http_request` mocked as the cloud tests do today): every new proxy route relays the service's refusals verbatim; `install_collection()` skips installed patterns, continues past a failure and files the category; a theme install declares the category in the theme and a user install gives its term the title; the upgrade moves the remembered categories a theme's patterns use; an installed pattern carries its cloud name; each ability is registered, refuses disconnected, and `install-collection` produces per-pattern results.
 - **JS** (`tests/unit/`): the collection picker's default and inline create; the save-collection flow's progress and failure list; the token-union computation.
 - **Manual**: `tests/e2e/cloud-roundtrip.php` extended to upload into a collection and install that collection on a second site.
