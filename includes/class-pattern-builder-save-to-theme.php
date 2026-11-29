@@ -719,7 +719,7 @@ class Pattern_Builder_Save_To_Theme {
 						'name'        => $store->available_theme_name( $name ),
 						'description' => sprintf(
 							/* translators: %s: the template's title. */
-							__( 'Made of a block of the %s template when it was saved to the theme, to keep its media with the theme.', 'pattern-builder' ),
+							__( 'Made of a block of “%s” when it was saved to the theme, so that its media travels with the theme.', 'pattern-builder' ),
 							$title
 						),
 						'content'     => $content,
