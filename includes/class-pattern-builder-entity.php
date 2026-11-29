@@ -91,5 +91,9 @@ class Pattern_Builder_Entity {
 				'supports'                => array( 'title', 'editor' ),
 			)
 		);
+
+		// Supporting the editor implies autosave unless it is taken away, and there is no row
+		// to autosave into: the editor would ask a route that cannot exist for one.
+		remove_post_type_support( self::POST_TYPE, 'autosave' );
 	}
 }
