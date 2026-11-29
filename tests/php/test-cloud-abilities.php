@@ -389,4 +389,40 @@ class Test_Cloud_Abilities extends WP_UnitTestCase {
 			$this->assertStringNotContainsString( '"visibility":"public"', (string) $request['body'] );
 		}
 	}
+
+	/**
+	 * An install into the database writes a post, from slashed data: the title and the
+	 * description as much as the markup.
+	 */
+	public function test_an_installed_user_pattern_keeps_its_backslashes() {
+		$this->connect();
+		$content = '<!-- wp:group {"metadata":{"name":"Salt and \u0022pepper\u0022"}} --><div class="wp-block-group"><!-- wp:paragraph --><p>Bold</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
+		$this->assertStringContainsString( chr( 92 ) . 'u0022', $content );
+
+		$this->mock_service(
+			function ( $path ) use ( $content ) {
+				if ( '/directory/patterns/101/download' === $path ) {
+					return array_merge(
+						$this->package( 101, 'Bold Hero' ),
+						array(
+							'title'       => 'Bold\Hero',
+							'description' => 'Kept in C:\temp.',
+							'content'     => $content,
+						)
+					);
+				}
+				if ( '/directory/patterns/101' === $path ) {
+					return array( 'id' => 101, 'title' => 'Bold\Hero', 'collection' => $this->collection() );
+				}
+				return array();
+			}
+		);
+
+		$result = $this->abilities->execute_install_cloud_pattern( array( 'id' => 101, 'destination' => 'user', 'tokens' => 'skip' ) );
+		$post   = get_post( $result['pattern']['id'] );
+
+		$this->assertSame( 'Bold\Hero', $post->post_title );
+		$this->assertSame( 'Kept in C:\temp.', $post->post_excerpt );
+		$this->assertSame( $content, $post->post_content );
+	}
 }

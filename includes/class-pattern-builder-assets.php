@@ -169,7 +169,7 @@ class Pattern_Builder_Assets {
 			return $stored;
 		}
 
-		update_post_meta( $stored['id'], '_wp_attachment_image_alt', $alt );
+		update_post_meta( $stored['id'], '_wp_attachment_image_alt', wp_slash( $alt ) );
 		$stored['alt'] = $alt;
 
 		return $stored;
