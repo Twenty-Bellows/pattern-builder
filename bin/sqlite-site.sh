@@ -6,24 +6,34 @@
 #
 # Usage: bin/sqlite-site.sh <7.2|6.8> <port> [directory]
 #
-# The WordPress version is whatever tests/e2e/wp-env/<version>.json names as
-# "core", so both kinds of test site are moved to a new release in one place.
+# The WordPress version, the other plugins and the wp-config constants are
+# whatever tests/e2e/wp-env/<version>.json names as "core", "plugins" and
+# "config", so both kinds of test site are moved to a new release in one place.
 #
 # The directory (default: $TMPDIR/pattern-builder-sites/<checkout>-<version>)
 # is rebuilt from scratch and ends up holding:
 #   wp/                   WordPress, this checkout linked in as the plugin, the
 #                         browser tests' helper linked in as a must-use plugin,
 #                         the other plugins that file lists, and a COPY of
-#                         dev-assets/themes/simple-theme as the active theme.
+#                         tests/e2e/fixtures/simple-theme as the active theme.
 #                         Log in as admin / password.
 #   serve.sh              Serves it at http://localhost:<port>.
 #   wp-tests-config.php   For the PHP suite, on a database of its own.
 #   run-phpunit.sh        Runs the PHP suite against this WordPress.
 #
+# Rebuilding deletes the directory first, so the script only ever takes a new
+# directory, an empty one, or one it built before and marked.
+#
 # Downloads are kept in $PB_SITE_CACHE (default: ~/.cache/pattern-builder-sites).
 set -euo pipefail
 
 SQLITE_ZIP=https://downloads.wordpress.org/plugin/sqlite-database-integration.3.1.3.zip
+MARKER=.pattern-builder-site
+
+fail() {
+	echo "sqlite-site: $1" >&2
+	exit 1
+}
 
 if [ $# -lt 2 ]; then
 	sed -n '3,8p' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -35,41 +45,83 @@ VERSION="$1"
 PORT="$2"
 ENV_FILE="$ROOT/tests/e2e/wp-env/$VERSION.json"
 
-if [ ! -f "$ENV_FILE" ]; then
-	echo "No tests/e2e/wp-env/$VERSION.json: the version is one of the files in that directory." >&2
-	exit 1
+[ -f "$ENV_FILE" ] || fail "no tests/e2e/wp-env/$VERSION.json: the version is one of the files in that directory."
+case "$PORT" in
+	'' | *[!0-9]*) fail "the port has to be a number, and \"$PORT\" is not." ;;
+esac
+if [ "${#PORT}" -gt 5 ] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+	fail "the port has to be between 1 and 65535."
+fi
+
+SITE="$(realpath -m -- "${3:-${TMPDIR:-/tmp}/pattern-builder-sites/$(basename "$ROOT")-$VERSION}")"
+CACHE="${PB_SITE_CACHE:-$HOME/.cache/pattern-builder-sites}"
+
+# The directory is about to be deleted. So: nothing that holds this checkout or
+# the home directory, and nothing with contents this script did not put there.
+[ "$SITE" != / ] || fail "the site cannot be the root directory."
+case "$ROOT/" in
+	"$SITE/"*) fail "$SITE holds this checkout; the site goes in a directory of its own." ;;
+esac
+case "$(realpath -m -- "$HOME")/" in
+	"$SITE/"*) fail "$SITE holds the home directory; the site goes in a directory of its own." ;;
+esac
+if [ -e "$SITE" ] && [ ! -d "$SITE" ]; then
+	fail "$SITE is not a directory."
+fi
+if [ -d "$SITE" ] && [ ! -f "$SITE/$MARKER" ] && [ -n "$(ls -A "$SITE")" ]; then
+	fail "$SITE is not empty and this script did not build it (it has no $MARKER). Give a new or an empty directory."
 fi
 
 CORE_ZIP="$(php -r 'echo json_decode( file_get_contents( $argv[1] ), true )["core"];' "$ENV_FILE")"
 # The plugins that file installs from a URL, which is every one but this checkout.
 PLUGIN_ZIPS="$(php -r 'echo implode( "\n", preg_grep( "#^https?://#", json_decode( file_get_contents( $argv[1] ), true )["plugins"] ) );' "$ENV_FILE")"
-SITE="${3:-${TMPDIR:-/tmp}/pattern-builder-sites/$(basename "$ROOT")-$VERSION}"
-CACHE="${PB_SITE_CACHE:-$HOME/.cache/pattern-builder-sites}"
-WP="$SITE/wp"
+# Its wp-config constants, as PHP.
+CONSTANTS="$(php -r 'foreach ( json_decode( file_get_contents( $argv[1] ), true )["config"] as $name => $value ) { echo "define( ", var_export( $name, true ), ", ", var_export( $value, true ), " );\n"; }' "$ENV_FILE")"
 
-# Prints the cached copy of a download, fetching it the first time.
+# Prints the cached copy of a download, fetching it the first time. A download
+# is only kept once it is a whole zip.
 fetch() {
 	local file
 	file="$CACHE/$(basename "$1")"
 	if [ ! -s "$file" ]; then
-		mkdir -p "$CACHE"
-		curl --fail --silent --show-error --location "$1" --output "$file.part"
-		mv "$file.part" "$file"
+		mkdir -p "$CACHE" || return 1
+		if ! curl --fail --silent --show-error --location "$1" --output "$file.part"; then
+			rm -f -- "$file.part"
+			echo "sqlite-site: could not download $1" >&2
+			return 1
+		fi
+		if ! unzip -tq "$file.part" > /dev/null 2>&1; then
+			rm -f -- "$file.part"
+			echo "sqlite-site: $1 did not arrive as a whole zip" >&2
+			return 1
+		fi
+		mv -- "$file.part" "$file" || return 1
 	fi
 	echo "$file"
 }
 
-rm -rf "$SITE"
+# `set -e` does not reach inside a command substitution, so each one is checked,
+# and every download is in hand before the old site is deleted.
+CORE_FILE="$(fetch "$CORE_ZIP")" || exit 1
+SQLITE_FILE="$(fetch "$SQLITE_ZIP")" || exit 1
+PLUGIN_FILES=''
+for zip in $PLUGIN_ZIPS; do
+	file="$(fetch "$zip")" || exit 1
+	PLUGIN_FILES="$PLUGIN_FILES $file"
+done
+
+if [ -d "$SITE" ]; then
+	rm -rf -- "$SITE"
+fi
 mkdir -p "$SITE"
-SITE="$(cd "$SITE" && pwd -P)"
+touch "$SITE/$MARKER"
 WP="$SITE/wp"
 
-unzip -q "$(fetch "$CORE_ZIP")" -d "$SITE"
+unzip -q "$CORE_FILE" -d "$SITE"
 mv "$SITE/wordpress" "$WP"
-unzip -q "$(fetch "$SQLITE_ZIP")" -d "$WP/wp-content/plugins"
+unzip -q "$SQLITE_FILE" -d "$WP/wp-content/plugins"
 ACTIVE="'pattern-builder'"
-for zip in $PLUGIN_ZIPS; do
-	file="$(fetch "$zip")"
+for file in $PLUGIN_FILES; do
 	unzip -q "$file" -d "$WP/wp-content/plugins"
 	ACTIVE="$ACTIVE, '$(unzip -Z1 "$file" | sed -n '1s#/.*##p')'"
 done
@@ -78,7 +130,7 @@ ln -s "$ROOT" "$WP/wp-content/plugins/pattern-builder"
 ln -s "$ROOT/tests/e2e/mu-plugins" "$WP/wp-content/mu-plugins"
 mkdir -p "$WP/wp-content/e2e-fixtures" "$WP/wp-content/database" "$SITE/testdb"
 # The fixture is linked; the helper copies it into themes/, which is what the site runs on.
-ln -s "$ROOT/dev-assets/themes/simple-theme" "$WP/wp-content/e2e-fixtures/simple-theme"
+ln -s "$ROOT/tests/e2e/fixtures/simple-theme" "$WP/wp-content/e2e-fixtures/simple-theme"
 
 sed -e "s#{SQLITE_IMPLEMENTATION_FOLDER_PATH}#$WP/wp-content/plugins/sqlite-database-integration#" \
 	-e "s#{SQLITE_PLUGIN}#sqlite-database-integration/load.php#" \
@@ -96,12 +148,9 @@ define( 'DB_DIR', '$WP/wp-content/database/' );
 define( 'DB_FILE', 'site.sqlite' );
 define( 'WP_HOME', 'http://localhost:$PORT' );
 define( 'WP_SITEURL', 'http://localhost:$PORT' );
-define( 'WP_ENVIRONMENT_TYPE', 'local' );
-define( 'WP_DEVELOPMENT_MODE', 'all' );
-define( 'WP_DEBUG', true );
-define( 'WP_DEBUG_LOG', true );
-define( 'WP_DEBUG_DISPLAY', false );
 define( 'AUTOMATIC_UPDATER_DISABLED', true );
+// From tests/e2e/wp-env/$VERSION.json.
+$CONSTANTS
 foreach ( array( 'AUTH_KEY', 'SECURE_AUTH_KEY', 'LOGGED_IN_KEY', 'NONCE_KEY', 'AUTH_SALT', 'SECURE_AUTH_SALT', 'LOGGED_IN_SALT', 'NONCE_SALT' ) as \$key ) {
 	define( \$key, 'pattern-builder-site-' . \$key );
 }
@@ -127,7 +176,6 @@ foreach ( array_keys( get_plugins() ) as \$plugin ) {
 	}
 }
 update_option( 'active_plugins', \$active );
-update_option( 'permalink_structure', '/%postname%/' );
 \$reset = TwentyBellows\PatternBuilder\E2E\reset_site();
 if ( is_wp_error( \$reset ) ) {
 	fwrite( STDERR, \$reset->get_error_message() . "\n" );
