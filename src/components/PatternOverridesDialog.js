@@ -77,11 +77,14 @@ function useRefusedSave() {
 		asked.current = refusal;
 		// The question says what the editor's notice of a failed save would.
 		withoutFailureNotice();
-		askAboutOverrides( {
-			removed: refusal.data?.removed || [],
-			added: refusal.data?.added || [],
-			places: refusal.data?.places || [],
-		} ).then( ( goAhead ) => {
+		askAboutOverrides(
+			{
+				removed: refusal.data?.removed || [],
+				added: refusal.data?.added || [],
+				places: refusal.data?.places || [],
+			},
+			{ refused: true }
+		).then( ( goAhead ) => {
 			if ( goAhead ) {
 				confirmOverridesOnce();
 				savePost();

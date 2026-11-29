@@ -305,6 +305,12 @@ refused. The dialog reads the refusal out of the entity's last save error
 saves again with the word. So the question is the same wherever the save came
 from, and the file is never written before it is answered.
 
+Some ways of saving run the filter and send the save without waiting for it,
+so one save can be asked about from both sides. `askAboutOverrides()` keeps it
+to one question: a question about the same names that is still open is joined,
+and the refusal of a save takes the answer the person gave a moment before
+rather than asking again.
+
 **A site pattern is asked about by the editor only.** It is saved through
 WordPress's own route, which this plugin does not intercept, so the filter is
 all there is: a save that does not wait for it is not asked about. WordPress's

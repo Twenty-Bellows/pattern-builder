@@ -55,6 +55,26 @@ export function onOverrideQuestion( listener ) {
 }
 
 /**
+ * How long an answer stands for the server's refusal of the same save, in milliseconds.
+ */
+const ANSWER_STANDS_FOR = 5000;
+
+/**
+ * The last answer given, and what it was an answer about.
+ *
+ * @type {?{key: string, goAhead: boolean, at: number}}
+ */
+let lastAnswer = null;
+
+/**
+ * What a question is about: the names that would go.
+ *
+ * @param {Object} what `{ removed }`.
+ * @return {string} A key two questions about the same change share.
+ */
+const keyOf = ( what ) => ( what.removed || [] ).join( '\u0000' );
+
+/**
  * Answers the question a save is waiting on.
  *
  * @param {boolean} goAhead Whether to save.
@@ -62,25 +82,56 @@ export function onOverrideQuestion( listener ) {
 export function answerOverrideQuestion( goAhead ) {
 	const { pending } = question;
 
+	if ( ! pending ) {
+		return;
+	}
+
+	lastAnswer = { key: pending.key, goAhead, at: Date.now() };
 	question.pending = null;
 	announce();
-	pending?.resolve( goAhead );
+	pending.resolve( goAhead );
 }
 
 /**
  * Asks whether to save, and waits for the answer.
  *
- * @param {Object} what `{ removed, added, places }`.
+ * One save can be asked about from both sides: before it is sent, and again when the
+ * server refuses it, by a way of saving that did not wait for the first. So a question
+ * about the same change that is still open is joined rather than asked again, and the
+ * refusal of a save takes the answer the person has just given for it.
+ *
+ * @param {Object}  what            `{ removed, added, places }`.
+ * @param {Object}  options
+ * @param {boolean} options.refused Whether this is the server's refusal of a save.
  * @return {Promise<boolean>} Whether to save.
  */
-export function askAboutOverrides( what ) {
-	// One question at a time: a later one stands for the same save, and answers the earlier.
+export function askAboutOverrides( what, { refused = false } = {} ) {
+	const key = keyOf( what );
+
+	if ( question.pending?.key === key ) {
+		return question.pending.promise;
+	}
+
+	if (
+		refused &&
+		lastAnswer?.key === key &&
+		Date.now() - lastAnswer.at < ANSWER_STANDS_FOR
+	) {
+		return Promise.resolve( lastAnswer.goAhead );
+	}
+
+	// A question about another change stands for a save that has been overtaken.
 	question.pending?.resolve( false );
 
-	return new Promise( ( resolve ) => {
-		question.pending = { ...what, resolve };
-		announce();
+	let resolve;
+	const promise = new Promise( ( settle ) => {
+		resolve = settle;
 	} );
+
+	question.pending = { ...what, key, promise, resolve };
+	announce();
+
+	return promise;
 }
 
 /**
