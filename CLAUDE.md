@@ -78,11 +78,21 @@ rebuilt each time, so the script takes only a new one, an empty one, or one it
 built before.
 
 Everything passes there except, on a host without a media pipeline,
-`test_convert_theme_image_pattern_exports_assets`. The PHP suite is run on 7.2
-only: it does not pass on 6.8 today. `Test_Mcp` skips unless the
+`test_convert_theme_image_pattern_exports_assets`. `Test_Mcp` skips unless the
 MCP Adapter plugin is in that WordPress's plugins directory; wp-env installs a
 pinned release, and so must a `.wp-env.override.json` that lists its own
 `plugins`, since that list replaces the base one.
+
+**The PHP suite passes on every WordPress from 6.8**, and a test of something
+an older core lacks skips there with the reason: the Abilities API and
+everything registered with it before 6.9, block states in theme.json before
+7.0. A `wp-tests-config.php` has to define `WP_DEVELOPMENT_MODE` as `all` and
+`WP_ENVIRONMENT_TYPE` as `local` for that, as the script's does. Before 7.0
+core caches, for the whole process, whether the theme has a theme.json unless
+the development mode covers themes, and the tests that write one into a theme
+they built depend on being asked again; and core offers Application Passwords
+only over HTTPS or on a `local` site. The MCP Adapter needs 6.9 and stops a 6.8
+from loading at all, which is why `tests/e2e/wp-env/6.8.json` leaves it out.
 
 **The browser tests** run on WordPress 7.2 and 6.8, each described by a file in
 `tests/e2e/wp-env/` whose `core` line is the one place its version is named:

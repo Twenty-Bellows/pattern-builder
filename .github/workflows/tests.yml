@@ -55,11 +55,16 @@ jobs:
             - run: vendor/bin/phpcs -q
             - run: npm run test:unit
 
-    # The PHP suite, on the SQLite site that needs no database service.
+    # The PHP suite, on the SQLite site that needs no database service, once on
+    # each WordPress in tests/e2e/wp-env/.
     php:
-        name: PHP tests (WordPress 7.2)
+        name: PHP tests (WordPress ${{ matrix.wp }})
         runs-on: ubuntu-latest
         timeout-minutes: 20
+        strategy:
+            fail-fast: false
+            matrix:
+                wp: [ '7.2', '6.8' ]
         steps:
             - uses: actions/checkout@v4
 
@@ -89,7 +94,7 @@ jobs:
             - run: npm run build
 
             - name: Build the site
-              run: bin/sqlite-site.sh 7.2 8720 "$RUNNER_TEMP/site"
+              run: bin/sqlite-site.sh "${{ matrix.wp }}" 8720 "$RUNNER_TEMP/site"
 
             - name: Run the PHP suite
               run: '"$RUNNER_TEMP/site/run-phpunit.sh"'

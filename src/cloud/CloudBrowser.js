@@ -260,6 +260,7 @@ function ConnectPanel( { onConnected, intro, title, serviceUrl } ) {
 				</p>
 				{ isSignup && (
 					<TextControl
+						__next40pxDefaultSize
 						__nextHasNoMarginBottom
 						label={ __( 'Display name', 'pattern-builder' ) }
 						value={ name }
@@ -269,6 +270,7 @@ function ConnectPanel( { onConnected, intro, title, serviceUrl } ) {
 				) }
 				{ isSignup && (
 					<TextControl
+						__next40pxDefaultSize
 						__nextHasNoMarginBottom
 						label={ __( 'Handle', 'pattern-builder' ) }
 						value={ handle }
@@ -281,6 +283,7 @@ function ConnectPanel( { onConnected, intro, title, serviceUrl } ) {
 					/>
 				) }
 				<TextControl
+					__next40pxDefaultSize
 					__nextHasNoMarginBottom
 					label={ __( 'Email', 'pattern-builder' ) }
 					type="email"
@@ -291,6 +294,7 @@ function ConnectPanel( { onConnected, intro, title, serviceUrl } ) {
 				/>
 				{ ! isForgot && (
 					<TextControl
+						__next40pxDefaultSize
 						__nextHasNoMarginBottom
 						label={ __( 'Password', 'pattern-builder' ) }
 						type="password"

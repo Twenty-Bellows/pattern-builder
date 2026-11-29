@@ -19,7 +19,10 @@ rowless `pb_pattern` type whose controller serves theme patterns at
 `/pattern-builder/v1/patterns/{theme}/{name}`, reading and writing the pattern
 files. The type is `show_in_rest`, so the block editor auto-creates a matching
 client-side entity from `/wp/v2/types`; undo, dirty tracking and the save flow
-come from core's entity layer.
+come from core's entity layer. It gives up `autosave`, which supporting the
+editor would otherwise imply: there is no row to autosave into, and the editor
+asks a type that supports it for its autosaves, at a route that cannot exist
+for a file.
 
 **"A synced pattern needs a post to reference."** Not since the companion
 plugin: `core/pattern` gets a `content` attribute and `pattern/overrides`
