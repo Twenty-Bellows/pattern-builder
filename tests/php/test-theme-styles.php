@@ -179,6 +179,8 @@ class Test_Theme_Styles extends WP_UnitTestCase {
 	}
 
 	public function test_user_destination_writes_global_styles() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$result = Pattern_Builder_Theme_Styles::apply(
 			array( 'color' => array( 'background' => 'var:preset|color|base' ) ),
 			'user'

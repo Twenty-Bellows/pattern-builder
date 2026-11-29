@@ -228,7 +228,10 @@ core reads it, reports a state under `skipped`, and answers with the
 `set-global-styles` call that sets it —
 `styles.blocks.core/button.variations.{slug}.:hover`, the one place core
 accepts one. A state set that way does not travel; the cloud carries the
-partial.
+partial. Core accepts it there from WordPress 7.0, which is where block states
+arrive (`core_has_block_states()`); before that there is nowhere in theme.json
+for one, so the answer sends the state to the variation's own `css` instead, as
+a rule anchored on `&`.
 
 What core's schema drops comes back as `skipped` rather than vanishing, since
 an agent that believes it set a property builds the rest of the design on one

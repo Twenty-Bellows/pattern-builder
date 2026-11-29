@@ -168,6 +168,8 @@ class Test_Cloud_Tokens extends WP_UnitTestCase {
 	}
 
 	public function test_apply_writes_to_user_global_styles_idempotently() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$token = array(
 			'type'  => 'color',
 			'slug'  => 'imported-accent',
@@ -247,6 +249,8 @@ class Test_Cloud_Tokens extends WP_UnitTestCase {
 	 * written.
 	 */
 	public function test_download_adds_missing_tokens_where_the_pattern_goes() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		update_user_meta( get_current_user_id(), Pattern_Builder_Cloud::META_TOKEN, 'pbwp_test-token' );
 
 		$this->mock_download(

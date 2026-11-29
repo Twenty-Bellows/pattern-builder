@@ -1782,6 +1782,8 @@ class Test_Abilities extends WP_UnitTestCase {
 	 * be ones that exist, or it is worse than saying nothing.
 	 */
 	public function test_the_index_says_to_validate_and_points_at_the_means() {
+		$this->require_abilities_api();
+
 		$index = $this->abilities->execute_authoring_guide();
 
 		$this->assertArrayHasKey( 'validate', $index );
@@ -2013,6 +2015,8 @@ class Test_Abilities extends WP_UnitTestCase {
 	 * every future restyle.
 	 */
 	public function test_tokens_land_in_global_styles() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$result = $this->abilities->execute_add_design_tokens(
 			array(
 				'destination' => 'user',
@@ -2087,6 +2091,8 @@ class Test_Abilities extends WP_UnitTestCase {
 	 * Never an overwrite.
 	 */
 	public function test_an_existing_slug_is_reported_not_overwritten() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$this->abilities->execute_add_design_tokens(
 			array(
 				'destination' => 'user',
@@ -2181,6 +2187,8 @@ class Test_Abilities extends WP_UnitTestCase {
 	 * lands in the file and resolves to nothing.
 	 */
 	public function test_a_slug_is_normalized_and_a_name_is_optional() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$result = $this->abilities->execute_add_design_tokens(
 			array(
 				'destination' => 'user',
@@ -2250,6 +2258,8 @@ class Test_Abilities extends WP_UnitTestCase {
 	}
 
 	public function test_a_font_size_in_order_draws_no_warning() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$result = $this->add_token( 'fontSize', 'x-small', '0.75rem' );
 
 		$this->assertSame( array( 'fontSize' => array( 'x-small' ) ), $result['written'] );
@@ -2261,6 +2271,8 @@ class Test_Abilities extends WP_UnitTestCase {
 	 * it is worth saying: a pattern asking for the smaller size gets the larger.
 	 */
 	public function test_a_font_size_out_of_order_is_written_with_a_warning() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$small = wp_list_pluck( $this->abilities->execute_design_system()['fontSizes'], 'size', 'slug' )['small'];
 
 		$result = $this->add_token( 'fontSize', 'x-small', '4rem' );

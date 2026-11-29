@@ -71,7 +71,9 @@ not undo it.
 the `sqlite-database-integration` plugin, copy that plugin's `db.copy` to
 `wp-content/db.php` with its two placeholders filled, write a
 `wp-tests-config.php` whose `ABSPATH` points at that WordPress (any `DB_*`
-values; `DB_DIR`/`DB_FILE` name the database file), then:
+values; `DB_DIR`/`DB_FILE` name the database file) and which defines
+`WP_DEVELOPMENT_MODE` as `all` and `WP_ENVIRONMENT_TYPE` as `local`, as
+`.wp-env.json` does, then:
 
 ```
 WP_TESTS_DIR=$(pwd)/vendor/wp-phpunit/wp-phpunit \
@@ -84,6 +86,16 @@ which needs a media pipeline the sandbox lacks. `Test_Mcp` skips unless the MCP
 Adapter plugin is in that WordPress's plugins directory; wp-env installs a
 pinned release, and so must a `.wp-env.override.json` that lists its own
 `plugins`, since that list replaces the base one.
+
+**The suite passes on every WordPress from 6.8**, and a test of something an
+older core lacks skips there with the reason: the Abilities API and everything
+registered with it before 6.9, block states in theme.json before 7.0. Without
+the two constants above it does not pass on all of them. Before 7.0 core
+caches, for the whole process, whether the theme has a theme.json unless the
+development mode covers themes, and the tests that write one into a theme they
+built depend on being asked again; and core offers Application Passwords only
+over HTTPS or on a `local` site. The MCP Adapter needs 6.9 and stops a 6.8
+from loading at all, so leave it out of that one.
 
 **The cloud round trip** is manual, because it needs a second WordPress:
 `wp eval-file tests/e2e/cloud-roundtrip.php <token> [pattern-id] [tree-pattern]`

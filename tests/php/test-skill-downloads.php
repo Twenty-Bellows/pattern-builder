@@ -24,6 +24,16 @@ class Test_Skill_Downloads extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Skips where the download routes are not registered: they are registered with the
+	 * abilities, whose manifest is the only thing that hands out a link to one.
+	 */
+	private function require_the_download_routes() {
+		if ( ! function_exists( 'wp_register_ability' ) ) {
+			$this->markTestSkipped( 'The skill and editor-script routes are registered with the abilities, which need the Abilities API of WordPress 6.9.' );
+		}
+	}
+
+	/**
 	 * A skill's manifest, as an administrator asks for it.
 	 *
 	 * @param string $name Skill name.
@@ -79,6 +89,8 @@ class Test_Skill_Downloads extends WP_UnitTestCase {
 	}
 
 	public function test_every_file_downloads_signed_and_matches_the_install() {
+		$this->require_the_download_routes();
+
 		foreach ( array( 'pattern-author', 'design-reproduction' ) as $name ) {
 			$manifest = $this->manifest( $name );
 
@@ -99,6 +111,8 @@ class Test_Skill_Downloads extends WP_UnitTestCase {
 	 * The entry is the one file that needs its front matter on disk, or nothing triggers it.
 	 */
 	public function test_the_entry_downloads_with_its_front_matter() {
+		$this->require_the_download_routes();
+
 		$manifest = $this->manifest( 'pattern-author' );
 		$entry    = $manifest['files'][0];
 
@@ -109,6 +123,8 @@ class Test_Skill_Downloads extends WP_UnitTestCase {
 	}
 
 	public function test_a_link_without_a_valid_token_does_not_open() {
+		$this->require_the_download_routes();
+
 		$manifest = $this->manifest( 'pattern-author' );
 		$query    = $this->query_of( $manifest['files'][0]['url'] );
 
@@ -120,12 +136,16 @@ class Test_Skill_Downloads extends WP_UnitTestCase {
 	 * A link is signed for one skill; the same token opens nothing in another.
 	 */
 	public function test_a_link_opens_only_its_own_skill() {
+		$this->require_the_download_routes();
+
 		$query = $this->query_of( $this->manifest( 'pattern-author' )['files'][0]['url'] );
 
 		$this->assertSame( 401, $this->download( 'design-reproduction', 'SKILL.md', $query )->get_status() );
 	}
 
 	public function test_an_expired_link_does_not_open() {
+		$this->require_the_download_routes();
+
 		$sign    = new ReflectionMethod( Pattern_Builder_Abilities::class, 'sign_skill_link' );
 		$expires = time() - 1;
 		$sign->setAccessible( true );
@@ -159,6 +179,8 @@ class Test_Skill_Downloads extends WP_UnitTestCase {
 	 * checksum covers. Anything else on the REST API is left to be served as usual.
 	 */
 	public function test_a_download_is_sent_as_the_file_itself() {
+		$this->require_the_download_routes();
+
 		$manifest = $this->manifest( 'pattern-author' );
 		$file     = $manifest['files'][1];
 		$request  = new WP_REST_Request( 'GET', '/pattern-builder/v1/skills/pattern-author/' . $file['path'] );
@@ -182,6 +204,8 @@ class Test_Skill_Downloads extends WP_UnitTestCase {
 	 * scripts, which say no more than the WordPress version.
 	 */
 	public function test_the_editor_script_list_opens_without_signing_in() {
+		$this->require_the_download_routes();
+
 		wp_set_current_user( 0 );
 
 		$response = rest_do_request( new WP_REST_Request( 'GET', '/pattern-builder/v1/editor-scripts' ) );

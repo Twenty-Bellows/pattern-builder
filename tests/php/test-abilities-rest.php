@@ -250,6 +250,8 @@ class Test_Abilities_Rest extends WP_UnitTestCase {
 	 * names, element names and states. Sanitizing against the schema must leave them be.
 	 */
 	public function test_a_styles_subtree_arrives_whole() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$response = $this->run_ability(
 			'POST',
 			'set-global-styles',
@@ -274,6 +276,8 @@ class Test_Abilities_Rest extends WP_UnitTestCase {
 	 * The answer with nothing in it: `written` is declared an object and has to be `{}`.
 	 */
 	public function test_an_answer_that_wrote_nothing_keeps_its_declared_shape() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$input = array(
 			'destination' => 'user',
 			'tokens'      => array(
