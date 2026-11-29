@@ -1,0 +1,5 @@
+// The Options menu stays open behind the dialog it opened, and a popover is drawn above a
+// modal. WordPress lifts its own "Create pattern" dialog over it the same way.
+.pattern-builder-create-theme-pattern {
+	z-index: 1000001;
+}

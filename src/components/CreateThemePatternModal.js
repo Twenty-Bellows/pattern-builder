@@ -24,6 +24,7 @@ import {
 	createThemePatternRequest,
 } from '../utils/createThemePattern';
 import { themeWriteProblem } from '../utils/themeWrite';
+import './CreateThemePatternModal.scss';
 
 /**
  * The dialog that creates a theme pattern: a name, and whether it is synced. It has the
