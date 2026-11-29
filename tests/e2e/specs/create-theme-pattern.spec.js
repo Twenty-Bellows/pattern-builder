@@ -375,6 +375,51 @@ test.describe( 'Create theme pattern', () => {
 		expect( await editor.getEditedPostContent() ).toContain( 'wp:group' );
 	} );
 
+	test( 'says what was removed when the pattern can show something else', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const menu = await requestUtils.createNavigationMenu( {
+			title: 'Main menu',
+			content:
+				'<!-- wp:navigation-link {"label":"Elsewhere","url":"https://wordpress.org","kind":"custom"} /-->',
+		} );
+		const landing = await requestUtils.createPage( {
+			title: 'Landing',
+			status: 'publish',
+			content: `<!-- wp:group {"layout":{"type":"constrained"}} -->
+<div class="wp-block-group"><!-- wp:navigation {"ref":${ menu.id }} /--></div>
+<!-- /wp:group -->`,
+		} );
+
+		await admin.editPost( landing.id );
+		await chooseForTheGroup( editor, 'Create theme pattern' );
+
+		const dialog = page.getByRole( 'dialog', {
+			name: 'Create theme pattern',
+		} );
+		await dialog.getByRole( 'textbox', { name: 'Name' } ).fill( 'Header' );
+		await dialog
+			.getByRole( 'button', { name: 'Add', exact: true } )
+			.click();
+
+		// A notice, since it is more than a snackbar holds; its markup differs by version.
+		await expect(
+			page
+				.getByText( 'Undo puts the blocks back.' )
+				.filter( { visible: true } )
+				.first()
+		).toContainText(
+			'A Navigation block named one of this site’s menus by its database ID.'
+		);
+		expect( await site.themeFile( 'patterns/header.php' ) ).toContain(
+			'<!-- wp:navigation /-->'
+		);
+	} );
+
 	test( 'sits beside WordPress’s own Create pattern, which still makes a site pattern', async ( {
 		admin,
 		editor,

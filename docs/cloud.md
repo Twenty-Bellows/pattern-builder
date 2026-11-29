@@ -40,7 +40,11 @@ does not hide one, since anything left pointing at this site is refused there.
 An image on another host, or one of a type a package cannot carry (JPEG, PNG,
 GIF, WebP only), fails the export with that URL named. Attachment ids and
 `wp-image-N` classes are dropped on the way out, since id 57 names nothing on
-another site.
+another site. `Pattern_Builder_Site_Data::strip_attachment_identity()` does it,
+and is the part of that class the export uses: a theme pattern write removes
+more through the same class
+([`architecture.md`](architecture.md#what-a-theme-write-removes)), and a package
+is left as its author built it beyond the attachment.
 
 **A link to one of this site's own pages travels as `pbp-home:` plus its path**
 — `href="pbp-home:/about/"`, a navigation link's `"url":"pbp-home:/contact/"`,
@@ -67,7 +71,10 @@ re-sanitize, whose KSES would strip either scheme, and a placeholder left over �
 an asset that was not delivered, or a link whose path is not one the export
 writes — refuses the install before the pattern is written. A user pattern's
 blocks are pointed at the attachments just created; a theme pattern's images
-move into the theme's own `assets/images`, so it carries no ids. Assets are
+move into the theme's own `assets/images`, and the save removes whatever names
+a row of a database, so it carries no ids. A package whose markup places a site
+pattern by its post ID can't be installed into the theme, for the reason no
+theme write can carry one. Assets are
 always fetched from the configured service origin — URLs are re-rooted onto it,
 never fetched from the host they name — so a service self-identifying by a
 different URL than the one this site reaches it by just works.

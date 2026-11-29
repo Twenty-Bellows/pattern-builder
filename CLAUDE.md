@@ -24,7 +24,7 @@ is right.
 
 | Document | Covers |
 |---|---|
-| [`docs/architecture.md`](docs/architecture.md) | The shape of the plugin: the rowless `pb_pattern` entity, the file store, editing surfaces, the browse grid and its tiles, previews and lab themes, the vendored runtime, the webpack bundles, the 1.x migration. |
+| [`docs/architecture.md`](docs/architecture.md) | The shape of the plugin: the rowless `pb_pattern` entity, the file store, creating a theme pattern, what a theme write removes, editing surfaces, the browse grid and its tiles, previews and lab themes, the vendored runtime, the webpack bundles, the 1.x migration. |
 | [`docs/abilities.md`](docs/abilities.md) | The agent interface: the 33 abilities, how annotations pick the HTTP method, the markup checks, templates and template parts, the validator, the authoring guides, media and fonts. |
 | [`docs/cloud.md`](docs/cloud.md) | patternbuilderwp.com: connecting, the proxy, the `pbp/1` porter, what travels with a pattern, `Safe_Css`, accounts and telemetry. |
 | [`docs/collections.md`](docs/collections.md) | Collections as the plugin sees them. |
@@ -169,6 +169,16 @@ The things that bite. Each is expanded in the document beside it.
   lifts it. A rename, which changes one header line of a file as text, is held
   to the same end by comparing the file's tokens before and after.
   ([architecture](docs/architecture.md))
+- **No theme pattern write carries a row of this site's database.** An
+  attachment, a menu, a term, an author or a post named by its ID means nothing
+  in the theme anywhere else, so `update_theme_pattern()` removes each through
+  `Pattern_Builder_Site_Data`, and takes with it the class a block's `save()`
+  wrote because of it, since markup that `save()` would not write opens as an
+  invalid block. A `core/block` can't be removed without leaving nothing, so a
+  write that adds one is refused. `tests/php/fixtures/site-data-cases.json` is
+  read by both suites: change what is removed and the JavaScript one says
+  whether the editor still accepts it.
+  ([architecture](docs/architecture.md#what-a-theme-write-removes))
 - **A plugin pattern is read-only, and nothing is written back to one.** It
   lives in the block pattern registry and nowhere else, so the Plugin tab offers
   a copy rather than an edit — which is also the only way one reaches the cloud,
