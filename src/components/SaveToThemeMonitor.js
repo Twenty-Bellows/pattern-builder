@@ -24,6 +24,7 @@ import { addQueryArgs } from '@wordpress/url';
 
 import {
 	EDITOR_FIELD,
+	MENUS_PARAM,
 	READ_PARAM,
 	TEMPLATE_POST_TYPES,
 	WITNESSES_PARAM,
@@ -395,6 +396,9 @@ async function withEvidence( options ) {
 			// When the template was read says which menus were changed since, whether
 			// or not it holds a pattern.
 			...( read ? { [ READ_PARAM ]: read } : {} ),
+			...( menusChanged.size
+				? { [ MENUS_PARAM ]: [ ...menusChanged ] }
+				: {} ),
 			...( slugs.length
 				? {
 						[ WITNESSES_PARAM ]: witnessesOf(
@@ -425,6 +429,14 @@ const templateSaveSent = new Map();
 const menusJustSaved = new Map();
 
 let followingMenus = false;
+
+/**
+ * Every menu saved in the editor since the page loaded. The editor reads a template again
+ * after each save, so when it last read one says nothing of a menu changed before that.
+ *
+ * @type {Set<number>}
+ */
+const menusChanged = new Set();
 
 /**
  * How far before a menu's save a template's can have been sent and still be of the same
@@ -543,6 +555,9 @@ export function installSaveToThemeMonitor() {
 			const sent = Date.now();
 
 			return next( options ).then( ( body ) => {
+				if ( body?.id ) {
+					menusChanged.add( body.id );
+				}
 				if (
 					body?.id &&
 					canSaveToTheme( window.patternBuilderSettings )

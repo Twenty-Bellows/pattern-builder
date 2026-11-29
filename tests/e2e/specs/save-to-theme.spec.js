@@ -1198,14 +1198,11 @@ test.describe( 'A menu built from a Navigation block', () => {
 		).toBeVisible();
 		const link =
 			'<!-- wp:navigation-link {"label":"Shop","url":"/shop/","kind":"custom"} /-->';
-		await expect
-			.poll( async () =>
-				[
-					await site.themeFile( HEADER_FILE ),
-					await site.themeFile( 'parts/footer.html' ),
-				].every( ( file ) => file.includes( link ) )
-			)
-			.toBe( true );
+		for ( const file of [ HEADER_FILE, 'parts/footer.html' ] ) {
+			await expect
+				.poll( () => site.themeFile( file ), { message: file } )
+				.toContain( link );
+		}
 		expect( await site.themeFile( PAGE_FILE ) ).toBe( pageBefore );
 		expect( await site.posts( 'wp_template_part' ) ).toEqual( [] );
 	} );

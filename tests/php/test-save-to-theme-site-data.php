@@ -736,6 +736,22 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	}
 
 	/**
+	 * The editor reads a template again after every save, so a menu changed before its
+	 * last reading is older than the reading. The editor says which menus it saved.
+	 */
+	public function test_a_menu_the_editor_saved_in_its_session_is_changed_whatever_the_times_say() {
+		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:navigation /-->\n" );
+		$menu = $this->menu( '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->' );
+		$with = array( Pattern_Builder_Save_To_Theme::READ_AT => time() );
+
+		$this->save( '<!-- wp:navigation {"ref":' . $menu . '} /-->', $with + array( Pattern_Builder_Save_To_Theme::CHANGED_MENUS => array( $menu + 1 ) ) );
+		$this->assertSame( "<!-- wp:navigation /-->\n", $this->file( 'parts/header.html' ) );
+
+		$this->save( '<!-- wp:navigation {"ref":' . $menu . '} /-->', $with + array( Pattern_Builder_Save_To_Theme::CHANGED_MENUS => array( $menu ) ) );
+		$this->assertStringContainsString( '"label":"Shop"', $this->file( 'parts/header.html' ) );
+	}
+
+	/**
 	 * One block carried its links in the file and one named no menu. Each is decided by
 	 * itself: the first is never written bare for the second's sake.
 	 */
