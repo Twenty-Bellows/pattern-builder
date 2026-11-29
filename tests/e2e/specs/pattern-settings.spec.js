@@ -861,7 +861,9 @@ test.describe( 'What WordPress offers for any post', () => {
 	} ) => {
 		await page.goto( '/wp-admin/edit.php?post_type=pb_pattern' );
 
-		await expect( page ).toHaveURL( /themes\.php\?page=pattern-builder$/ );
+		await expect( page ).toHaveURL(
+			/themes\.php\?page=pattern-builder&tab=theme$/
+		);
 
 		// The editing screen says a theme pattern is being edited before any script runs.
 		const response = await page.request.get(
