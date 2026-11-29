@@ -104,8 +104,8 @@ class Test_Filled_Overrides extends Pattern_Test_Case {
 						'kind'     => 'post',
 						'id'       => $both,
 						'title'    => 'Both',
-						'names'    => array( 'Title' ),
 						'postType' => 'page',
+						'names'    => array( 'Title' ),
 					),
 				),
 			),
@@ -251,5 +251,109 @@ class Test_Filled_Overrides extends Pattern_Test_Case {
 				)
 			)->get_status()
 		);
+	}
+
+	/**
+	 * Save the pattern through its route.
+	 *
+	 * @param array $params Body parameters.
+	 * @return WP_REST_Response
+	 */
+	private function save( array $params ) {
+		$request = new WP_REST_Request( 'PUT', '/pattern-builder/v1/patterns/pb-template-test/card' );
+		$request->set_body_params( $params );
+
+		return rest_get_server()->dispatch( $request );
+	}
+
+	/**
+	 * The pattern's markup with the heading's name changed.
+	 *
+	 * @return string Block markup.
+	 */
+	private function renamed() {
+		return str_replace( '"name":"Title"', '"name":"Headline"', self::CONTENT );
+	}
+
+	public function test_a_save_that_renames_an_override_a_page_fills_is_refused_with_the_places() {
+		$page = $this->page( 'Fills the title', '<!-- wp:pattern {"slug":"pb-template-test/card","content":{"Title":{"content":"Mine"}}} /-->' );
+		$file = $this->theme_dir . '/patterns/card.php';
+		$was  = file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+
+		$response = $this->save( array( 'content' => $this->renamed() ) );
+		$error    = $response->get_data();
+
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'pattern_builder_overrides_in_use', $error['code'] );
+		$this->assertStringContainsString( 'Title', $error['message'] );
+		$this->assertStringContainsString( 'save the pattern on its own', $error['message'] );
+		$this->assertSame( array( 'Title' ), $error['data']['removed'] );
+		$this->assertSame( array( 'Headline' ), $error['data']['added'] );
+		$this->assertSame(
+			array(
+				array(
+					'kind'     => 'post',
+					'id'       => $page,
+					'title'    => 'Fills the title',
+					'postType' => 'page',
+					'names'    => array( 'Title' ),
+				),
+			),
+			$error['data']['places']
+		);
+		$this->assertSame( $was, file_get_contents( $file ), 'Nothing was written.' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+	}
+
+	public function test_the_same_save_goes_ahead_once_it_says_it_was_confirmed() {
+		$this->page( 'Fills the title', '<!-- wp:pattern {"slug":"pb-template-test/card","content":{"Title":{"content":"Mine"}}} /-->' );
+
+		$response = $this->save(
+			array(
+				'content'            => $this->renamed(),
+				'confirmedOverrides' => true,
+			)
+		);
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertStringContainsString( '"name":"Headline"', file_get_contents( $this->theme_dir . '/patterns/card.php' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+	}
+
+	public function test_a_save_that_takes_nothing_from_anyone_is_not_asked_about() {
+		$this->page( 'Fills the price', '<!-- wp:pattern {"slug":"pb-template-test/card","content":{"Price":{"content":"£5"}}} /-->' );
+
+		// The name that goes is one nothing fills.
+		$this->assertSame( 200, $this->save( array( 'content' => $this->renamed() ) )->get_status() );
+		// The names stay, and something else changes.
+		$this->assertSame( 200, $this->save( array( 'description' => 'A card.' ) )->get_status() );
+		$this->assertSame( 200, $this->save( array( 'content' => str_replace( '<p>Price</p>', '<p>From £5</p>', $this->renamed() ) ) )->get_status() );
+	}
+
+	public function test_a_name_that_ends_at_its_namespace_is_refused_and_the_pattern_stays() {
+		$file = $this->theme_dir . '/patterns/card.php';
+
+		$response = $this->save( array( 'name' => 'pb-template-test/' ) );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'pattern_builder_invalid_name', $response->get_data()['code'] );
+		$this->assertFileExists( $file );
+		$this->assertFileDoesNotExist( $this->theme_dir . '/patterns/pb-template-test.php' );
+	}
+
+	public function test_a_viewport_width_is_taken_away_by_saving_none() {
+		$file = $this->theme_dir . '/patterns/card.php';
+
+		$this->assertSame( 200, $this->save( array( 'viewportWidth' => 1200 ) )->get_status() );
+		$this->assertStringContainsString( 'Viewport Width: 1200', file_get_contents( $file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+
+		// A save that does not mention it leaves it.
+		$this->assertSame( 200, $this->save( array( 'description' => 'A card.' ) )->get_status() );
+		$this->assertStringContainsString( 'Viewport Width: 1200', file_get_contents( $file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+
+		$request = new WP_REST_Request( 'PUT', '/pattern-builder/v1/patterns/pb-template-test/card' );
+		$request->set_header( 'Content-Type', 'application/json' );
+		$request->set_body( wp_json_encode( array( 'viewportWidth' => null ) ) );
+
+		$this->assertSame( 200, rest_get_server()->dispatch( $request )->get_status() );
+		$this->assertStringNotContainsString( 'Viewport Width', file_get_contents( $file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 	}
 }

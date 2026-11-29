@@ -7,11 +7,15 @@
 import { __ } from '@wordpress/i18n';
 import { BaseControl } from '@wordpress/components';
 import { store as coreStore } from '@wordpress/core-data';
-import { select, useSelect } from '@wordpress/data';
-import { store as blocksStore } from '@wordpress/blocks';
+import { useSelect } from '@wordpress/data';
 
 import { PatternCategoriesControl } from '../components/PatternCategoriesControl';
-import { TEMPLATE_TYPES } from '../components/patternKinds';
+import {
+	BlockTypesField,
+	StarterPostTypes,
+	StarterPostTypesField,
+	TemplateTypesField,
+} from '../components/PatternTokenFields';
 import { categoryLabel } from '../utils/themeCategories';
 import {
 	THEME_PATTERN,
@@ -74,7 +78,37 @@ const yesOrNo =
 			? __( 'Yes', 'pattern-builder' )
 			: __( 'No', 'pattern-builder' );
 
+/**
+ * A field's control out of one of the plugin's own, which takes a value and gives one back.
+ *
+ * @param {string}   id      The field, and the property of the record it edits.
+ * @param {Function} Control The control.
+ * @return {Function} What a form renders to edit the field.
+ */
+const editWith = ( id, Control ) =>
+	function Edit( { data, onChange } ) {
+		return (
+			<Control
+				value={ data[ id ] || [] }
+				onChange={ ( value ) => onChange( { [ id ]: value } ) }
+			/>
+		);
+	};
+
+/**
+ * Writes a text field that has been emptied as empty text, which is saved, where a form
+ * may hand back nothing at all, which is not.
+ *
+ * @param {string} id The field, and the property of the record it edits.
+ * @return {Function} What a form calls with the field's new value.
+ */
+const textOrEmpty =
+	( id ) =>
+	( { value } ) => ( { [ id ]: value ?? '' } );
+
 const fields = {
+	description: { setValue: textOrEmpty( 'description' ) },
+	additionalMetadata: { setValue: textOrEmpty( 'additionalMetadata' ) },
 	categories: {
 		Edit: CategoriesEdit,
 		render: CategoriesView,
@@ -89,28 +123,16 @@ const fields = {
 		render: yesOrNo( 'inserter' ),
 	},
 	postTypes: {
-		render: ( { item, field } ) =>
-			( item.postTypes || [] )
-				.map(
-					( slug ) =>
-						( field?.elements || [] ).find(
-							( element ) => element.value === slug
-						)?.label || slug
-				)
-				.join( ', ' ),
+		Edit: editWith( 'postTypes', StarterPostTypesField ),
+		render: ( { item } ) => <StarterPostTypes value={ item.postTypes } />,
 	},
-	blockTypes: {
-		getElements: async () =>
-			select( blocksStore )
-				.getBlockTypes()
-				.map( ( { name } ) => ( { value: name, label: name } ) ),
+	// An emptied width is sent as null, which takes the header away.
+	viewportWidth: {
+		setValue: ( { value } ) =>
+			editForSetting( {}, THEME_PATTERN, 'viewportWidth', value ),
 	},
-	templateTypes: {
-		elements: TEMPLATE_TYPES.map( ( { slug } ) => ( {
-			value: slug,
-			label: slug,
-		} ) ),
-	},
+	blockTypes: { Edit: editWith( 'blockTypes', BlockTypesField ) },
+	templateTypes: { Edit: editWith( 'templateTypes', TemplateTypesField ) },
 	'pattern-slug': {
 		getValue: ( { item } ) => readSetting( item, THEME_PATTERN, 'slug' ),
 		setValue: ( { item, value } ) =>

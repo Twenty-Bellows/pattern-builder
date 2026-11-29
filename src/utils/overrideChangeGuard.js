@@ -96,13 +96,17 @@ export function filledOverridesPath( postType, id, names ) {
  * Keeps the editor from reporting a save the person called off as one that failed.
  *
  * The editor raises its notice in the same turn the save is refused, so the notice is
- * taken down as it goes up rather than a moment later.
+ * taken down as it goes up rather than a moment later. An earlier save's notice has the
+ * same id and says it worked; only the one that says this save failed is taken down.
  */
 function withoutFailureNotice() {
 	const stop = subscribe( () => {
 		const raised = select( noticesStore )
 			.getNotices()
-			.some( ( notice ) => notice.id === SAVE_NOTICE );
+			.some(
+				( notice ) =>
+					notice.id === SAVE_NOTICE && notice.status === 'error'
+			);
 
 		if ( raised ) {
 			stop();
@@ -111,6 +115,28 @@ function withoutFailureNotice() {
 	}, noticesStore );
 
 	setTimeout( stop, 1000 );
+}
+
+/**
+ * Whether the person has agreed to the save that is about to be sent.
+ *
+ * The server refuses to store a theme pattern whose change takes a name away from places
+ * that fill it, whoever asks and by whatever path, unless the request says the person was
+ * shown those places. This is that word, good for one request.
+ */
+let confirmed = false;
+
+/**
+ * Takes the person's agreement for the request about to be sent, if they gave it.
+ *
+ * @return {boolean} Whether the request may say the change was confirmed.
+ */
+export function takeOverrideConfirmation() {
+	const was = confirmed;
+
+	confirmed = false;
+
+	return was;
 }
 
 /**
@@ -172,6 +198,12 @@ export async function guardOverrideChanges( edits, options ) {
 	}
 
 	if ( await ask( { removed, added, places } ) ) {
+		confirmed = postType === THEME_PATTERN;
+		// For the request this save sends, and no later one.
+		setTimeout( () => {
+			confirmed = false;
+		}, 2000 );
+
 		return edits;
 	}
 

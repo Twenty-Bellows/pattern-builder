@@ -37,3 +37,17 @@ body.pattern-builder-is-editing-theme-pattern .editor-post-trash {
 .pattern-builder-settings__status {
 	display: block;
 }
+
+// Before WordPress 7.2 the editor's summary of a post has nothing in it that is
+// true of a pattern kept as a file, and its Trash would delete the file. The
+// plugin's own screen puts it away; this does the same when a theme pattern is
+// opened inside another editor.
+body.pattern-builder-is-without-summary
+.editor-sidebar__panel > div > div:first-child:has(.editor-post-card-panel__title),
+body.pattern-builder-is-without-summary .editor-post-summary {
+	display: none;
+}
+
+.pattern-builder-bindings__name.is-invalid .components-base-control__help {
+	color: #cc1818;
+}

@@ -2880,25 +2880,15 @@ class Pattern_Builder_Abilities {
 	 * @return array|\WP_Error The places that will revert, or the refusal.
 	 */
 	private function slots_still_filled( $existing, $content, $input ) {
-		$before  = Pattern_Builder_Markup_Checks::slot_names( (string) $existing->content );
-		$after   = Pattern_Builder_Markup_Checks::slot_names( $content );
-		$removed = array_values( array_diff( $before, $after ) );
-		if ( ! $removed ) {
-			return array();
-		}
-
-		$usage  = Pattern_Builder_Usage::of( $existing, PHP_INT_MAX );
+		$lost   = Pattern_Builder_Usage::overrides_lost( $existing, $content );
 		$filled = array();
-		foreach ( $usage['places'] as $place ) {
-			$keys = empty( $place['fills'] ) ? array() : array_values( array_intersect( $place['fills'], $removed ) );
-			if ( $keys ) {
-				$filled[] = array(
-					'kind'  => $place['kind'],
-					'id'    => $place['id'],
-					'title' => $place['title'],
-					'keys'  => $keys,
-				);
-			}
+		foreach ( $lost['places'] as $place ) {
+			$filled[] = array(
+				'kind'  => $place['kind'],
+				'id'    => $place['id'],
+				'title' => $place['title'],
+				'keys'  => $place['keys'],
+			);
 		}
 		if ( ! $filled ) {
 			return array();
@@ -2920,7 +2910,7 @@ class Pattern_Builder_Abilities {
 			$where[] = sprintf( __( 'and %d more', 'pattern-builder' ), count( $filled ) - 5 );
 		}
 
-		$added   = array_values( array_diff( $after, $before ) );
+		$added   = $lost['added'];
 		$message = sprintf(
 			/* translators: 1: slot names, 2: the places that fill them. */
 			__( 'This change removes slots that other places still fill: %1$s. Each of these would go back to this pattern\'s own words, with no error anywhere: %2$s. Nothing was written. Keep the slot names, or change the keys where they are filled first, or list the slots in dropSlots to go ahead anyway.', 'pattern-builder' ),

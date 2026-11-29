@@ -489,31 +489,12 @@ class Pattern_Builder_API {
 	 * @return array[] Each place: `kind`, `id`, `title`, `names`, and `postType` for a post.
 	 */
 	public static function places_filling( Abstract_Pattern $pattern, array $names ): array {
-		if ( ! $names ) {
-			return array();
-		}
-
 		$filled = array();
 
-		foreach ( Pattern_Builder_Usage::of( $pattern, PHP_INT_MAX )['places'] as $place ) {
-			$fills = empty( $place['fills'] ) ? array() : array_values( array_intersect( $place['fills'], $names ) );
-
-			if ( ! $fills ) {
-				continue;
-			}
-
-			$found = array(
-				'kind'  => $place['kind'],
-				'id'    => $place['id'],
-				'title' => $place['title'],
-				'names' => $fills,
-			);
-
-			if ( isset( $place['postType'] ) ) {
-				$found['postType'] = $place['postType'];
-			}
-
-			$filled[] = $found;
+		foreach ( Pattern_Builder_Usage::filling( $pattern, $names ) as $place ) {
+			$place['names'] = $place['keys'];
+			unset( $place['keys'] );
+			$filled[] = $place;
 		}
 
 		return $filled;

@@ -35,6 +35,7 @@ import {
 import {
 	allowsOverrides,
 	namesOfOtherBlocks,
+	overrideNamesOfOtherBlocks,
 	suggestName,
 	withOverrides,
 	withoutOverrides,
@@ -43,6 +44,7 @@ import {
 	PATTERN_POST_TYPES,
 	THEME_PATTERN,
 	readSetting,
+	settingsAreInSidebar,
 } from '../utils/patternSettings';
 import { AttributeBindingRow } from './bindings/AttributeBindingRow';
 import {
@@ -61,6 +63,12 @@ const EDITING_PATTERN_CLASS = 'pattern-builder-is-editing-pattern';
  * The class the page carries while that pattern is a file in the theme.
  */
 const EDITING_THEME_PATTERN_CLASS = 'pattern-builder-is-editing-theme-pattern';
+
+/**
+ * The class the page carries while a theme pattern is edited on a WordPress whose summary
+ * of a post — its status, its dates, its Trash — is all about a row a file does not have.
+ */
+const WITHOUT_SUMMARY_CLASS = 'pattern-builder-is-without-summary';
 
 /**
  * The pattern being edited, as far as a block's settings need to know it.
@@ -107,7 +115,11 @@ function usePostTypeOptions() {
 	return useMemo(
 		() =>
 			( types || [] )
-				.filter( ( type ) => ( bindable || [] ).includes( type.slug ) )
+				.filter(
+					( type ) =>
+						type.slug !== 'attachment' &&
+						( bindable || [] ).includes( type.slug )
+				)
 				.map( ( type ) => ( {
 					label: type.labels?.singular_name || type.name || type.slug,
 					value: type.slug,
@@ -118,48 +130,70 @@ function usePostTypeOptions() {
 
 /**
  * The name of a block that allows overrides. The block keeps the last name it was given
- * while the field is empty, so a pattern is never saved with overrides stored under nothing.
+ * while the field holds one it cannot take — nothing, or the name of another block that
+ * allows overrides, with which it would share one place in every instance — so a pattern
+ * is never saved with overrides stored under nothing or under another block's name.
  *
  * @param {Object}   props          Component props.
  * @param {string}   props.name     The block's name.
- * @param {Function} props.onChange Called with a new name, never an empty one.
+ * @param {string[]} props.taken    The names of the pattern's other blocks that allow overrides.
+ * @param {Function} props.onChange Called with a new name the block can take.
  */
-function OverrideName( { name, onChange } ) {
+function OverrideName( { name, taken, onChange } ) {
 	const [ draft, setDraft ] = useState( name );
 
 	useEffect( () => {
-		setDraft( ( current ) => ( current.trim() ? name : current ) );
+		setDraft( ( current ) => {
+			const typed = current.trim();
+
+			if ( typed === name || ! typed || taken.includes( typed ) ) {
+				return current;
+			}
+
+			return name;
+		} );
+		// Only a name given from elsewhere — undo, or the suggestion — replaces what is typed.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [ name ] );
 
-	const isEmpty = ! draft.trim();
+	const wanted = draft.trim();
+	let problem = '';
+
+	if ( ! wanted ) {
+		problem = __(
+			'A block that allows overrides needs a name.',
+			'pattern-builder'
+		);
+	} else if ( taken.includes( wanted ) ) {
+		problem = __(
+			'Another block of this pattern has this name. Two blocks can’t share one.',
+			'pattern-builder'
+		);
+	}
 
 	return (
 		<TextControl
 			__next40pxDefaultSize
 			__nextHasNoMarginBottom
 			className={
-				isEmpty
-					? 'pattern-builder-bindings__name is-empty'
+				problem
+					? 'pattern-builder-bindings__name is-invalid'
 					: 'pattern-builder-bindings__name'
 			}
 			label={ __( 'Name', 'pattern-builder' ) }
 			help={
-				isEmpty
-					? __(
-							'A block that allows overrides needs a name.',
-							'pattern-builder'
-					  )
-					: __(
-							'Says what the block is for. Editors see it, and each instance’s content is stored under it.',
-							'pattern-builder'
-					  )
+				problem ||
+				__(
+					'Says what the block is for. Editors see it, and each instance’s content is stored under it.',
+					'pattern-builder'
+				)
 			}
 			value={ draft }
 			onChange={ ( value ) => {
 				setDraft( value );
 
-				if ( value.trim() ) {
-					onChange( value );
+				if ( value.trim() && ! taken.includes( value.trim() ) ) {
+					onChange( value.trim() );
 				}
 			} }
 			onBlur={ () => setDraft( name ) }
@@ -204,6 +238,11 @@ function PatternBlockPanel( {
 	const cannotOverride =
 		! isOn && blockName === 'core/image' && !! attributes?.href?.length;
 
+	// Overrides take the attributes nothing else is connected to, so a block with none
+	// left has nothing to allow.
+	const hasRoom = supported.some( ( attribute ) => ! rows[ attribute ] );
+	const taken = overrideNamesOfOtherBlocks( getBlocks(), clientId );
+
 	const write = ( next ) =>
 		updateBlockAttributes( clientId, {
 			metadata: Object.keys( next ).length > 0 ? next : undefined,
@@ -247,77 +286,87 @@ function PatternBlockPanel( {
 		);
 	};
 
-	return (
-		<InspectorControls>
-			<PanelBody
-				title={ blockType?.title || blockName }
-				className="pattern-builder-bindings"
-			>
-				<VStack spacing={ 4 }>
-					{ ( isSynced || isOn ) && (
-						<ToggleControl
-							__nextHasNoMarginBottom
-							label={ __( 'Allow overrides', 'pattern-builder' ) }
-							help={
-								cannotOverride
-									? __(
-											'Overrides currently don’t support image links. Remove the link first before enabling overrides.',
-											'pattern-builder'
-									  )
-									: __(
-											'Allow changes to this block throughout instances of this pattern.',
-											'pattern-builder'
-									  )
-							}
-							checked={ isOn }
-							disabled={ cannotOverride }
-							onChange={ toggle }
-						/>
-					) }
-					{ isOn && (
-						<OverrideName
-							name={ metadata?.name || '' }
-							onChange={ ( value ) =>
-								write( { ...metadata, name: value } )
-							}
-						/>
-					) }
-					<BaseControl
+	const panel = (
+		<PanelBody
+			title={ blockType?.title || blockName }
+			className="pattern-builder-bindings"
+		>
+			<VStack spacing={ 4 }>
+				{ ( ( isSynced && hasRoom ) || isOn ) && (
+					<ToggleControl
 						__nextHasNoMarginBottom
-						help={ __(
-							'Attributes connected to custom fields or other dynamic data.',
-							'pattern-builder'
-						) }
-					>
-						<BaseControl.VisualLabel>
-							{ __( 'Attributes', 'pattern-builder' ) }
-						</BaseControl.VisualLabel>
-						<div className="pattern-builder-bindings__rows">
-							{ supported.map( ( attribute ) => (
-								<AttributeBindingRow
-									key={ attribute }
-									attribute={ attribute }
-									type={ getAttributeType(
-										blockType,
-										attribute
-									) }
-									binding={ rows[ attribute ] }
-									sources={ sources }
-									canOverride={ isOn }
-									overridesLabel={ overridesLabel }
-									postType={ postType }
-									postTypes={ postTypes }
-									onPostType={ setPostType }
-									onChange={ ( binding ) =>
-										changeRow( attribute, binding )
-									}
-								/>
-							) ) }
-						</div>
-					</BaseControl>
-				</VStack>
-			</PanelBody>
-		</InspectorControls>
+						label={ __( 'Allow overrides', 'pattern-builder' ) }
+						help={
+							cannotOverride
+								? __(
+										'Overrides currently don’t support image links. Remove the link first before enabling overrides.',
+										'pattern-builder'
+								  )
+								: __(
+										'Allow changes to this block throughout instances of this pattern.',
+										'pattern-builder'
+								  )
+						}
+						checked={ isOn }
+						disabled={ cannotOverride }
+						onChange={ toggle }
+					/>
+				) }
+				{ isOn && (
+					<OverrideName
+						name={ metadata?.name || '' }
+						taken={ taken }
+						onChange={ ( value ) =>
+							write( { ...metadata, name: value } )
+						}
+					/>
+				) }
+				<BaseControl
+					__nextHasNoMarginBottom
+					help={ __(
+						'Attributes connected to custom fields or other dynamic data.',
+						'pattern-builder'
+					) }
+				>
+					<BaseControl.VisualLabel>
+						{ __( 'Attributes', 'pattern-builder' ) }
+					</BaseControl.VisualLabel>
+					<div className="pattern-builder-bindings__rows">
+						{ supported.map( ( attribute ) => (
+							<AttributeBindingRow
+								key={ attribute }
+								attribute={ attribute }
+								type={ getAttributeType(
+									blockType,
+									attribute
+								) }
+								binding={ rows[ attribute ] }
+								sources={ sources }
+								canOverride={ isOn }
+								overridesLabel={ overridesLabel }
+								postType={ postType }
+								postTypes={ postTypes }
+								onPostType={ setPostType }
+								onChange={ ( binding ) =>
+									changeRow( attribute, binding )
+								}
+							/>
+						) ) }
+					</div>
+				</BaseControl>
+			</VStack>
+		</PanelBody>
+	);
+
+	// WordPress 7.2 opens some blocks, an image among them, on a Content tab of their own
+	// and keeps the panels of this group on another, so the panel is on both.
+	return (
+		<>
+			<InspectorControls>{ panel }</InspectorControls>
+			{ settingsAreInSidebar() && (
+				<InspectorControls group="content">{ panel }</InspectorControls>
+			) }
+		</>
 	);
 }
 
@@ -402,11 +451,16 @@ export function PatternEditingMarker() {
 			EDITING_THEME_PATTERN_CLASS,
 			postType === THEME_PATTERN
 		);
+		classList.toggle(
+			WITHOUT_SUMMARY_CLASS,
+			postType === THEME_PATTERN && ! settingsAreInSidebar()
+		);
 
 		return () =>
 			classList.remove(
 				EDITING_PATTERN_CLASS,
-				EDITING_THEME_PATTERN_CLASS
+				EDITING_THEME_PATTERN_CLASS,
+				WITHOUT_SUMMARY_CLASS
 			);
 	}, [ postType ] );
 

@@ -429,16 +429,6 @@ class Pattern_Builder_Site_Editor {
 	 * @return array[] The field definitions.
 	 */
 	public static function pattern_settings_fields(): array {
-		$post_types = array();
-		foreach ( get_post_types( array( 'show_in_rest' => true ), 'objects' ) as $post_type ) {
-			if ( is_post_type_viewable( $post_type ) ) {
-				$post_types[] = array(
-					'value' => $post_type->name,
-					'label' => $post_type->labels->singular_name,
-				);
-			}
-		}
-
 		$unlisted = array(
 			'enableSorting' => false,
 			'enableHiding'  => false,
@@ -485,7 +475,6 @@ class Pattern_Builder_Site_Editor {
 				'type'        => 'array',
 				'label'       => __( 'Starter pattern for', 'pattern-builder' ),
 				'placeholder' => __( 'Nothing', 'pattern-builder' ),
-				'elements'    => $post_types,
 			),
 			array(
 				'id'    => 'keywords',

@@ -31,7 +31,12 @@ import {
 } from './PatternPhpNotice';
 import { useThemeWriteSaveLock } from './ThemeWriteNotice';
 import { describeOrigin } from '../utils/origin';
-import { PATTERN_POST_TYPES, THEME_PATTERN } from '../utils/patternSettings';
+import {
+	PATTERN_POST_TYPES,
+	THEME_PATTERN,
+	isOwnEditorScreen,
+	settingsAreInSidebar,
+} from '../utils/patternSettings';
 
 /**
  * What the editor of a pattern gets from the plugin, whichever kind of pattern it is: a
@@ -229,18 +234,19 @@ function PatternCloud( { patternPost, postType } ) {
 const preferencesStore = 'core/preferences';
 
 /**
- * The settings of a site pattern that WordPress 7.2 shows in the editor's own settings
- * sidebar, and the plugin's panel therefore leaves out there.
- */
-const SHOWN_BY_THE_EDITOR = [ 'title', 'description' ];
-
-/**
- * Whether the editor shows a pattern's settings as fields of its own settings sidebar.
+ * The settings of a site pattern that WordPress shows itself, and the plugin's panel
+ * therefore leaves out: its name and description in 7.2's settings sidebar, and its
+ * description in the card of an earlier WordPress's own editor, which the plugin's own
+ * screen puts away.
  *
- * @return {boolean} Whether this WordPress does, as the server said when it printed the page.
+ * @return {string[]} The settings to leave out.
  */
-export function settingsAreInSidebar() {
-	return !! window.patternBuilderSettings?.settingsInSidebar;
+function shownByTheEditor() {
+	if ( settingsAreInSidebar() ) {
+		return [ 'title', 'description' ];
+	}
+
+	return isOwnEditorScreen() ? [] : [ 'description' ];
 }
 
 /**
@@ -344,7 +350,9 @@ export const PatternBuilderPanel = ( { patternPost, record, postType } ) => {
 				<PatternSettingsPanel
 					record={ record }
 					postType={ postType }
-					omit={ inSidebar ? SHOWN_BY_THE_EDITOR : [] }
+					omit={
+						postType === THEME_PATTERN ? [] : shownByTheEditor()
+					}
 				/>
 				<PatternActionsMenu
 					patternPost={ patternPost }

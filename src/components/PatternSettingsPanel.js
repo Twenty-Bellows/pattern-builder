@@ -12,49 +12,25 @@ import {
 	// eslint-disable-next-line @wordpress/no-unsafe-wp-apis
 	__experimentalVStack as VStack,
 } from '@wordpress/components';
-import { useId, useMemo, useState } from '@wordpress/element';
-import { useDispatch, useSelect } from '@wordpress/data';
-import { store as blocksStore } from '@wordpress/blocks';
+import { useId, useState } from '@wordpress/element';
+import { useDispatch } from '@wordpress/data';
 import { store as coreStore } from '@wordpress/core-data';
 import { chevronDown, chevronUp } from '@wordpress/icons';
 
 import { PatternCategoriesControl } from './PatternCategoriesControl';
-import { TEMPLATE_TYPES } from './patternKinds';
+import {
+	BlockTypesField,
+	StarterPostTypesField,
+	TemplateTypesField,
+} from './PatternTokenFields';
 import { describeOrigin } from '../utils/origin';
 import {
 	THEME_PATTERN,
 	editForSetting,
 	hasSetting,
-	postTypeLabel,
-	postTypesFromTokens,
 	readSetting,
 } from '../utils/patternSettings';
 import './PatternSettingsPanel.scss';
-
-const ALL_TEMPLATE_TYPES = TEMPLATE_TYPES.map( ( type ) => type.slug );
-
-/**
- * The post types a pattern can be a starter pattern for: the ones a person writes in.
- *
- * @return {Array<{slug: string, label: string}>} The post types.
- */
-function useStarterPostTypes() {
-	const types = useSelect(
-		( select ) => select( coreStore ).getPostTypes( { per_page: -1 } ),
-		[]
-	);
-
-	return useMemo(
-		() =>
-			( types || [] )
-				.filter( ( type ) => type.viewable )
-				.map( ( type ) => ( {
-					slug: type.slug,
-					label: type.labels?.singular_name || type.name || type.slug,
-				} ) ),
-		[ types ]
-	);
-}
 
 /**
  * The settings folded away under the main ones.
@@ -110,17 +86,6 @@ export const PatternSettingsPanel = ( { record, postType, omit = [] } ) => {
 			editForSetting( record, postType, key, value )
 		);
 
-	const starterPostTypes = useStarterPostTypes();
-	const allBlockTypes = useSelect(
-		( select ) =>
-			isThemePattern
-				? select( blocksStore )
-						.getBlockTypes()
-						.map( ( blockType ) => blockType.name )
-				: [],
-		[ isThemePattern ]
-	);
-
 	return (
 		<VStack spacing={ 4 } className="pattern-builder-settings">
 			{ has( 'title' ) && (
@@ -174,32 +139,9 @@ export const PatternSettingsPanel = ( { record, postType, omit = [] } ) => {
 				/>
 			) }
 			{ has( 'postTypes' ) && (
-				<FormTokenField
-					__experimentalShowHowTo={ false }
-					__experimentalExpandOnFocus
-					__next40pxDefaultSize
-					__nextHasNoMarginBottom
-					label={ __( 'Starter pattern for', 'pattern-builder' ) }
-					placeholder={
-						read( 'postTypes' ).length
-							? undefined
-							: __( 'Nothing', 'pattern-builder' )
-					}
+				<StarterPostTypesField
 					value={ read( 'postTypes' ) }
-					suggestions={ starterPostTypes
-						.filter(
-							( type ) =>
-								! read( 'postTypes' ).includes( type.slug )
-						)
-						.map( ( type ) => type.label ) }
-					displayTransform={ ( token ) =>
-						postTypeLabel( token, starterPostTypes )
-					}
-					onChange={ ( tokens ) =>
-						change( 'postTypes' )(
-							postTypesFromTokens( tokens, starterPostTypes )
-						)
-					}
+					onChange={ change( 'postTypes' ) }
 				/>
 			) }
 
@@ -229,26 +171,14 @@ export const PatternSettingsPanel = ( { record, postType, omit = [] } ) => {
 					/>
 				) }
 				{ has( 'blockTypes' ) && (
-					<FormTokenField
-						__experimentalShowHowTo={ false }
-						__next40pxDefaultSize
-						__nextHasNoMarginBottom
-						label={ __( 'Block Types', 'pattern-builder' ) }
+					<BlockTypesField
 						value={ read( 'blockTypes' ) }
-						suggestions={ allBlockTypes }
-						tokenizeOnBlur
 						onChange={ change( 'blockTypes' ) }
 					/>
 				) }
 				{ has( 'templateTypes' ) && (
-					<FormTokenField
-						__experimentalShowHowTo={ false }
-						__next40pxDefaultSize
-						__nextHasNoMarginBottom
-						label={ __( 'Template Types', 'pattern-builder' ) }
+					<TemplateTypesField
 						value={ read( 'templateTypes' ) }
-						suggestions={ ALL_TEMPLATE_TYPES }
-						tokenizeOnBlur
 						onChange={ change( 'templateTypes' ) }
 					/>
 				) }

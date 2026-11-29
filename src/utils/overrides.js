@@ -203,3 +203,22 @@ export function namesOfOtherBlocks( blocks, clientId ) {
 		)
 		.map( ( block ) => String( block.attributes.metadata.name ) );
 }
+
+/**
+ * The names under which the other blocks of a pattern allow overrides: the ones a block
+ * cannot take without sharing one place in every instance.
+ *
+ * @param {Object[]} blocks   The pattern's blocks.
+ * @param {string}   clientId The block to leave out.
+ * @return {string[]} The names.
+ */
+export function overrideNamesOfOtherBlocks( blocks, clientId ) {
+	return flatten( blocks )
+		.filter(
+			( block ) =>
+				block.clientId !== clientId &&
+				!! block.attributes?.metadata?.name &&
+				allowsOverrides( block.attributes.metadata.bindings )
+		)
+		.map( ( block ) => String( block.attributes.metadata.name ) );
+}

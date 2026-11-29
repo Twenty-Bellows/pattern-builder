@@ -312,3 +312,23 @@ export function postTypeLabel( slug, postTypes ) {
 		slug
 	);
 }
+
+/**
+ * Whether the editor shows a theme pattern's settings as fields of its own settings
+ * sidebar, which WordPress 7.2 is the first to do.
+ *
+ * @return {boolean} Whether this WordPress does, as the server said when it printed the page.
+ */
+export function settingsAreInSidebar() {
+	return !! window.patternBuilderSettings?.settingsInSidebar;
+}
+
+/**
+ * Whether this is the plugin's own editing screen, rather than a pattern opened in one of
+ * WordPress's editors.
+ *
+ * @return {boolean} Whether the page is Appearance → Pattern Builder in its edit mode.
+ */
+export function isOwnEditorScreen() {
+	return !! window.patternBuilderAdmin?.pattern;
+}

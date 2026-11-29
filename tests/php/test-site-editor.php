@@ -746,14 +746,9 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$this->assertSame( 'Nothing', $fields['postTypes']['placeholder'] );
 		$this->assertSame( 'toggle', $fields['synced']['Edit'] );
 		$this->assertSame( 'toggle', $fields['inserter']['Edit'] );
-		$this->assertContains(
-			array(
-				'value' => 'page',
-				'label' => 'Page',
-			),
-			$fields['postTypes']['elements']
-		);
-		$this->assertNotContains( 'pb_pattern', array_column( $fields['postTypes']['elements'], 'value' ), 'Only a post type a person writes in.' );
+		// What it offers is the module's to say, so that anything may also be typed.
+		$this->assertArrayNotHasKey( 'elements', $fields['postTypes'] );
+		$this->assertArrayNotHasKey( 'elements', $fields['blockTypes'] );
 
 		$modules = array_column( wp_get_registered_entity_field_modules( 'postType', 'pb_pattern' ), 'fields', 'id' );
 

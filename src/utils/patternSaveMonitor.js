@@ -12,6 +12,7 @@ import {
 	getLocalizePatternsSetting,
 	getImportImagesSetting,
 } from './localStorage';
+import { takeOverrideConfirmation } from './overrideChangeGuard';
 import { savedWithoutMessage } from './createThemePattern';
 
 /**
@@ -157,6 +158,10 @@ export const PatternSaveMonitor = () => {
 
 				if ( ! getImportImagesSetting() ) {
 					params.push( 'patternBuilderImportImages=false' );
+				}
+
+				if ( options.method === 'PUT' && takeOverrideConfirmation() ) {
+					params.push( 'confirmedOverrides=true' );
 				}
 
 				if ( params.length > 0 ) {
