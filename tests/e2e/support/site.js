@@ -120,6 +120,17 @@ class Site {
 	}
 
 	/**
+	 * Has the site carry a pattern a plugin registered, `e2e-plugin/banner`,
+	 * titled Plugin Banner, from the next request until the next reset.
+	 */
+	async registerPluginPattern() {
+		await this.requestUtils.rest( {
+			method: 'POST',
+			path: `${ HELPER }/plugin-pattern`,
+		} );
+	}
+
+	/**
 	 * Reads a file of the active theme, as it is on the site's disk now.
 	 *
 	 * @param {string} path Path inside the theme, such as `patterns/hero.php`.
