@@ -4,9 +4,15 @@
  */
 
 import apiFetch from '@wordpress/api-fetch';
-import { parse } from '@wordpress/blocks';
+import { parse, serialize } from '@wordpress/blocks';
 import { store as coreStore } from '@wordpress/core-data';
-import { dispatch, select, subscribe, useSelect } from '@wordpress/data';
+import {
+	dispatch,
+	resolveSelect,
+	select,
+	subscribe,
+	useSelect,
+} from '@wordpress/data';
 import {
 	// eslint-disable-next-line @wordpress/no-unsafe-wp-apis
 	__experimentalConfirmDialog as ConfirmDialog,
@@ -17,7 +23,11 @@ import { store as noticesStore } from '@wordpress/notices';
 import { addQueryArgs } from '@wordpress/url';
 
 import {
+	EDITOR_FIELD,
+	READ_PARAM,
 	TEMPLATE_POST_TYPES,
+	WITNESSES_PARAM,
+	candidatePatterns,
 	canResetTemplate,
 	canSaveToTheme,
 	customizedMessage,
@@ -26,7 +36,9 @@ import {
 	isTemplateSaveRequest,
 	refusalMessage,
 	savedToThemeMessage,
+	templateOfRequest,
 	themeSaveOf,
+	witnessesOf,
 } from '../utils/saveToTheme';
 
 /**
@@ -270,36 +282,120 @@ function reportRefusals() {
 /**
  * How long a template's save waits for the menus saved with it.
  */
-const MENU_WAIT = 10000;
+const MENU_WAIT = 20000;
 
 /**
- * Resolves once no menu is being saved.
+ * Resolves once the menus saved with a template are saved, and fails the template's save
+ * when one of them was not.
  *
  * A menu named by a Navigation block is written into the template's file, from the menu as
  * the site holds it. One Save sends the template and the menu at the same moment, and a
- * template that arrived first would be written with the menu as it was before.
+ * template that arrived first, or went on after a menu that failed, would be written with
+ * the menu as it was before.
  *
- * @return {Promise<void>} Settles when the menus are saved, or after ten seconds.
+ * @return {Promise<void>} Settles when the menus are saved.
  */
 function menusSaved() {
-	const savingMenu = () =>
+	const waited = new Map();
+	const savingMenus = () =>
 		(
 			select( coreStore ).__experimentalGetEntitiesBeingSaved?.() ?? []
-		).some( ( { name } ) => name === 'wp_navigation' );
+		).filter( ( { name } ) => name === 'wp_navigation' );
+	const refusal = ( message ) => ( {
+		code: 'pattern_builder_menu_not_saved',
+		message,
+		data: { status: 409 },
+	} );
 
-	return new Promise( ( resolve ) => {
+	return new Promise( ( resolve, reject ) => {
 		const started = Date.now();
 		const check = () => {
-			if ( ! savingMenu() || Date.now() - started > MENU_WAIT ) {
-				resolve();
-			} else {
+			const menus = savingMenus();
+			menus.forEach( ( menu ) => waited.set( menu.key, menu ) );
+
+			if ( menus.length && Date.now() - started > MENU_WAIT ) {
+				reject(
+					refusal(
+						__(
+							'The template was not saved, because a menu saved with it had not finished saving, and its file would have been written with the menu as it was. Save again.',
+							'pattern-builder'
+						)
+					)
+				);
+			} else if ( menus.length ) {
 				setTimeout( check, 50 );
+			} else if (
+				[ ...waited.values() ].some( ( { kind, name, key } ) =>
+					select( coreStore ).getLastEntitySaveError(
+						kind,
+						name,
+						key
+					)
+				)
+			) {
+				reject(
+					refusal(
+						__(
+							'The template was not saved, because a menu saved with it could not be saved, and its file would have been written with the menu as it was. Save again.',
+							'pattern-builder'
+						)
+					)
+				);
+			} else {
+				resolve();
 			}
 		};
 
 		// After the turn in which the editor starts every save of this Save.
 		setTimeout( check, 0 );
 	} );
+}
+
+/**
+ * A template's save request with what the server compares the saved blocks against: the
+ * editor's own writing of each pattern the template may hold a copy of, and when the
+ * template was read.
+ *
+ * @param {Object} options The options `apiFetch` was called with.
+ * @return {Promise<Object>} The options to send.
+ */
+async function withEvidence( options ) {
+	const template = templateOfRequest( options );
+	const record = template
+		? select( coreStore ).getEntityRecord(
+				'postType',
+				template.postType,
+				template.id
+		  )
+		: undefined;
+	const content =
+		typeof options.data?.content === 'string'
+			? options.data.content
+			: record?.content?.raw ?? '';
+	const slugs = candidatePatterns( record, content );
+
+	if ( ! options.data || slugs.length === 0 ) {
+		return options;
+	}
+
+	let patterns = [];
+	try {
+		patterns = await resolveSelect( coreStore ).getBlockPatterns();
+	} catch {}
+
+	return {
+		...options,
+		data: {
+			...options.data,
+			[ WITNESSES_PARAM ]: witnessesOf(
+				slugs,
+				patterns,
+				parse,
+				serialize
+			),
+			[ READ_PARAM ]: record?.[ EDITOR_FIELD ]?.read,
+		},
+	};
 }
 
 /**
@@ -328,7 +424,8 @@ export function installSaveToThemeMonitor() {
 		}
 
 		return menusSaved()
-			.then( () => next( options ) )
+			.then( () => withEvidence( options ) )
+			.then( ( evidenced ) => next( evidenced ) )
 			.then( ( body ) => {
 				dropPreloadedLists();
 
