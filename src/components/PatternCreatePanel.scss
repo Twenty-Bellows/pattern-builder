@@ -1,12 +1,8 @@
-// The Create Pattern panel: kinds of pattern, and the chosen kind's
-// description, its fields and the create button. The editor sidebar shows the
-// two one after the other (`.is-stacked`); side by side is the layout without.
+// The Create Pattern panel of the editor sidebar: the kinds of pattern on one
+// screen, and on the next the chosen kind's description, its fields and the
+// create button.
 
 .pattern-builder-create {
-	display: flex;
-	align-items: stretch;
-	min-height: 440px;
-	color: #1e1e1e;
 
 	// ---- The kinds. ----
 
@@ -14,21 +10,9 @@
 		display: flex;
 		flex-direction: column;
 		gap: 16px;
-		flex: 0 0 232px;
-		overflow-y: auto;
-		padding: 16px 12px;
-		background: #f8f8f8;
-		border-right: 1px solid #e0e0e0;
-
-		// In the editor sidebar the list is a screen of its own, so it has
-		// no pane to be the side of.
-		&.is-stacked {
-			flex: 1;
-			overflow: visible;
-			padding: 8px 0 0;
-			background: transparent;
-			border-right: 0;
-		}
+		flex: 1;
+		padding: 8px 0 0;
+		color: #1e1e1e;
 	}
 
 	&__group {
@@ -70,11 +54,6 @@
 			outline-offset: -2px;
 		}
 
-		&.is-selected {
-			background: #1e1e1e;
-			color: #fff;
-		}
-
 		svg {
 			flex: 0 0 auto;
 			fill: currentcolor;
@@ -107,19 +86,18 @@
 		flex-direction: column;
 		flex: 1;
 		min-width: 0;
+		color: #1e1e1e;
 	}
 
 	// A column, so a field that wants the leftover room (the block picker)
-	// can take it and scroll inside itself, instead of pushing the whole
-	// pane into a scroll of its own.
+	// can take it.
 	&__body {
 		display: flex;
 		flex-direction: column;
 		gap: 24px;
 		flex: 1;
 		min-height: 0;
-		overflow-y: auto;
-		padding: 24px;
+		padding: 8px 0 0;
 	}
 
 	&__intro {
@@ -142,13 +120,6 @@
 		gap: 8px;
 	}
 
-	&__title {
-		margin: 0;
-		font-size: 18px;
-		font-weight: 600;
-		line-height: 1.3;
-	}
-
 	&__description {
 		margin: 0;
 		font-size: 13px;
@@ -166,46 +137,25 @@
 
 	&__checkboxes {
 		display: grid;
-		// Narrow enough that the sixteen template types come out four
-		// across in the modal, and two across in the editor sidebar.
+		// Narrow enough that the template types come out two across.
 		grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
 		gap: 8px 16px;
 	}
 
 	&__footer {
 		display: flex;
-		align-items: center;
-		justify-content: flex-end;
-		gap: 16px;
-		padding: 16px 24px;
-		border-top: 1px solid #e0e0e0;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 12px;
+		padding: 16px 0 0;
 
 		.components-notice {
-			flex: 1;
 			margin: 0;
 			min-width: 0;
 		}
-	}
 
-	// The form as the editor sidebar shows it: a screen of its own, so the
-	// pane's edges and its own scrolling both come off.
-	&__detail.is-stacked {
-
-		.pattern-builder-create__body {
-			overflow: visible;
-			padding: 8px 0 0;
-		}
-
-		.pattern-builder-create__footer {
-			flex-direction: column;
-			align-items: stretch;
-			gap: 12px;
-			padding: 16px 0 0;
-			border-top: 0;
-
-			.components-button {
-				justify-content: center;
-			}
+		.components-button {
+			justify-content: center;
 		}
 	}
 }

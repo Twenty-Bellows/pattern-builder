@@ -41,8 +41,8 @@ class Pattern_Builder_Editor {
 						'adminEditorUrl' => admin_url( 'themes.php?page=pattern-builder' ),
 						'themeWrite'     => Pattern_Builder_Security::theme_write_status(),
 						'canEditTheme'   => current_user_can( 'edit_theme_options' ),
-						// Since 7.2 a lone block made into an unsynced pattern is marked as that pattern's.
-						'marksUnsynced'  => function_exists( 'wp_register_entity_actions' ),
+						// Since 6.9 core marks a lone block made into an unsynced pattern as that pattern's.
+						'marksUnsynced'  => version_compare( Pattern_Builder_Cloud_Porter::wordpress_version(), '6.9', '>=' ),
 					)
 				)
 			),

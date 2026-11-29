@@ -3,7 +3,7 @@
  */
 import { __, _x } from '@wordpress/i18n';
 import apiFetch from '@wordpress/api-fetch';
-import { useState } from '@wordpress/element';
+import { useRef, useState } from '@wordpress/element';
 import {
 	Button,
 	Modal,
@@ -46,13 +46,17 @@ export function CreateThemePatternModal( { content, onCreated, onClose } ) {
 	const problem = themeWriteProblem();
 	const canAdd = canAddThemePattern( { title, isSaving, problem } );
 
+	// State is a render behind a second Enter; a ref is not.
+	const isSending = useRef( false );
+
 	const create = async ( event ) => {
 		event.preventDefault();
 
-		if ( ! canAdd ) {
+		if ( ! canAdd || isSending.current ) {
 			return;
 		}
 
+		isSending.current = true;
 		setIsSaving( true );
 		setError( '' );
 
@@ -68,6 +72,7 @@ export function CreateThemePatternModal( { content, onCreated, onClose } ) {
 
 			await onCreated( pattern );
 		} catch ( createError ) {
+			isSending.current = false;
 			setIsSaving( false );
 			setError(
 				createError?.message ||

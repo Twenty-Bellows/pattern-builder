@@ -82,9 +82,9 @@ function CreateThemePatternMenuItem( { clientIds, onClose } ) {
 
 			return canCreateThemePatternFrom( getBlocks( clientIds ) ?? [], {
 				editTheme: !! window.patternBuilderSettings?.canEditTheme,
-				// Asked of the block WordPress asks its own "Create pattern" about.
+				// The block the selection would become.
 				insertPattern: canInsertBlockType(
-					'core/block',
+					'core/pattern',
 					getBlockRootClientId( first )
 				),
 				remove: canRemoveBlocks( clientIds ),

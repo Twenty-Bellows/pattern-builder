@@ -18,6 +18,7 @@ import {
 	downloadPatternJson,
 	downloadPatternMarkup,
 } from '../utils/patternExport';
+import { warnOfWhatWasRemoved } from '../utils/createThemePattern';
 
 /**
  * The browse screen's details sidebar for a pattern a plugin registered. There is no entity
@@ -89,6 +90,8 @@ export const PluginPatternDetailsPanel = ( { pattern, onEdit, onCopied } ) => {
 						{ type: 'snackbar', actions: edit }
 					);
 				}
+
+				warnOfWhatWasRemoved( created, { type: 'snackbar' } );
 
 				if ( ( created.unresolved || [] ).length ) {
 					createErrorNotice(

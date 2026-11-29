@@ -3,6 +3,8 @@
  */
 
 import { __, sprintf } from '@wordpress/i18n';
+import { dispatch } from '@wordpress/data';
+import { store as noticesStore } from '@wordpress/notices';
 
 /**
  * The request that creates a theme pattern from the dialog's two fields.
@@ -193,13 +195,55 @@ export function removedMessage( pattern ) {
 
 	const lead = pattern.synced
 		? __(
-				'The pattern was saved without what these blocks took from this site’s database, so it can look different now. Undo puts the blocks back.',
+				'The pattern was saved without what these blocks took from this site, so it can look different now. Undo puts the blocks back.',
 				'pattern-builder'
 		  )
 		: __(
-				'The pattern was saved without what these blocks took from this site’s database, so it can look different from the blocks here.',
+				'The pattern was saved without what these blocks took from this site, so it can look different from the blocks here.',
 				'pattern-builder'
 		  );
 
 	return [ lead, ...messages ].join( ' ' );
+}
+
+/**
+ * What to say after any other write into the theme that took out something the pattern
+ * showed, or left something pointing at this site: a save in the pattern's editor, a
+ * duplicate, a copy of a plugin's pattern, a cloud install.
+ *
+ * @param {Object} result What the server answered, with its `removed` report.
+ * @return {string} The warning, or '' when there is nothing to say.
+ */
+export function savedWithoutMessage( result ) {
+	const messages = result?.removed?.messages ?? [];
+
+	if ( ! messages.length ) {
+		return '';
+	}
+
+	return [
+		__(
+			'The pattern is in the theme without what its blocks took from this site, so it can look different there.',
+			'pattern-builder'
+		),
+		...messages,
+	].join( ' ' );
+}
+
+/**
+ * Shows savedWithoutMessage() as a warning, when there is one.
+ *
+ * @param {Object} result  What the server answered.
+ * @param {Object} options Options for the notice: `type: 'snackbar'` on a screen that has
+ *                         nowhere else to show one.
+ */
+export function warnOfWhatWasRemoved( result, options = {} ) {
+	const message = savedWithoutMessage( result );
+
+	if ( message ) {
+		dispatch( noticesStore ).createWarningNotice( message, {
+			id: 'pattern-builder-removed',
+			...options,
+		} );
+	}
 }

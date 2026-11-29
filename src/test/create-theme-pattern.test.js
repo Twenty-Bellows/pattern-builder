@@ -10,6 +10,7 @@ import {
 	placeThemePattern,
 	rememberSyncedSlug,
 	removedMessage,
+	savedWithoutMessage,
 } from '../utils/createThemePattern';
 
 const everything = {
@@ -312,10 +313,24 @@ describe( 'what is said afterwards', () => {
 		const removed = { messages: [ 'A Navigation block lost its menu.' ] };
 
 		expect( removedMessage( { synced: true, removed } ) ).toBe(
-			'The pattern was saved without what these blocks took from this site’s database, so it can look different now. Undo puts the blocks back. A Navigation block lost its menu.'
+			'The pattern was saved without what these blocks took from this site, so it can look different now. Undo puts the blocks back. A Navigation block lost its menu.'
 		);
 		expect( removedMessage( { synced: false, removed } ) ).toBe(
-			'The pattern was saved without what these blocks took from this site’s database, so it can look different from the blocks here. A Navigation block lost its menu.'
+			'The pattern was saved without what these blocks took from this site, so it can look different from the blocks here. A Navigation block lost its menu.'
+		);
+	} );
+
+	it( 'says the same of any other write into the theme', () => {
+		expect( savedWithoutMessage( {} ) ).toBe( '' );
+		expect( savedWithoutMessage( { removed: { messages: [] } } ) ).toBe(
+			''
+		);
+		expect(
+			savedWithoutMessage( {
+				removed: { messages: [ 'One address still points here.' ] },
+			} )
+		).toBe(
+			'The pattern is in the theme without what its blocks took from this site, so it can look different there. One address still points here.'
 		);
 	} );
 } );

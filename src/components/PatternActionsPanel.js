@@ -22,6 +22,7 @@ import {
 	instancesPath,
 } from '../utils/patternDeletion';
 import { PatternDeleteDialog } from './PatternDeleteDialog';
+import { warnOfWhatWasRemoved } from '../utils/createThemePattern';
 
 /**
  * Whole-pattern actions: duplicate, delete, and the two exports.
@@ -81,6 +82,7 @@ export const PatternActionsPanel = ( { patternPost, postType, onChanged } ) => {
 					__( 'Pattern duplicated.', 'pattern-builder' ),
 					{ type: 'snackbar' }
 				);
+				warnOfWhatWasRemoved( created, { type: 'snackbar' } );
 				if ( onChanged ) {
 					onChanged();
 				}
