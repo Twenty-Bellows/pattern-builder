@@ -1,16 +1,42 @@
 const defaultConfig = require( '@wordpress/scripts/config/webpack.config' );
 const { CleanWebpackPlugin } = require( 'clean-webpack-plugin' );
+const DependencyExtractionWebpackPlugin = require( '@wordpress/dependency-extraction-webpack-plugin' );
+const ScriptModuleExternalsPlugin = require( './scripts/script-module-externals-plugin' );
 
-defaultConfig[ 0 ] = {
-	...defaultConfig[ 0 ],
-	plugins: [ ...defaultConfig[ 0 ].plugins, new CleanWebpackPlugin() ],
-	...{
+// `--experimental-modules` makes the default an array: classic scripts, then script modules.
+const [ scriptConfig, moduleConfig ] = defaultConfig;
+
+module.exports = [
+	{
+		...scriptConfig,
+		name: 'scripts',
+		plugins: [ ...scriptConfig.plugins, new CleanWebpackPlugin() ],
 		entry: {
 			PatternBuilder_EditorTools: './src/PatternBuilder_EditorTools.js',
 			PatternBuilder_Runtime: './src/PatternBuilder_Runtime.js',
 			PatternBuilder_Admin: './src/PatternBuilder_Admin.js',
 		},
 	},
-};
-
-module.exports = defaultConfig;
+	{
+		...moduleConfig,
+		name: 'modules',
+		// The scripts build empties `build/` before it emits, so the modules wait for it.
+		dependencies: [ 'scripts' ],
+		entry: {
+			'site-editor/pattern-actions':
+				'./src/site-editor/pattern-actions.js',
+		},
+		optimization: {
+			...moduleConfig.optimization,
+			// `--hot` asks for a shared runtime chunk, which an imported module cannot have.
+			runtimeChunk: false,
+		},
+		plugins: [
+			...moduleConfig.plugins.filter(
+				( plugin ) =>
+					! ( plugin instanceof DependencyExtractionWebpackPlugin )
+			),
+			new ScriptModuleExternalsPlugin(),
+		],
+	},
+];
