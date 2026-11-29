@@ -214,6 +214,12 @@ class Pattern_Builder_Template_Store {
 			return $refused;
 		}
 
+		$path     = $this->own_path( $post_type, $slug );
+		$writable = Pattern_Builder_Security::guard_theme_write( $path );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
 		$content = self::as_stored( $content );
 		if ( false !== strpos( $content, '<?' ) ) {
 			return new WP_Error(
@@ -228,7 +234,6 @@ class Pattern_Builder_Template_Store {
 			$meta = $this->with_customization_metadata( $post_type, $slug, $meta, $customization );
 		}
 
-		$path    = $this->own_path( $post_type, $slug );
 		$written = Pattern_Builder_Security::safe_file_write( $path, $content, $this->own_folders() );
 		if ( is_wp_error( $written ) ) {
 			return $written;
@@ -309,6 +314,12 @@ class Pattern_Builder_Template_Store {
 				__( 'The index template cannot be removed: it is the last fallback every request reaches, and WordPress stops treating a theme with no templates/index.html as a block theme at all.', 'pattern-builder' ),
 				array( 'status' => 409 )
 			);
+		}
+
+		// Before anything goes: a customization removed and a file left would not be a delete.
+		$writable = $own_file ? Pattern_Builder_Security::guard_theme_write( $own_path, true ) : true;
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
 		}
 
 		$removed = array(

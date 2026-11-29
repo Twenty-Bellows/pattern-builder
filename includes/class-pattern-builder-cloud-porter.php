@@ -975,6 +975,11 @@ class Pattern_Builder_Cloud_Porter {
 		$owner       = (int) $owner;
 		$slug        = sanitize_title( (string) $slug );
 
+		$writable = self::guard_destination( $destination );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
 		$collection = Pattern_Builder_Cloud::request( 'GET', "/directory/collections/{$owner}/{$slug}" );
 		if ( is_wp_error( $collection ) ) {
 			return $collection;
@@ -1114,6 +1119,11 @@ class Pattern_Builder_Cloud_Porter {
 			return new WP_Error( 'pb_cloud_bad_request', __( 'Which pattern?', 'pattern-builder' ), array( 'status' => 400 ) );
 		}
 
+		$writable = self::guard_destination( $destination );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
 		$pbp = Pattern_Builder_Cloud::request( 'POST', "/{$source}/patterns/{$cloud_id}/download" );
 		if ( is_wp_error( $pbp ) ) {
 			return $pbp;
@@ -1143,7 +1153,9 @@ class Pattern_Builder_Cloud_Porter {
 			foreach ( $pbp['variations'] as $variation ) {
 				$installed = Pattern_Builder_Block_Style_Variations::install( $variation );
 				if ( is_wp_error( $installed ) ) {
-					if ( 'pb_variation_css_refused' !== $installed->get_error_code() ) {
+					// A user pattern lands in the database whether or not the theme can take the
+					// style it wears, so a theme that cannot be written is reported, not fatal.
+					if ( 'pb_variation_css_refused' !== $installed->get_error_code() && ! Pattern_Builder_Security::is_guard_error( $installed ) ) {
 						return $installed;
 					}
 
@@ -1174,6 +1186,19 @@ class Pattern_Builder_Cloud_Porter {
 		$result['variationsWritten'] = $variations_written;
 		$result['variationsRefused'] = $variations_refused;
 		return $result;
+	}
+
+	/**
+	 * Whether an install into a destination can write what it has to, asked before anything
+	 * is downloaded: an install into the theme is several files.
+	 *
+	 * @param string $destination 'user' or 'theme'.
+	 * @return true|WP_Error
+	 */
+	private static function guard_destination( $destination ) {
+		return 'theme' === $destination
+			? Pattern_Builder_Security::guard_theme_write( get_stylesheet_directory() . '/patterns' )
+			: true;
 	}
 
 	/**

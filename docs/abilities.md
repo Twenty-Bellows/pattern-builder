@@ -259,6 +259,27 @@ site's own pages, is refused as
 `reference` that `find-media` and `add-asset` hand out is one of those calls, so
 it passes.
 
+Every write that lands in the theme can be refused by the guard on theme files
+([`architecture.md`](architecture.md#writing-to-the-theme)), with one of four
+codes, each a 403 whose message says what is in the way. Nothing has been
+changed when one comes back, and trying again does not help:
+
+- `pattern_builder_file_mods_disallowed`: the host allows no file changes
+  (`DISALLOW_FILE_MODS`, or the `file_mod_allowed` filter). No theme pattern,
+  template, part, `theme.json`, style variation, theme image or theme font can
+  be written on this site. What lives in the database still can: a user
+  pattern, Site styles (`destination: "user"`), the media library.
+- `pattern_builder_theme_not_writable`: the web server can't write to the file
+  or folder the message names.
+- `pattern_builder_filesystem_unavailable`: WordPress can't write files on this
+  host without connection details it hasn't been given, so the same holds as
+  for the first.
+- `pattern_builder_parent_theme_read_only`: the target is the parent theme's.
+  Under a child theme the parent's files are read and never changed.
+  `update-pattern` on a parent's pattern does not meet this: it writes the
+  pattern into the active theme under the same slug, where it is used in place
+  of the parent's.
+
 A reference resolves through the registry *or* the theme's files, because a
 pattern written a request ago is registered only on the next `init` — which is
 what lets a page be stored in the same session as its sections, and what

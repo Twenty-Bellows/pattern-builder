@@ -29,6 +29,8 @@
 	     plugin, so linting them reports this repository's own history back at it. -->
 	<exclude-pattern>*/svn/*</exclude-pattern>
 	<exclude-pattern>*/.claude/*</exclude-pattern>
+	<!-- What the browser tests leave behind: a report, traces, a saved login. -->
+	<exclude-pattern>*/artifacts/*</exclude-pattern>
 	<exclude-pattern>*.min.js</exclude-pattern>
 	<exclude-pattern>*.min.css</exclude-pattern>
 

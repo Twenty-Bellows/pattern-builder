@@ -24,11 +24,12 @@ is right.
 
 | Document | Covers |
 |---|---|
-| [`docs/architecture.md`](docs/architecture.md) | The shape of the plugin: the rowless `pb_pattern` entity, the file store, editing surfaces, the browse grid and its tiles, previews and lab themes, the vendored runtime, the webpack bundles, the 1.x migration. |
+| [`docs/architecture.md`](docs/architecture.md) | The shape of the plugin: the rowless `pb_pattern` entity, the file store, editing surfaces, the browse grid and its tiles, the Site Editor's Patterns list on WordPress 7.2, previews and lab themes, the vendored runtime, the webpack bundles and script modules, the 1.x migration. |
 | [`docs/abilities.md`](docs/abilities.md) | The agent interface: the 33 abilities, how annotations pick the HTTP method, the markup checks, templates and template parts, the validator, the authoring guides, media and fonts. |
 | [`docs/cloud.md`](docs/cloud.md) | patternbuilderwp.com: connecting, the proxy, the `pbp/1` porter, what travels with a pattern, `Safe_Css`, accounts and telemetry. |
 | [`docs/collections.md`](docs/collections.md) | Collections as the plugin sees them. |
 | [`docs/dependencies.md`](docs/dependencies.md) | Dependency trees and attribution. |
+| [`docs/browser-tests.md`](docs/browser-tests.md) | The browser tests: the two sites, the helper that resets them, the fixtures a spec starts from, the pull request workflow. |
 
 The service side lives in the
 [patternbuilderwp.com repository](https://github.com/Twenty-Bellows/patternbuilderwp.com),
@@ -45,6 +46,8 @@ Node 18+, PHP 7.4+ with Composer, Docker for `wp-env` and the PHP tests.
 | `composer format` / `composer lint` | PHP formatting and linting (PHPCS, WordPress Coding Standards). |
 | `npm run test:unit` | JavaScript unit tests (no Docker). |
 | `npm run test:php` | PHP tests in wp-env (**Docker**). |
+| `npm run test:e2e` | Browser tests, against the site `WP_BASE_URL` names (Node 20+). |
+| `bin/sqlite-site.sh 7.2 8720` | Build a WordPress on SQLite for the browser tests and the PHP suite (no Docker). Deletes and rebuilds its directory. |
 | `npm run start` / `npm run stop` / `npm run clean` | wp-env lifecycle. |
 | `npm run plugin-test` | Build, zip and open in WP Playground. |
 | `npm run version-bump` | Bump the patch version everywhere it is tracked; `npm run version-bump -- 2.2.0` sets one outright. |
@@ -67,35 +70,41 @@ counts theme patterns sees two it did not create. It fails somewhere else, in a
 directory nobody thinks to look in, and stashing the test that wrote them does
 not undo it.
 
-**No Docker?** The PHP suite runs host-native on SQLite: download WordPress and
-the `sqlite-database-integration` plugin, copy that plugin's `db.copy` to
-`wp-content/db.php` with its two placeholders filled, write a
-`wp-tests-config.php` whose `ABSPATH` points at that WordPress (any `DB_*`
-values; `DB_DIR`/`DB_FILE` name the database file) and which defines
-`WP_DEVELOPMENT_MODE` as `all` and `WP_ENVIRONMENT_TYPE` as `local`, as
-`.wp-env.json` does, then:
+**No Docker?** `bin/sqlite-site.sh <7.2|6.8> <port> [directory]` builds a
+WordPress on SQLite with this checkout as its plugin, and prints where it put
+it. That directory's `run-phpunit.sh` runs the PHP suite host-native, and
+`serve.sh` serves the site for the browser tests. The directory is deleted and
+rebuilt each time, so the script takes only a new one, an empty one, or one it
+built before.
 
-```
-WP_TESTS_DIR=$(pwd)/vendor/wp-phpunit/wp-phpunit \
-WP_PHPUNIT__TESTS_CONFIG=/path/to/wp-tests-config.php \
-vendor/bin/phpunit
-```
-
-Everything passes there except `test_convert_theme_image_pattern_exports_assets`,
-which needs a media pipeline the sandbox lacks. `Test_Mcp` skips unless the MCP
-Adapter plugin is in that WordPress's plugins directory; wp-env installs a
+Everything passes there except, on a host without a media pipeline,
+`test_convert_theme_image_pattern_exports_assets`. `Test_Mcp` skips unless the
+MCP Adapter plugin is in that WordPress's plugins directory; wp-env installs a
 pinned release, and so must a `.wp-env.override.json` that lists its own
 `plugins`, since that list replaces the base one.
 
-**The suite passes on every WordPress from 6.8**, and a test of something an
-older core lacks skips there with the reason: the Abilities API and everything
-registered with it before 6.9, block states in theme.json before 7.0. Without
-the two constants above it does not pass on all of them. Before 7.0 core
-caches, for the whole process, whether the theme has a theme.json unless the
-development mode covers themes, and the tests that write one into a theme they
-built depend on being asked again; and core offers Application Passwords only
-over HTTPS or on a `local` site. The MCP Adapter needs 6.9 and stops a 6.8
-from loading at all, so leave it out of that one.
+**The PHP suite passes on every WordPress from 6.8**, and a test of something
+an older core lacks skips there with the reason: the Abilities API and
+everything registered with it before 6.9, block states in theme.json before
+7.0. A `wp-tests-config.php` has to define `WP_DEVELOPMENT_MODE` as `all` and
+`WP_ENVIRONMENT_TYPE` as `local` for that, as the script's does. Before 7.0
+core caches, for the whole process, whether the theme has a theme.json unless
+the development mode covers themes, and the tests that write one into a theme
+they built depend on being asked again; and core offers Application Passwords
+only over HTTPS or on a `local` site. The MCP Adapter needs 6.9 and stops a 6.8
+from loading at all, which is why `tests/e2e/wp-env/6.8.json` leaves it out.
+
+**The browser tests** run on WordPress 7.2 and 6.8, each described by a file in
+`tests/e2e/wp-env/` whose `core` line is the one place its version is named:
+`npx wp-env start --config tests/e2e/wp-env/7.2.json`, then `npm run test:e2e`
+— or, with no Docker, the site above and `WP_BASE_URL=http://localhost:<port>
+npm run test:e2e`. A test site's theme is a copy of
+`tests/e2e/fixtures/simple-theme` that the tests reset, never the working
+tree; a fixture a spec needs is added there. A change a person clicks through
+gets a spec. ([browser tests](docs/browser-tests.md))
+
+**Pull requests** run the pre-push checks, `npm run test:unit`, the PHP suite
+and the browser tests on both versions, from `.github/workflows/tests.yml`.
 
 **The cloud round trip** is manual, because it needs a second WordPress:
 `wp eval-file tests/e2e/cloud-roundtrip.php <token> [pattern-id] [tree-pattern]`
@@ -137,10 +146,25 @@ The things that bite. Each is expanded in the document beside it.
   `Pattern_Builder_References`: `core/pattern` and a slug one way, `core/block`
   and a post ID the other. A reference left behind renders as nothing. Theme to
   user is refused while a theme file places the pattern, because a theme file
-  can't carry a database ID to another site. That rewrite changes one comment
-  in a file as text, and is the only write to a theme file that goes around the
-  two doors named here.
+  can't carry a database ID to another site, and either way is refused while a
+  place no rewrite reaches holds the reference: a parent theme's file, a
+  plugin's pattern. That rewrite changes one comment in a file as text, and is
+  the only write to a theme file that goes around the two doors named here.
   ([architecture](docs/architecture.md#converting-between-theme-and-user))
+- **Everything written, deleted or rewritten is in the active theme.** A parent
+  theme's files are read, never changed: editing a parent's pattern writes a
+  copy of the same slug into the child, which WordPress uses in its place, and
+  deleting one, converting one or giving one a new slug is refused.
+  ([architecture](docs/architecture.md#writing-to-the-theme))
+- **Every change to a theme file passes
+  `Pattern_Builder_Security::guard_theme_write()`**, which is where the child
+  theme rule, the host's say on file changes (`wp_is_file_mod_allowed()`),
+  whether the place can be written and whether WordPress can write files at
+  all are decided. The three `safe_file_*`
+  helpers ask it themselves and are the only functions that touch a theme
+  file; an operation of several steps asks it before its first, so it can't
+  stop half-way for a reason knowable at the start.
+  ([architecture](docs/architecture.md#writing-to-the-theme))
 - **Every template and template part write goes through
   `Pattern_Builder_Template_Store`**, into the active theme's own folders, and
   folds a Site Editor customization of the same slug into the file. A
@@ -152,7 +176,9 @@ The things that bite. Each is expanded in the document beside it.
   own pages. Markup goes
   into the file whole, so anything else would make `edit_theme_options` the
   power to run code. The check is on the finished bytes, and no capability
-  lifts it. ([architecture](docs/architecture.md))
+  lifts it. A rename, which changes one header line of a file as text, is held
+  to the same end by comparing the file's tokens before and after.
+  ([architecture](docs/architecture.md))
 - **A plugin pattern is read-only, and nothing is written back to one.** It
   lives in the block pattern registry and nowhere else, so the Plugin tab offers
   a copy rather than an edit — which is also the only way one reaches the cloud,
@@ -163,6 +189,12 @@ The things that bite. Each is expanded in the document beside it.
   cloud name, which the service resolves to a page and links; `plugin:` names a
   registered pattern and is kept out of the package.
   ([dependencies](docs/dependencies.md))
+- **Everything that uses WordPress 7.2's entity actions and fields lives in
+  `Pattern_Builder_Site_Editor`**, behind `is_available()`. Below 7.2 it hooks
+  nothing. In a script module, a package WordPress ships as a classic script
+  is reached through `window.wp`, never bundled: a bundled copy would be a
+  second set of data stores. The build fails on one.
+  ([architecture](docs/architecture.md#the-site-editors-patterns-list))
 - **Block validity is decided in the browser and nowhere else.** `save()` is
   JavaScript; no server can re-run it. ([architecture](docs/architecture.md))
 - **Ability annotations select the HTTP method** — `readonly` is GET,
@@ -227,9 +259,10 @@ correctly absent.
 - **JavaScript:** ESLint via `@wordpress/scripts`, extended by
   `eslint.config.cjs` for two things — `src/runtime/` is vendored, so two rules
   that disagree with how that upstream is written are turned off *there* and
-  nowhere else; and `svn/`, `dev-assets/` and `.claude/` are ignored, being
-  gitignored directories in the working folder that hold core's code and this
-  plugin's own shipped history rather than anything written here. `.stylelintignore`
+  nowhere else; and `svn/`, `dev-assets/`, `.claude/` and `artifacts/` are
+  ignored, being directories in the working folder that hold core's code, this
+  plugin's own shipped history and what the browser tests leave behind rather
+  than anything written here. `.stylelintignore`
   and `phpcs.xml.dist` carry that same list for the other two linters.
 - **Jest:** `jest-unit.config.js` extends the `@wordpress/scripts` config to
   compile `node_modules` and `.mjs`. Much of the WordPress dependency tree now

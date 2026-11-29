@@ -39,6 +39,7 @@ class Pattern_Builder_Editor {
 				wp_json_encode(
 					array(
 						'adminEditorUrl' => admin_url( 'themes.php?page=pattern-builder' ),
+						'themeWrite'     => Pattern_Builder_Security::theme_write_status(),
 					)
 				)
 			),

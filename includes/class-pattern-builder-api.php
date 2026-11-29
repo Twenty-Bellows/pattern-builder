@@ -168,14 +168,17 @@ class Pattern_Builder_API {
 	/**
 	 * The places that reference the pattern a request names by `type` and `id`.
 	 *
-	 * @param WP_REST_Request $request The request.
+	 * @param WP_REST_Request       $request The request.
+	 * @param Abstract_Pattern|null $pattern Set to the theme pattern the request names, so
+	 * the theme is read for it once.
 	 * @return array|null What Pattern_Builder_References::places() answers, or null when
 	 * there is no such pattern.
 	 */
-	private function places_of_requested_pattern( $request ) {
+	private function places_of_requested_pattern( $request, &$pattern = null ) {
 		$is_theme = 'theme' === $request['type'];
+		$pattern  = $is_theme ? $this->store->find_theme_pattern( (string) $request['id'] ) : null;
 		$exists   = $is_theme
-			? null !== $this->store->find_theme_pattern( (string) $request['id'] )
+			? null !== $pattern
 			: 'wp_block' === get_post_type( (int) $request['id'] );
 
 		if ( ! $exists ) {
@@ -197,7 +200,8 @@ class Pattern_Builder_API {
 	 * }
 	 */
 	public function get_conversion_preview( $request ) {
-		$places = $this->places_of_requested_pattern( $request );
+		$pattern = null;
+		$places  = $this->places_of_requested_pattern( $request, $pattern );
 
 		if ( null === $places ) {
 			return new WP_Error(
@@ -207,14 +211,22 @@ class Pattern_Builder_API {
 			);
 		}
 
-		$is_theme  = 'theme' === $request['type'];
+		$is_theme = 'theme' === $request['type'];
+
+		// Either conversion changes the theme's files, so whether it can is said before the question is asked.
+		$writable = $this->store->guard_conversion( $pattern );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
+		$blockers  = Pattern_Builder_References::blockers( $places, $is_theme ? 'user' : 'theme' );
 		$instances = Pattern_Builder_References::instances( $places );
 
 		return rest_ensure_response(
 			array(
-				'blockers'  => $is_theme ? Pattern_Builder_References::without_paths( Pattern_Builder_References::blockers( $places ) ) : array(),
+				'blockers'  => Pattern_Builder_References::without_paths( $blockers ),
 				// A blocked conversion rewrites nothing, and a theme pattern's files are its blockers.
-				'files'     => $is_theme ? array() : $instances['files'],
+				'files'     => $blockers ? array() : $instances['files'],
 				'posts'     => $instances['posts'],
 				'postTotal' => $instances['postTotal'],
 			)
@@ -225,10 +237,12 @@ class Pattern_Builder_API {
 	 * Where a pattern is placed: what would show nothing if it were deleted.
 	 *
 	 * @param WP_REST_Request $request The request.
-	 * @return WP_REST_Response|WP_Error As Pattern_Builder_References::instances() describes.
+	 * @return WP_REST_Response|WP_Error As Pattern_Builder_References::instances() describes,
+	 * or why a theme pattern could not be deleted at all.
 	 */
 	public function get_instances( $request ) {
-		$places = $this->places_of_requested_pattern( $request );
+		$pattern = null;
+		$places  = $this->places_of_requested_pattern( $request, $pattern );
 
 		if ( null === $places ) {
 			return new WP_Error(
@@ -236,6 +250,13 @@ class Pattern_Builder_API {
 				__( 'No pattern with that name or ID exists.', 'pattern-builder' ),
 				array( 'status' => 404 )
 			);
+		}
+
+		// Asked before a delete, so a delete that could not happen is refused here, before
+		// anyone is asked to confirm it.
+		$deletable = $pattern ? $this->store->guard_deletion( $pattern ) : true;
+		if ( is_wp_error( $deletable ) ) {
+			return $deletable;
 		}
 
 		return rest_ensure_response( Pattern_Builder_References::instances( $places ) );

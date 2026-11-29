@@ -22,6 +22,7 @@ import { PluginPatternDetailsPanel } from '../components/PluginPatternDetailsPan
 import { PatternCreatePanel } from '../components/PatternCreatePanel';
 import { PatternBuilderLogo } from '../assets/icons';
 import { TelemetryPrompt } from '../components/TelemetryPrompt';
+import { ThemeWriteNotice } from '../components/ThemeWriteNotice';
 import { shouldAskForTelemetry, track } from '../utils/telemetry';
 import {
 	CloudBrowser,
@@ -412,6 +413,8 @@ export function PatternBrowser( {
 						</Button>
 					</div>
 				</header>
+
+				<ThemeWriteNotice className="pattern-builder-browser__notice" />
 
 				<div className="pattern-builder-browser__body">
 					{ collection !== COMMUNITY && ! isAgents && (

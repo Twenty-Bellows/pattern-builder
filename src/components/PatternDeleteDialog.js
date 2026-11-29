@@ -2,7 +2,7 @@ import { __, sprintf } from '@wordpress/i18n';
 import { Button, Flex, FlexItem, Modal } from '@wordpress/components';
 
 import { describePost } from './PatternConversionDialog';
-import { fileKey } from '../utils/patternDeletion';
+import { describeFile, fileKey } from '../utils/patternDeletion';
 
 /**
  * Asks before deleting a pattern that is in use.
@@ -35,9 +35,9 @@ export function PatternDeleteDialog( {
 				) }
 			</p>
 			<ul>
-				{ instances.files.map( ( place, index ) => (
-					<li key={ fileKey( place, index ) }>
-						<code>{ place.file }</code>
+				{ instances.files.map( ( place ) => (
+					<li key={ fileKey( place ) }>
+						<code>{ describeFile( place ) }</code>
 					</li>
 				) ) }
 				{ instances.plugins.map( ( place ) => (

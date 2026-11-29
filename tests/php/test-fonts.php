@@ -238,6 +238,50 @@ class Test_Fonts extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The files and the preset are two writes, so a host that allows neither is found out
+	 * before the first.
+	 */
+	public function test_nothing_is_installed_into_the_theme_when_the_host_allows_no_file_changes() {
+		$before = file_get_contents( $this->theme_dir . '/theme.json' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		add_filter( 'file_mod_allowed', '__return_false' );
+
+		$result = Pattern_Builder_Fonts::install( 'Testerly', array( '400' ), array( 'normal' ), 'theme' );
+		remove_filter( 'file_mod_allowed', '__return_false' );
+
+		$this->assertWPError( $result );
+		$this->assertSame( 'pattern_builder_file_mods_disallowed', $result->get_error_code() );
+		$this->assertSame( array(), (array) glob( $this->theme_dir . '/assets/fonts/*' ) );
+		$this->assertSame( $before, file_get_contents( $this->theme_dir . '/theme.json' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+	}
+
+	/**
+	 * Under a child theme the files and the preset are the active theme's, and the parent
+	 * is left as it was.
+	 */
+	public function test_a_font_goes_into_the_active_theme_and_not_its_parent() {
+		$parent = sys_get_temp_dir() . '/' . uniqid( 'pb-fonts-parent-', true );
+		mkdir( $parent, 0777, true );
+		file_put_contents( $parent . '/theme.json', '{"version":3}' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		$parent_dir = static function () use ( $parent ) {
+			return $parent;
+		};
+		add_filter( 'template_directory', $parent_dir, 20 );
+
+		try {
+			$result = Pattern_Builder_Fonts::install( 'Testerly', array( '400' ), array( 'normal' ), 'theme' );
+
+			$this->assertNotWPError( $result );
+			$this->assertFileExists( $this->theme_dir . '/assets/fonts/testerly-400-normal.woff2' );
+			$this->assertSame( array( 'theme.json' ), array_values( array_diff( scandir( $parent ), array( '.', '..' ) ) ) );
+			$this->assertSame( '{"version":3}', file_get_contents( $parent . '/theme.json' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		} finally {
+			remove_filter( 'template_directory', $parent_dir, 20 );
+			unlink( $parent . '/theme.json' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+			rmdir( $parent ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+		}
+	}
+
+	/**
 	 * The answer says how to reference the font, which is the whole point of registering
 	 * the preset.
 	 */
