@@ -410,6 +410,65 @@ The product story: build with Pattern Builder, ship the theme with Synced
 Patterns for Themes. Swapping one for the other changes nothing about how the
 site renders.
 
+## Writing to the theme
+
+Three things are true of every file Pattern Builder writes, deletes or rewrites,
+and one guard holds all three: `Pattern_Builder_Security::guard_theme_write()`.
+
+**The file is the active theme's.** Under a child theme the parent's files are
+read (a child lists, renders and references the parent's patterns, templates
+and parts) and never changed. A path in the parent theme is refused with
+`pattern_builder_parent_theme_read_only`. What each operation does with
+something of the parent's follows from that:
+
+- *Editing a parent's pattern* writes it into the active theme, under the same
+  slug. WordPress registers the active theme's pattern files before the
+  parent's and keeps the first of a slug, and `get_theme_patterns()` reads them
+  in the same order, so the active theme's copy is the pattern from then on. The
+  copy takes the file name the slug implies, or a numbered one when the active
+  theme already keeps another pattern there.
+- *Deleting a parent's pattern* is refused: a file is the only thing that
+  registers it, and that file isn't Pattern Builder's to remove. Deleting the
+  active theme's copy of one gives the parent's back. The REST controller
+  renames by writing the new name and deleting the old, so renaming a parent's
+  pattern leaves the parent's in place beside the new one.
+- *Converting a parent's pattern to a user pattern* is refused for the same
+  reason, since a conversion ends by deleting the file.
+- *A reference in a parent's file* can't be rewritten, so it stops a conversion
+  ([below](#converting-between-theme-and-user)).
+- Templates, template parts, `theme.json`, style variations, fonts and images
+  were always written into the active theme, and the guard now holds them to it.
+
+**The host allows file changes.** The guard asks `wp_is_file_mod_allowed()`
+with the context `pattern_builder_theme_write`, which honours
+`DISALLOW_FILE_MODS` and the `file_mod_allowed` filter, and answers
+`pattern_builder_file_mods_disallowed`.
+
+**The web server can write there.** The file when it exists, otherwise the
+nearest folder that does, and the folder as well when the file is to be
+removed. The refusal, `pattern_builder_theme_not_writable`, names the place.
+
+`safe_file_write()`, `safe_file_delete()` and `safe_file_move()` are the only
+functions that touch a theme file, and each asks the guard itself, so no caller
+can go around it. A path in neither theme (a temporary file, the uploads
+folder) isn't the guard's business and passes. An operation of several steps
+also asks before its first, so it can't stop half-way for a reason that was
+knowable at the start: a save before it imports the pattern's images, a
+conversion before it writes the file or creates the post, a plugin copy before
+the first of its files, a font before it fetches a face, a template before a
+customization is folded, a cloud install into the theme before anything is
+downloaded. A cloud install as a *user* pattern still lands where the theme
+can't be written; a style variation it carries is reported as refused.
+
+The same answer reaches a person before they do the work.
+`theme_write_status()` is printed into `patternBuilderSettings` as
+`themeWrite`. The browse page shows it as a notice, and the editor shows it
+across the top of a theme pattern and locks Save (`ThemeWriteNotice`), as it
+does for a pattern file that is a program. When a save is refused anyway,
+`PatternSaveMonitor` puts the server's message in place of the editor's own
+notice, which since WordPress 7.2 says only that updating failed and to try
+again.
+
 ## Converting between theme and user
 
 A pattern has an address, and the address depends on where it's stored. A theme
@@ -424,7 +483,9 @@ someone opened the page.
 reference to an address: rows of any post type and status except revisions
 (pages, user patterns, Site Editor customizations), the pattern, template and
 template part files of the active theme and its parent, and the patterns a
-plugin registered. `repoint_everywhere()` rewrites them.
+plugin registered. `repoint_everywhere()` rewrites the rows and the active
+theme's files, and refuses, before touching either, when a parent theme's file
+holds the reference.
 
 **The rewrite is on text, not on parsed blocks.** `repoint()` matches the
 reference comment and replaces that comment alone, so the PHP in a pattern file
@@ -445,16 +506,20 @@ block attributes are full of `\u003c`. And kses is off for the duration: an
 administrator on multisite has no `unfiltered_html`, and moving one comment
 shouldn't cost a page the rest of its markup.
 
-**User to theme rewrites everything**, theme files included. A theme file that
-named a database ID ends up naming a slug, which is the state it should have
-been in. `convert_user_pattern_to_theme()` writes the file, then repoints, then
-deletes the post, so at every point each reference names something that exists.
+**User to theme rewrites everything it can reach**, the active theme's files
+included. A theme file that named a database ID ends up naming a slug, which is
+the state it should have been in. `convert_user_pattern_to_theme()` writes the
+file, then repoints, then deletes the post, so at every point each reference
+names something that exists. What it can't reach stops it: a parent theme's
+file or a plugin's pattern that places the post would be left naming a post
+that is gone, so `blockers()` names them and the conversion answers
+`pattern_builder_unreachable_place` before anything changes.
 
 **Theme to user is refused while the theme places the pattern.** A theme file
 rewritten to `core/block` would name a database ID no other site has, so the
 theme would stop travelling. `blockers()` names the pattern, template and
-template part files that reference the slug, and any plugin pattern that does
-(nothing here can rewrite one of those), and
+template part files that reference the slug, the parent theme's among them, and
+any plugin pattern that does (nothing here can rewrite one of those), and
 `convert_theme_pattern_to_user()` answers `pattern_builder_theme_places_pattern`
 before anything changes. Rows are repointed once the post exists, and the file
 is deleted last.
@@ -468,7 +533,9 @@ did, and references are repointed whatever it is.
 **The editor has to catch up too.** `GET /pattern-builder/v1/conversion` answers
 what a conversion would touch, and `PatternSourcePanel` asks it first: a pattern
 nothing uses converts straight away, and anything else gets
-`PatternConversionDialog`, which lists the places or the blockers. Afterwards
+`PatternConversionDialog`, which lists the places or the blockers. The route
+answers with the guard's refusal instead when the theme can't be written.
+Afterwards
 `syncEditorAfterConversion()` brings the editor's own copies into line with the
 `repointed` list in the response. A post open in the same editor with unsaved
 edits holds its blocks as an edit, which would save the old reference back, so
@@ -668,8 +735,9 @@ anywhere else. They are reached only through the abilities
 editing surface for them here, because the Site Editor already is one.
 
 `Pattern_Builder_Template_Store` is the one door, the way
-`update_theme_pattern()` is for patterns. It writes only into the active theme's
-template folders (`get_block_theme_folders()`, so a theme still on
+`update_theme_pattern()` is for patterns. It asks the guard
+([above](#writing-to-the-theme)) before anything changes, a customization
+included, and writes only into the active theme's template folders (`get_block_theme_folders()`, so a theme still on
 `block-templates/` keeps them), refuses a slug that is not a flat lowercase
 filename, and refuses `<?` on the bytes about to be written: a template file is
 read as text and never run.
@@ -782,8 +850,11 @@ plugin's themes directory as a theme root. A bundled theme exposes
 
 `Pattern_Builder_Migration` runs once on upgrade: it rewrites `wp:block` refs
 pointing at the old `tbell_pattern_block` mirror posts to `wp:pattern` slugs, in
-post content and theme files, *while the mirror rows still exist as the ID→slug
-map*, then deletes the rows and the old capabilities.
+post content and the active theme's pattern files, *while the mirror rows still
+exist as the ID→slug map*, then deletes the rows and the old capabilities. A
+file it could not rewrite, because it is the parent theme's or the host allows
+no file changes, is named in the report's `left_files` and in a notice that
+says what to change by hand.
 
 ## Code map
 
@@ -810,7 +881,7 @@ map*, then deletes the rows and the old capabilities.
 | `Pattern_Builder_Usage` | Where a pattern is used: the patterns, templates, template parts and posts that place it, directly or through another pattern. See [`abilities.md`](abilities.md). |
 | `Pattern_Builder_References` | Every place that names a pattern, and the rewrite that points them at its new address when it's converted. See [above](#converting-between-theme-and-user). |
 | `Pattern_Builder_Migration` | The one-time 1.x upgrade. |
-| `Pattern_Builder_Security` / `Pattern_Builder_Localization` | Path-validated filesystem helpers; pattern localization. |
+| `Pattern_Builder_Security` / `Pattern_Builder_Localization` | The guard on every theme write and the path-validated filesystem helpers behind it; pattern localization. |
 | Vendored runtime | `Pattern_Block`, `Pattern_Resolver`, `Block_Markup`, `Inner_HTML_Processor`, `Synced_Patterns`, `Editor_Support`. |
 
 Cloud classes and abilities have their own documents.
