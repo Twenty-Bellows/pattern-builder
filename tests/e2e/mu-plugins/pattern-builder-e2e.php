@@ -262,6 +262,36 @@ add_action(
 
 		register_rest_route(
 			REST_NAMESPACE,
+			'/theme-file',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => $admin_only,
+				'args'                => array(
+					'path'    => array(
+						'type'     => 'string',
+						'required' => true,
+					),
+					'content' => array(
+						'type'     => 'string',
+						'required' => true,
+					),
+				),
+				'callback'            => static function ( \WP_REST_Request $request ) {
+					$path = (string) $request['path'];
+					if ( ! is_test_site() || 0 !== validate_file( $path ) ) {
+						return new \WP_Error( 'e2e_bad_path', 'A path inside the theme of a test site, please.', array( 'status' => 400 ) );
+					}
+					$file = get_stylesheet_directory() . '/' . ltrim( $path, '/' );
+					wp_mkdir_p( dirname( $file ) );
+					file_put_contents( $file, (string) $request['content'] );
+					clearstatcache();
+					return array( 'exists' => is_file( $file ) );
+				},
+			)
+		);
+
+		register_rest_route(
+			REST_NAMESPACE,
 			'/theme-files',
 			array(
 				'methods'             => 'GET',

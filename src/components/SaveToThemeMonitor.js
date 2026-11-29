@@ -1,6 +1,6 @@
 /**
- * Says where a template's save went, why one was refused, and that a template has
- * something saved on the site that the theme's file doesn't.
+ * Says where a save of a template or of styles went, why one was refused, and that a
+ * template has something saved on the site that the theme's file doesn't.
  */
 
 import apiFetch from '@wordpress/api-fetch';
@@ -13,16 +13,19 @@ import { store as noticesStore } from '@wordpress/notices';
 import { addQueryArgs } from '@wordpress/url';
 
 import {
+	STYLES_ENTITY,
 	TEMPLATE_POST_TYPES,
 	canResetTemplate,
 	canSaveToTheme,
 	customizedMessage,
 	isCustomizedTemplate,
+	isStylesSaveRequest,
 	isTemplateCreateRequest,
 	isTemplateSaveRequest,
 	refusalMessage,
 	savedToThemeMessage,
 	themeSaveOf,
+	wentToThemeOnly,
 } from '../utils/saveToTheme';
 
 /**
@@ -59,6 +62,11 @@ const saving = new Map();
 
 let wasSaving = false;
 let saveEnded = true;
+
+/**
+ * Whether a styles save of the save in progress wrote a theme file.
+ */
+let stylesWentToTheme = false;
 
 /**
  * The notices of WordPress's that have been looked at.
@@ -185,12 +193,15 @@ function replaceCoreNotice() {
 
 	const earlier = replaced.get( notice.id );
 	const isOurs = earlier?.message === notice.content;
-	const onlyTemplates = [ ...saving.values() ].every( ( { name } ) =>
-		TEMPLATE_POST_TYPES.includes( name )
+	const onlyTemplates = wentToThemeOnly(
+		[ ...saving.values() ],
+		stylesWentToTheme
 	);
 	let base = '';
 	if ( isOurs ) {
-		base = earlier.base;
+		// A styles save answers after its template's notice is up: once it has gone to
+		// the theme too, WordPress's words have nothing left to stand for.
+		base = onlyTemplates ? '' : earlier.base;
 	} else if ( ! onlyTemplates ) {
 		base = notice.content;
 	}
@@ -219,8 +230,11 @@ function reportRefusals() {
 		select( coreStore );
 
 	for ( const { kind, name, key } of saving.values() ) {
+		const isStyles =
+			name === STYLES_ENTITY &&
+			canSaveToTheme( window.patternBuilderSettings );
 		if (
-			! TEMPLATE_POST_TYPES.includes( name ) ||
+			! ( TEMPLATE_POST_TYPES.includes( name ) || isStyles ) ||
 			isSavingEntityRecord( kind, name, key )
 		) {
 			continue;
@@ -264,6 +278,43 @@ function reportRefusals() {
 }
 
 /**
+ * Reads the theme's own styles and its style variations again, after a save changed the
+ * files they come from. The editor reads each once and lays the site's styles over them,
+ * so without this it would show the theme as it was until the page is loaded again.
+ *
+ * @return {Promise<void>}
+ */
+export async function refreshThemeStyles() {
+	const stylesheet = select( coreStore ).getCurrentTheme()?.stylesheet;
+	if ( ! stylesheet ) {
+		return;
+	}
+
+	// A query of its own, so neither answer is one the page was printed with.
+	const query = { context: 'view', _pattern_builder: Date.now() };
+	const base = `/wp/v2/global-styles/themes/${ stylesheet }`;
+
+	try {
+		const [ styles, variations ] = await Promise.all( [
+			apiFetch( { path: addQueryArgs( base, query ) } ),
+			apiFetch( { path: addQueryArgs( `${ base }/variations`, query ) } ),
+		] );
+		const actions = dispatch( coreStore );
+
+		actions.__experimentalReceiveThemeBaseGlobalStyles?.(
+			stylesheet,
+			styles
+		);
+		actions.__experimentalReceiveThemeGlobalStyleVariations?.(
+			stylesheet,
+			variations
+		);
+	} catch {
+		// The save stands; a reload shows the theme as it is.
+	}
+}
+
+/**
  * Starts listening for saves, once per page.
  */
 export function installSaveToThemeMonitor() {
@@ -274,6 +325,21 @@ export function installSaveToThemeMonitor() {
 
 	apiFetch.use( ( options, next ) => {
 		const response = next( options );
+
+		if ( isStylesSaveRequest( options ) ) {
+			return response.then( async ( body ) => {
+				const save = themeSaveOf( body );
+				if ( save ) {
+					// Before the editor has the answer: it empties the site's styles, and
+					// the theme's have to hold them by then.
+					await refreshThemeStyles();
+					stylesWentToTheme = true;
+					unannounced.push( save );
+				}
+
+				return body;
+			} );
+		}
 
 		if ( ! isTemplateSaveRequest( options ) ) {
 			return response;
@@ -309,6 +375,7 @@ export function installSaveToThemeMonitor() {
 			saving.clear();
 			replaced.clear();
 			coreFailureExpected = false;
+			stylesWentToTheme = false;
 			if (
 				select( noticesStore )
 					.getNotices()

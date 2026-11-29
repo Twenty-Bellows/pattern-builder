@@ -13,7 +13,12 @@ import { __, _n, sprintf } from '@wordpress/i18n';
 export const TEMPLATE_POST_TYPES = [ 'wp_template', 'wp_template_part' ];
 
 /**
- * The field of a template's REST response that says its save went to the theme.
+ * The entity the Site Editor saves styles as.
+ */
+export const STYLES_ENTITY = 'globalStyles';
+
+/**
+ * The field of a REST response that says its save went to the theme.
  */
 export const THEME_SAVE_FIELD = 'pattern_builder_theme_save';
 
@@ -115,6 +120,38 @@ export function isTemplateSaveRequest( options ) {
 	return (
 		[ 'POST', 'PUT' ].includes( method ) &&
 		/\/wp\/v2\/(templates|template-parts)(\/|\?|$)/.test( target )
+	);
+}
+
+/**
+ * Whether a request is one that saves the site's styles.
+ *
+ * @param {Object} options The options `apiFetch` was called with.
+ * @return {boolean} Whether its response can carry a save to the theme.
+ */
+export function isStylesSaveRequest( options ) {
+	const method = String( options?.method ?? 'GET' ).toUpperCase();
+	const target = String( options?.path ?? options?.url ?? '' );
+
+	return (
+		[ 'POST', 'PUT' ].includes( method ) &&
+		/\/wp\/v2\/global-styles\/\d+(\?|$)/.test( target )
+	);
+}
+
+/**
+ * Whether everything a Save held went to the theme: templates and template parts do, and
+ * styles do when their save said so.
+ *
+ * @param {{name: string}[]} entities      The entities of the Save.
+ * @param {boolean}          stylesToTheme Whether a styles save in it wrote a theme file.
+ * @return {boolean} Whether WordPress's own notice has nothing left to say.
+ */
+export function wentToThemeOnly( entities, stylesToTheme ) {
+	return entities.every(
+		( { name } ) =>
+			TEMPLATE_POST_TYPES.includes( name ) ||
+			( name === STYLES_ENTITY && stylesToTheme )
 	);
 }
 

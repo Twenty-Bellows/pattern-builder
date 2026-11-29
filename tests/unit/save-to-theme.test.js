@@ -8,11 +8,13 @@ import {
 	canSaveToTheme,
 	customizedMessage,
 	isCustomizedTemplate,
+	isStylesSaveRequest,
 	isTemplateCreateRequest,
 	isTemplateSaveRequest,
 	refusalMessage,
 	savedToThemeMessage,
 	themeSaveOf,
+	wentToThemeOnly,
 } from '../../src/utils/saveToTheme';
 import { resetSettings } from '../../src/site-editor/settings';
 import templateActions, {
@@ -182,6 +184,58 @@ describe( 'isTemplateSaveRequest', () => {
 				path: '/wp/v2/templates-of-doom',
 			} )
 		).toBe( false );
+	} );
+} );
+
+describe( 'isStylesSaveRequest', () => {
+	it( 'is a write to the site’s Global Styles', () => {
+		expect(
+			isStylesSaveRequest( {
+				method: 'PUT',
+				path: '/wp/v2/global-styles/12?_locale=user',
+			} )
+		).toBe( true );
+		expect(
+			isStylesSaveRequest( {
+				method: 'POST',
+				url: 'https://example.com/wp-json/wp/v2/global-styles/12',
+			} )
+		).toBe( true );
+	} );
+
+	it( 'is not a read, a revision, or the theme’s own styles', () => {
+		expect(
+			isStylesSaveRequest( { path: '/wp/v2/global-styles/12' } )
+		).toBe( false );
+		expect(
+			isStylesSaveRequest( {
+				method: 'POST',
+				path: '/wp/v2/global-styles/12/revisions',
+			} )
+		).toBe( false );
+		expect(
+			isStylesSaveRequest( {
+				method: 'POST',
+				path: '/wp/v2/global-styles/themes/simple-theme',
+			} )
+		).toBe( false );
+		expect( isStylesSaveRequest( undefined ) ).toBe( false );
+	} );
+} );
+
+describe( 'wentToThemeOnly', () => {
+	const part = { kind: 'postType', name: 'wp_template_part', key: 'a//b' };
+	const styles = { kind: 'root', name: 'globalStyles', key: 12 };
+	const page = { kind: 'postType', name: 'page', key: 3 };
+
+	it( 'is true for templates, and for styles whose save wrote a file', () => {
+		expect( wentToThemeOnly( [ part ], false ) ).toBe( true );
+		expect( wentToThemeOnly( [ part, styles ], true ) ).toBe( true );
+	} );
+
+	it( 'is false when styles stayed on the site, or something else was saved', () => {
+		expect( wentToThemeOnly( [ part, styles ], false ) ).toBe( false );
+		expect( wentToThemeOnly( [ styles, page ], true ) ).toBe( false );
 	} );
 } );
 

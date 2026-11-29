@@ -135,6 +135,21 @@ class Site {
 	}
 
 	/**
+	 * Puts a file into the active theme's copy on the site, as someone working on the
+	 * theme would have.
+	 *
+	 * @param {string} path    Path inside the theme, such as `styles/dark.json`.
+	 * @param {string} content What the file holds.
+	 */
+	async writeThemeFile( path, content ) {
+		await this.requestUtils.rest( {
+			method: 'POST',
+			path: `${ HELPER }/theme-file`,
+			data: { path, content },
+		} );
+	}
+
+	/**
 	 * Lists every file of the active theme.
 	 *
 	 * @return {Promise<string[]>} Paths inside the theme, sorted.
