@@ -181,8 +181,43 @@ async function frontEnd( page ) {
 	return { requested, ...seen };
 }
 
+/**
+ * Edits the site's styles the way the Styles panel does.
+ *
+ * @param {import('@playwright/test').Page} page  The page.
+ * @param {number}                          id    The id of the Global Styles.
+ * @param {Object}                          edits `settings` and `styles`.
+ */
+async function editStyles( page, id, edits ) {
+	await page.evaluate(
+		( [ recordId, changes ] ) =>
+			window.wp.data
+				.dispatch( 'core' )
+				.editEntityRecord( 'root', 'globalStyles', recordId, changes ),
+		[ id, edits ]
+	);
+}
+
+/**
+ * What the site keeps as its styles.
+ *
+ * @param {Object} requestUtils The REST client.
+ * @param {number} id           The id of the Global Styles.
+ * @return {Promise<Object>} The record, as it is stored.
+ */
+function storedStyles( requestUtils, id ) {
+	return requestUtils.rest( {
+		path: `/wp/v2/global-styles/${ id }`,
+		params: { context: 'edit' },
+	} );
+}
+
+const USES_IT = {
+	typography: { fontFamily: 'var(--wp--preset--font-family--pb-test)' },
+};
+
 test.describe( 'A font from the Font Library', () => {
-	test( 'moves into the theme as it is uploaded, and the library shows it as the theme’s', async ( {
+	test( 'is the site’s while it is only installed, and moves into the theme once the styles use it', async ( {
 		admin,
 		page,
 		requestUtils,
@@ -196,7 +231,8 @@ test.describe( 'A font from the Font Library', () => {
 				.__experimentalGetCurrentGlobalStylesId()
 		);
 
-		// The library saves the site's styles itself once the font is installed.
+		// The library saves the site's styles itself once the font is installed. Nothing
+		// uses the font yet, so that save writes nothing to the theme.
 		await library.getByRole( 'tab', { name: 'Upload' } ).click();
 		await library
 			.locator( 'input[type="file"]' )
@@ -204,6 +240,31 @@ test.describe( 'A font from the Font Library', () => {
 		await expect(
 			library.getByText( 'Fonts were installed successfully.' )
 		).toBeVisible();
+		await library.getByRole( 'tab', { name: 'Library' } ).click();
+		const listed = library.getByRole( 'button', { name: /PB Test/ } );
+		await expect( listed ).toHaveCount( 1 );
+		await expect( listed ).toContainText(
+			/1( of |\/)1 (variants )?active/
+		);
+
+		expect( await site.themeFile( 'theme.json' ) ).toBe( before );
+		expect( await site.themeFiles() ).not.toContain( THEME_FONT );
+		await expect(
+			page
+				.getByTestId( 'snackbar' )
+				.filter( { hasText: 'Saved to theme' } )
+		).toHaveCount( 0 );
+		const installed = await storedStyles( requestUtils, id );
+		expect(
+			installed.settings.typography.fontFamilies.custom.map(
+				( family ) => family.slug
+			)
+		).toEqual( [ 'pb-test' ] );
+
+		// Chosen for the site's text, and saved with WordPress's own Save.
+		await openSiteEditor( { admin, page } );
+		await editStyles( page, id, { styles: USES_IT } );
+		await saveInSiteEditor( page );
 		await expect(
 			page.getByTestId( 'snackbar' ).filter( {
 				hasText: `Saved to theme · theme.json, ${ THEME_FONT }`,
@@ -234,118 +295,110 @@ test.describe( 'A font from the Font Library', () => {
 			} ),
 		] );
 		expect( families[ 1 ] ).not.toHaveProperty( 'preview' );
-		// Every line the file had is still there: the family was put in, and nothing else touched.
-		expect( linesGone( before, file ) ).toEqual( [] );
 		expect( file ).not.toContain( new URL( page.url() ).host );
 
 		// The site's styles hold nothing; the library keeps its entry and its file.
-		const stored = await requestUtils.rest( {
-			path: `/wp/v2/global-styles/${ id }`,
-			params: { context: 'edit' },
-		} );
+		const stored = await storedStyles( requestUtils, id );
 		expect( stored.settings ).toEqual( {} );
+		expect( stored.styles ).toEqual( {} );
 		expect( await site.posts( 'wp_font_family' ) ).toHaveLength( 1 );
 		expect( await site.posts( 'wp_font_face' ) ).toHaveLength( 1 );
 
 		// The library lists it as the theme's, active, and its own copy as not.
-		await library.getByRole( 'tab', { name: 'Library' } ).click();
-		const listed = library.getByRole( 'button', { name: /PB Test/ } );
-		await expect( listed ).toHaveCount( 2 );
-		await expect( listed.nth( 0 ) ).toContainText(
+		const again = await openFontLibrary( { admin, page, site } );
+		const both = again.getByRole( 'button', { name: /PB Test/ } );
+		await expect( both ).toHaveCount( 2 );
+		await expect( both.nth( 0 ) ).toContainText(
 			/1( of |\/)1 (variants )?active/
 		);
-		await expect( listed.nth( 1 ) ).toContainText(
+		await expect( both.nth( 1 ) ).toContainText(
 			/0( of |\/)1 (variants )?active/
 		);
+
+		// Turning the theme's font off there is the site's choice: the file keeps the font.
+		const moved = await site.themeFile( 'theme.json' );
+		await both.nth( 0 ).click();
+		await again.getByRole( 'checkbox' ).first().uncheck();
+		await again.getByRole( 'button', { name: 'Update' } ).click();
+		await expect(
+			again.getByText( 'Font family updated successfully.' )
+		).toBeVisible();
+		expect( await site.themeFile( 'theme.json' ) ).toBe( moved );
+		expect( await site.themeFiles() ).toContain( THEME_FONT );
+		const off = await storedStyles( requestUtils, id );
+		expect(
+			off.settings.typography.fontFamilies.theme.map(
+				( family ) => family.slug
+			)
+		).not.toContain( 'pb-test' );
 
 		expect( await site.debugLog() ).toBe( '' );
 	} );
 
-	test( 'activated on the site moves into the theme with WordPress’s own Save, and the front end loads the theme’s file', async ( {
+	test( 'that the styles use moves with WordPress’s own Save, one that they do not stays, and the front end loads the theme’s file', async ( {
 		admin,
 		editor,
 		page,
 		requestUtils,
 		site,
 	} ) => {
-		// Installed as the Font Library installs it, with nothing in the site's styles yet.
-		const family = await requestUtils.rest( {
-			method: 'POST',
-			path: '/wp/v2/font-families',
-			multipart: {
-				font_family_settings: JSON.stringify( {
-					name: 'PB Test',
-					slug: 'pb-test',
-					fontFamily: '"PB Test", sans-serif',
-				} ),
-			},
-		} );
-		const faces = [];
-		for ( const [ weight, fixture ] of [
-			[ '400', 'pb-test-regular.woff2' ],
-			[ '700', 'pb-test-bold.woff2' ],
-		] ) {
-			const face = await requestUtils.rest( {
+		// Installed as the Font Library installs them, with nothing in the site's styles yet.
+		const install = async ( name, slug, files ) => {
+			const family = await requestUtils.rest( {
 				method: 'POST',
-				path: `/wp/v2/font-families/${ family.id }/font-faces`,
+				path: '/wp/v2/font-families',
 				multipart: {
-					font_face_settings: JSON.stringify( {
-						fontFamily: 'PB Test',
-						fontWeight: weight,
-						fontStyle: 'normal',
-						src: 'font',
+					font_family_settings: JSON.stringify( {
+						name,
+						slug,
+						fontFamily: `"${ name }", sans-serif`,
 					} ),
-					font: {
-						name: fixture,
-						mimeType: 'font/woff2',
-						buffer: fs.readFileSync( path.join( FONTS, fixture ) ),
-					},
 				},
 			} );
-			faces.push( face.font_face_settings );
-		}
-		expect( faces[ 0 ].src ).toContain( '/uploads/fonts/' );
-		expect( await site.themeFile( 'theme.json' ) ).not.toContain(
-			'pb-test'
-		);
+			const faces = [];
+			for ( const [ weight, fixture ] of files ) {
+				const face = await requestUtils.rest( {
+					method: 'POST',
+					path: `/wp/v2/font-families/${ family.id }/font-faces`,
+					multipart: {
+						font_face_settings: JSON.stringify( {
+							fontFamily: name,
+							fontWeight: weight,
+							fontStyle: 'normal',
+							src: 'font',
+						} ),
+						font: {
+							name: `${ slug }-${ fixture }`,
+							mimeType: 'font/woff2',
+							buffer: fs.readFileSync(
+								path.join( FONTS, fixture )
+							),
+						},
+					},
+				} );
+				faces.push( face.font_face_settings );
+			}
 
-		// Activated and made the site's font, as the Font Library and Typography do.
+			return { ...family.font_family_settings, fontFace: faces };
+		};
+		const used = await install( 'PB Test', 'pb-test', [
+			[ '400', 'pb-test-regular.woff2' ],
+			[ '700', 'pb-test-bold.woff2' ],
+		] );
+		const tried = await install( 'PB Other', 'pb-other', [
+			[ '400', 'pb-test-bold.woff2' ],
+		] );
+		expect( used.fontFace[ 0 ].src ).toContain( '/uploads/fonts/' );
+
+		// Both activated, and one made the site's font, as the Font Library and Typography do.
 		const before = await site.themeFile( 'theme.json' );
 		const id = await openSiteEditor( { admin, page } );
-		await page.evaluate(
-			( [ recordId, changes ] ) =>
-				window.wp.data
-					.dispatch( 'core' )
-					.editEntityRecord(
-						'root',
-						'globalStyles',
-						recordId,
-						changes
-					),
-			[
-				id,
-				{
-					settings: {
-						typography: {
-							fontFamilies: {
-								custom: [
-									{
-										...family.font_family_settings,
-										fontFace: faces,
-									},
-								],
-							},
-						},
-					},
-					styles: {
-						typography: {
-							fontFamily:
-								'var(--wp--preset--font-family--pb-test)',
-						},
-					},
-				},
-			]
-		);
+		await editStyles( page, id, {
+			settings: {
+				typography: { fontFamilies: { custom: [ used, tried ] } },
+			},
+			styles: USES_IT,
+		} );
 
 		await saveInSiteEditor( page );
 		await expect(
@@ -356,25 +409,46 @@ test.describe( 'A font from the Font Library', () => {
 
 		const file = await site.themeFile( 'theme.json' );
 		const data = JSON.parse( file );
-		const declared = data.settings.typography.fontFamilies.find(
-			( { slug } ) => slug === 'pb-test'
-		);
-		expect( declared.fontFace.map( ( face ) => face.src ) ).toEqual( [
+		expect(
+			data.settings.typography.fontFamilies.map( ( { slug } ) => slug )
+		).toEqual( [ 'system-font', 'pb-test' ] );
+		expect(
+			data.settings.typography.fontFamilies[ 1 ].fontFace.map(
+				( face ) => face.src
+			)
+		).toEqual( [
 			`file:./${ THEME_FONT }`,
 			'file:./assets/fonts/pb-test-700-normal.woff2',
 		] );
 		expect( data.styles.typography.fontFamily ).toBe(
-			'var(--wp--preset--font-family--pb-test)'
+			USES_IT.typography.fontFamily
 		);
-		// The one line gone is the bracket a comma was put after, for the styles that follow it.
-		expect( linesGone( before, file ) ).toEqual( [ ']' ] );
+		// Nothing the file had is gone but lines a comma was put after.
+		expect(
+			linesGone( before, file ).filter(
+				( line ) => ! [ ']', '}' ].includes( line )
+			)
+		).toEqual( [] );
+		expect(
+			( await site.themeFiles() ).filter( ( name ) =>
+				name.startsWith( 'assets/fonts/' )
+			)
+		).toEqual( [ THEME_FONT, 'assets/fonts/pb-test-700-normal.woff2' ] );
 
-		const stored = await requestUtils.rest( {
-			path: `/wp/v2/global-styles/${ id }`,
-			params: { context: 'edit' },
-		} );
-		expect( stored.settings ).toEqual( {} );
+		// The font nothing uses is still the site's, and nothing else is.
+		const stored = await storedStyles( requestUtils, id );
 		expect( stored.styles ).toEqual( {} );
+		expect( Object.keys( stored.settings ) ).toEqual( [ 'typography' ] );
+		expect( stored.settings.typography ).toEqual( {
+			fontFamilies: {
+				custom: [
+					expect.objectContaining( {
+						slug: 'pb-other',
+						fontFace: tried.fontFace,
+					} ),
+				],
+			},
+		} );
 
 		// The editor has nothing left to save and shows the font as the theme's.
 		const held = await page.evaluate( ( recordId ) => {
