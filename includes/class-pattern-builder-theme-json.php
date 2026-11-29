@@ -139,9 +139,11 @@ class Pattern_Builder_Theme_Json {
 	 * @param string $path         The file.
 	 * @param array  $data         What it should hold.
 	 * @param array  $allowed_dirs The folders the file may be in.
+	 * @param string $like         The text of a file whose formatting a new file takes, which
+	 *                             is how a parent theme's file is carried into a child.
 	 * @return true|WP_Error
 	 */
-	public static function write_file( $path, $data, $allowed_dirs = array() ) {
+	public static function write_file( $path, $data, $allowed_dirs = array(), $like = '' ) {
 		$guard = Pattern_Builder_Security::guard_theme_write( $path );
 		if ( is_wp_error( $guard ) ) {
 			return $guard;
@@ -155,9 +157,11 @@ class Pattern_Builder_Theme_Json {
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file.
 		$original = is_readable( $path ) ? file_get_contents( $path ) : false;
-		$text     = false === $original
-			? Pattern_Builder_Json_Text::encode( $data )
-			: Pattern_Builder_Json_Text::update( $original, $data );
+		if ( false === $original ) {
+			$text = '' === (string) $like ? Pattern_Builder_Json_Text::encode( $data ) : Pattern_Builder_Json_Text::update( (string) $like, $data );
+		} else {
+			$text = Pattern_Builder_Json_Text::update( $original, $data );
+		}
 
 		if ( $text === $original ) {
 			return true;

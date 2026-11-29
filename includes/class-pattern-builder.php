@@ -29,6 +29,8 @@ require_once __DIR__ . '/class-pattern-builder-theme-json-files.php';
 require_once __DIR__ . '/class-pattern-builder-theme-json.php';
 require_once __DIR__ . '/class-pattern-builder-template-store.php';
 require_once __DIR__ . '/class-pattern-builder-save-to-theme.php';
+require_once __DIR__ . '/class-pattern-builder-global-styles-checks.php';
+require_once __DIR__ . '/class-pattern-builder-styles-to-theme.php';
 require_once __DIR__ . '/class-safe-css.php';
 require_once __DIR__ . '/class-pattern-builder-theme-styles.php';
 require_once __DIR__ . '/class-pattern-builder-block-style-variations.php';

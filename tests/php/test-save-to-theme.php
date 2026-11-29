@@ -331,7 +331,7 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 
 		$this->assertSame( 403, $response->get_status() );
 		$this->assertSame( 'pattern_builder_file_mods_disallowed', $response->get_data()['code'] );
-		$this->assertStringContainsString( 'Save templates to the theme', $response->get_data()['message'] );
+		$this->assertStringContainsString( 'Save to the theme', $response->get_data()['message'] );
 		$this->assertSame( $before, $this->file( 'templates/index.html' ) );
 		$this->assertSame( 0, $this->rows() );
 	}

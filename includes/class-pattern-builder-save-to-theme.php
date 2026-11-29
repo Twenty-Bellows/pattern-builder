@@ -1,7 +1,7 @@
 <?php
 /**
- * Save goes to the theme: the Site Editor's own Save, for a template or a template part,
- * writes the theme's file.
+ * Save goes to the theme: the Site Editor's own Save, for a template, a template part or
+ * styles, writes the theme's files.
  *
  * @package PatternBuilder
  */
@@ -22,7 +22,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * The one place a core REST route is intercepted: creating or updating a template or a
- * template part, answered from the theme's file instead of a row in the database.
+ * template part, answered from the theme's file instead of a row in the database, and
+ * updating Global Styles, which `Pattern_Builder_Styles_To_Theme` folds into the theme.
  */
 class Pattern_Builder_Save_To_Theme {
 	/**
@@ -128,7 +129,7 @@ class Pattern_Builder_Save_To_Theme {
 				'permission_callback' => static function () {
 					return current_user_can( 'edit_theme_options' )
 						? true
-						: new WP_Error( 'pb_forbidden', __( 'You cannot change how templates are saved on this site.', 'pattern-builder' ), array( 'status' => rest_authorization_required_code() ) );
+						: new WP_Error( 'pb_forbidden', __( 'You cannot change how the Site Editor saves on this site.', 'pattern-builder' ), array( 'status' => rest_authorization_required_code() ) );
 				},
 				'args'                => array(
 					'enabled' => array(
@@ -162,6 +163,11 @@ class Pattern_Builder_Save_To_Theme {
 	public function dispatch( $result, $request, $route, $handler ) {
 		if ( null !== $result || ! $request instanceof WP_REST_Request ) {
 			return $result;
+		}
+
+		$styles = self::is_enabled() && wp_is_block_theme() ? Pattern_Builder_Styles_To_Theme::intercepted( $request, $handler ) : null;
+		if ( null !== $styles ) {
+			return ( new Pattern_Builder_Styles_To_Theme() )->save( $styles, $request );
 		}
 
 		$save = self::intercepted_save( $request, $handler );
@@ -392,7 +398,7 @@ class Pattern_Builder_Save_To_Theme {
 					$saved->get_error_code(),
 					sprintf(
 						/* translators: %s: why the theme's file could not be written. */
-						__( '%s Nothing was saved: Save writes to the theme while “Save templates to the theme” is on in Pattern Builder’s configuration.', 'pattern-builder' ),
+						__( '%s Nothing was saved: Save writes to the theme while “Save to the theme” is on in Pattern Builder’s configuration.', 'pattern-builder' ),
 						$saved->get_error_message()
 					),
 					array_merge( (array) $saved->get_error_data(), array( 'status' => 403 ) )
