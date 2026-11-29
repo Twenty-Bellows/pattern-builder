@@ -193,7 +193,13 @@ assets are composed at render, and a hard-coded URL breaks the moment the theme
 moves.
 
 Each of these takes a `destination`: the theme's `theme.json`, or Global
-Styles. A theme with no theme.json is refused for the first and sent to the
+Styles. A write to `theme.json`, or to a variation's file, changes only the
+bytes that say what changed and leaves the file's formatting as it was
+([architecture](architecture.md#json-files-keep-their-formatting)). `set-global-styles`
+still refuses a `css` property wherever it finds one: a person's own save in
+the Site Editor writes CSS into the theme
+([architecture](architecture.md#styles)), and nothing an agent or a cloud
+install sends does. A theme with no theme.json is refused for the first and sent to the
 second — from WordPress 7.0. Before it such a theme has no Global Styles
 storage either (`site_styles_need_a_theme_json()`), so both refusals say that
 there is nowhere to write and that the way out is a theme.json or a newer

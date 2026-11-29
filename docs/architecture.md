@@ -7,9 +7,9 @@ the patternbuilderwp.com integration is [`cloud.md`](cloud.md).
 
 Theme pattern files are the single source of truth. Nothing is mirrored into the
 database, a synced pattern is referenced by its slug rather than by a post ID,
-and no core REST route is intercepted but one: saving a template or a template
-part, which [writes the theme's file](#save-goes-to-the-theme) while a switch
-is on.
+and no core REST route is intercepted but the Site Editor's saves: a template,
+a template part and styles, which [write the theme's files](#save-goes-to-the-theme)
+while a switch is on.
 
 Two constraints shaped the design, and each is answered with a mechanism core
 already uses elsewhere.
@@ -659,6 +659,49 @@ notice, which since WordPress 7.2 says only that updating failed and to try
 again. It does that for a refusal only: this plugin's own, or another 4xx that
 comes in plain words. A server error, an answer that isn't JSON and a lost
 connection keep the editor's notice and its details.
+
+### JSON files keep their formatting
+
+A write to `theme.json` or to a file in `styles/` changes the bytes that say
+what changed and no others. Every such write goes through
+`Pattern_Builder_Theme_Json::write_file()`: the abilities' design-system
+writers, tokens and variations from the cloud, fonts, the title and area a
+template is recorded with, a block style variation's partial, and a save of
+styles in the Site Editor.
+
+Decoding a file and encoding it again can't do this. Written back in the file's
+own indentation, 43 of the 77 theme.json and variation files in WordPress's
+bundled themes and this repository's came back byte for byte; the rest write a
+short list on one line, end without a newline, or space a colon another way.
+So `Pattern_Builder_Json_Text::update()` works on the text. It reads the
+document into values that each know where they start and end, lays the new data
+over them, and makes only these changes:
+
+- a scalar that changed is replaced where it stands;
+- a member or an item that is new is put in after its last sibling, set out as
+  that sibling is: on its own line at the same indentation, or on the same line
+  after a comma and whatever space the file uses there. Anything nested in it
+  is indented with the file's own unit and newline;
+- a member or an item that is gone is removed with one comma;
+- in a list, the items both ends still share stay, the items between are laid
+  over one another in order, and the rest is removed or put in.
+
+A value that didn't change is never rewritten, so its number form (`1.0`,
+`1e3`), its escapes (`\/`, `\u00e9`), an empty `{}` or `[]`, the order of
+keys, a byte order mark and the last newline or the lack of one all stay. New
+text follows the file: escaped slashes and escaped characters when the file
+escapes them. The result is decoded and compared with the data before it is
+used; text that isn't JSON, or a result that doesn't compare, is written out
+whole in the file's style instead. A file that doesn't exist yet is written
+with tabs. The write is `safe_file_replace()`, and WordPress is made to read
+the file again (`forget()`): `wp_clean_theme_json_cache()` leaves each decoded
+file cached for the rest of the request, which
+`Pattern_Builder_Theme_Json_Files` clears.
+
+`tests/php/test-json-text.php` holds the four properties on real files and on
+ones written every other way: writing back what was read changes nothing,
+changing a value changes its bytes, adding a key only inserts, and removing one
+removes the member and its comma.
 
 ## Pattern categories
 
@@ -1521,12 +1564,13 @@ stops treating the theme as a block theme. A template a plugin registered is rea
 
 ## Save goes to the theme
 
-While the switch is on, saving a template or a template part in the Site Editor
-writes the theme's file. There is no export step, and nothing is left in the
-database to render in place of the file afterwards. The person uses WordPress's
-own Save.
+While the switch is on, saving a template, a template part or styles in the Site
+Editor writes the theme's files. There is no export step, and nothing is left in
+the database to render in place of a file afterwards. The person uses
+WordPress's own Save. What follows is a template's save; a save of styles
+differs where [Styles](#styles) says.
 
-**This is the one core route the plugin intercepts**, and
+**These are the only core routes the plugin intercepts**, and
 `Pattern_Builder_Save_To_Theme` is the one place it happens. It filters
 `rest_dispatch_request`, which WordPress asks after it has validated the request
 and run the route's permission check, and before `rest_request_after_callbacks`.
@@ -1543,8 +1587,8 @@ on. Everything else is left to core:
   Core refuses to delete a template that is a theme file, so one saved this way
   is removed as any theme file is, or with the `delete-template` ability;
 - a template filed under a theme that isn't active;
-- every other entity. Pages, navigation menus and global styles in the same
-  Save are saved as they always were;
+- every other entity. Pages and navigation menus in the same Save are saved as
+  they always were;
 - anything that isn't a REST save: `wp_update_post()` on a `wp_template` from
   WP-CLI or another plugin writes a row, as before. Only the editor's route is
   intercepted, because that is the one whose answer the plugin can see through.
@@ -1680,6 +1724,113 @@ The file is written with `safe_file_replace()`, beside the old one and renamed
 over it, so a request that reads the template during a save reads one or the
 other.
 
+### Styles
+
+Saving styles in the Site Editor is the third save that goes to the theme.
+WordPress keeps what a person changes in Styles as one `wp_global_styles` post
+per theme, laid over the theme's own `theme.json` on every request. The same
+filter answers the update of that post (`update_item` of core's
+`WP_REST_Global_Styles_Controller`, for the active theme's post) and hands it to
+`Pattern_Builder_Styles_To_Theme`, which folds what was saved into the theme's
+file and empties the post. Revisions, the theme's own styles and the variations
+list are other routes, and core's.
+
+**Core checks the save first.** The controller's callback is what validates a
+styles save, and replacing it would skip that. So the fold starts by asking core
+what it would have stored: `Pattern_Builder_Global_Styles_Checks` runs the
+controller's own preparation, which validates the site's CSS and fills in the
+half of `settings` and `styles` the request left out, and then the
+`content_save_pre` filters every post's content passes on its way into the
+database. That is where WordPress takes out what the person saving may not
+write: for someone without `unfiltered_html`, as a site administrator on a
+multisite network is, `wp_filter_global_styles_post()` drops every property it
+doesn't know to be safe, and every `css`, which needs `edit_css`. What is folded
+is what comes out. Core validates the site's CSS and no block's, so each block's
+`css` is put through the same check before it goes into a file. A person's CSS
+does not go through `Safe_Css`, which exists for CSS that arrives from somewhere
+else ([`cloud.md`](cloud.md)).
+
+**Which file.** The editor has no record of which style variation a site uses:
+choosing one copies its settings and styles into the site's styles, and the
+editor shows a variation as chosen when the two are equal. So the fold compares
+too (`variation_of()`):
+
+- When what was saved holds more than half of the values of one of the theme's
+  style variations, it is that variation with changes, and the changes go into
+  the variation's file, `styles/<name>.json`. A value the save no longer holds
+  is removed from the file. The site goes on using the variation: its post is
+  left holding the variation as the file now reads, which is what makes the
+  editor show it as chosen, and customizes nothing. Choosing a variation and
+  changing nothing writes nothing.
+- Otherwise it is the theme's own styles with changes, and they go into
+  `theme.json`.
+
+A variation of colours alone, or of typography alone (the editor's own rule: a
+variation that is unchanged when only those properties are kept), is never the
+file. It is something added to a set of styles, so it is folded into whichever
+file the save belongs to: choosing a palette and saving makes it that file's
+palette. When several variations qualify, the one sharing the most values is
+taken. A parent theme's variation saved from a child theme is written into the
+child under the same file name, which WordPress reads in place of the parent's.
+
+**What folding does to `theme.json`.** The saved styles are an overlay, and they
+are laid over the file the way core lays them over the theme, so the site looks
+the same before and after:
+
+- A value the theme already has is not written. Under a child theme that is the
+  parent's and the child's together, so only what differs lands in the child's
+  `theme.json`, which is created when there is none. The parent's is never
+  changed.
+- Presets (the palette, gradients, duotone, font sizes, font families, spacing
+  sizes, shadows and the rest of core's `PRESETS_METADATA`, for the site and for
+  each block) are kept by origin in the saved styles and as one list in a file.
+  The theme's list as the person left it replaces the file's. A preset the
+  person added joins it, in place of the theme's preset of the same slug when
+  there is one. An entry that came back as it went out is left as the file
+  writes it, since core hands the editor names it filled in or translated.
+- Something turned off, a preset removed, a list of units cut down: the file
+  says so, because the saved styles say so.
+- Block style variations are folded where `theme.json` keeps them,
+  `styles.blocks.<block>.variations.<name>`, which WordPress lays over a
+  variation's own partial in `styles/`. The partial is not rewritten: it styles
+  every block type it names, and the edit was to one.
+- The file's `version` is never changed. Saved styles are version 3; every key
+  they can hold means the same in a version 2 file, and a version 1 file, where
+  settings have other names, is refused.
+
+**What stays on the site**, in the post, with a note in the response:
+
+- a font family whose files are in the uploads folder. Its faces point at this
+  site, and bringing a font into the theme is another piece of work. Styles that
+  use the family are folded all the same, and go on working because the family
+  is still in the site's styles;
+- a change to WordPress's own default presets, which a theme's file has nowhere
+  to say;
+- any value that holds an address on this site: with its scheme, without it, or
+  as a path from the root into the uploads folder. That includes CSS with such a
+  `url()`. The value stays whole; nothing is rewritten.
+
+A background image from the media library is the exception: its file is copied
+into `assets/images/` through `Pattern_Builder_Assets`, and the file gets
+`file:./assets/images/…`, which WordPress resolves against the theme, without
+the attachment's ID.
+
+**If the write fails, the save fails**, as for a template, and the post is not
+touched. If the post can't be updated after the file was written, the file is
+put back as it was and an image brought in is taken out, so a failed save leaves
+the theme as it found it.
+
+**The answer is core's own**: the post as it now stands, prepared by the same
+controller, which for an emptied post is empty `settings` and `styles`. A save
+that wrote a file adds the `pattern_builder_theme_save` field and the header a
+template's save carries, naming `theme.json` or the variation's file.
+
+**Styles that were already saved on the site** when the switch came on stay
+there until the next save of styles, which folds everything the post holds:
+the editor always sends the whole of `settings` or `styles`. WordPress's own
+**Reset styles** removes them instead. There is no notice and no control for
+this.
+
 ### The switch
 
 One site option, `pattern_builder_save_to_theme`, holding `yes` or `no` once
@@ -1689,10 +1840,10 @@ for `production`, so the plugin left active on a live site doesn't turn a
 client's save into a theme write. The `pattern_builder_save_to_theme` filter has
 the last word. The option is removed on uninstall.
 
-A person sets it with one toggle, **Save templates to the theme**, under
+A person sets it with one toggle, **Save to the theme**, under
 Configuration in the editor's Pattern Builder sidebar, through
 `POST /pattern-builder/v1/save-to-theme`. The sentence beside it is the one
-place the costs are said: WordPress keeps no revisions of a template saved this
+place the costs are said: WordPress keeps no revisions of what is saved this
 way, because the theme's history is git; and on a multisite network the option
 is each site's own but the theme is shared, so one site's save changes the file
 for every site that uses the theme.
@@ -1705,12 +1856,14 @@ stays until someone edits and saves it, chooses Save to theme, or resets it.
 `SaveToThemeMonitor`, in the editor bundle, adds three things and nothing else.
 
 **"Saved to theme · parts/header.html."** An `apiFetch` middleware reads
-`pattern_builder_theme_save` from each template save's response. When
+`pattern_builder_theme_save` from the response of each save of a template or of
+styles, so a save of styles says `theme.json` or the variation's file. When
 WordPress's own snackbar for the save appears (`editor-save` for one entity,
 `site-editor-save-success` for the Save panel), it is replaced under the same id
 by one naming the files, up to three by name and more by count. If the same
 save also held things that didn't go to the theme, WordPress's words stay and
-the files follow them. WordPress raises no findable snackbar when a template is
+the files follow them; styles count as gone to the theme when their save wrote a
+file. A header and styles saved together end in one message naming both files. WordPress raises no findable snackbar when a template is
 created, so that one is said beside it.
 
 **Why a save was refused.** WordPress says "Saving failed." and nothing more.
@@ -1741,6 +1894,13 @@ every save, so the first save of a session used to be followed by the template
 as it was before: stored on the site, customized. The monitor asks for both
 lists itself when the first template save comes back, which uses the printed
 copies up and leaves the editor's request to reach the server.
+
+**The theme's styles are read again.** The editor reads the theme's own styles
+and its variations once and lays the site's over them. A save of styles moves
+values from one to the other, so before the editor is handed the answer the
+monitor fetches both again (`refreshThemeStyles()`) and gives them to the store.
+The canvas, the Styles screen and the Style Book then show the theme as the file
+has it, with nothing of the site's left to save or reset.
 
 **After a save** the entity is clean, undo and redo work as after any save, and
 a reload shows the file. The first paragraph of this section is what a browser
@@ -1875,14 +2035,16 @@ the reason, until a later attempt succeeds or the theme registers them itself.
 | `Pattern_Builder_Site_Editor` | WordPress 7.2's entity actions and fields for the Site Editor's Patterns list, Save to theme on its template and part rows, and the script modules behind them. See [above](#the-site-editors-patterns-list). |
 | `Pattern_Builder_Preview` | Whole-page renders, the lab-theme swap, and the grid's tiles. |
 | `Pattern_Builder_Assets` / `Pattern_Builder_Fonts` | The images and typefaces a pattern can point at. |
-| `Pattern_Builder_Theme_Json` | One load/save/edit door over the two places a theme.json-shaped config lives. |
+| `Pattern_Builder_Theme_Json` | One load/save/edit door over the two places a theme.json-shaped config lives, and `write_file()`, the one writer of a JSON file in the theme. |
+| `Pattern_Builder_Json_Text` | A JSON document as text: new data laid over it with every unchanged byte kept. See [above](#json-files-keep-their-formatting). |
 | `Pattern_Builder_Theme_Styles` | The `styles` half: deep merge, the `css` refusal, the report of what core's schema dropped. |
 | `Pattern_Builder_Block_Style_Variations` | The theme's `styles/*.json` partials. |
 | `Safe_Css` | The safe subset of literal CSS a variation may carry. See [`cloud.md`](cloud.md). |
 | `Pattern_Builder_Site_Data` | What block markup holds that names a row of this site's database, and its removal. See [above](#what-a-theme-write-removes). |
 | `Pattern_Builder_Markup_Checks` | The failures PHP can see and every one of them silent at render. |
 | `Pattern_Builder_Template_Store` | The theme's templates and template parts: resolved as core resolves them, written only into the active theme. See [below](#templates-and-template-parts). |
-| `Pattern_Builder_Save_To_Theme` | The Site Editor's Save for a template or a template part, answered from the theme's file: the one intercepted core route, reference restoration, site data, and the switch. See [above](#save-goes-to-the-theme). |
+| `Pattern_Builder_Save_To_Theme` | The Site Editor's Save for a template, a template part or styles, answered from the theme's files: the only intercepted core routes, reference restoration, site data, and the switch. See [above](#save-goes-to-the-theme). |
+| `Pattern_Builder_Styles_To_Theme` | A save of Global Styles folded into `theme.json` or the style variation the site uses. `Pattern_Builder_Global_Styles_Checks` reaches core's own validation of that save. See [above](#styles). |
 | `Pattern_Builder_Template_Checks` | The markup checks, plus what a theme file may not carry and what will not travel with it. |
 | `Pattern_Builder_Usage` | Where a pattern is used: the patterns, templates, template parts and posts that place it, directly or through another pattern. See [`abilities.md`](abilities.md). |
 | `Pattern_Builder_References` | Every place that names a pattern, the rewrite that points them at its new address when it's converted, and the instances a delete asks about. See [above](#converting-between-theme-and-user). |
@@ -1900,7 +2062,7 @@ Three classic webpack bundles:
   "Create theme pattern" in the Options menu, the document panels for
   `pb_pattern` and `wp_block` (Source with conversion, Synced Status, Metadata,
   Associations, Bindings), the save monitor, and `SaveToThemeMonitor` for
-  templates.
+  templates and styles.
 - **`PatternBuilder_Runtime`** — the vendored content runtime, enqueued only
   when this plugin owns it.
 - **`PatternBuilder_Admin`** — the browse grid, and the edit-mode boot of

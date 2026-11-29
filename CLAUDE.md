@@ -128,10 +128,17 @@ version to agree in all four places it is read from: `package.json`, readme.txt'
 The things that bite. Each is expanded in the document beside it.
 
 - **Theme pattern files are the single source of truth.** Nothing is mirrored
-  into the database, and no core REST route is intercepted but one: saving a
-  template or a template part, which `Pattern_Builder_Save_To_Theme` answers by
-  writing the theme's file while its switch is on. That class is the only place
-  a core route is answered. ([architecture](docs/architecture.md#save-goes-to-the-theme))
+  into the database, and no core REST route is intercepted but the Site
+  Editor's saves: a template, a template part, and Global Styles, which
+  `Pattern_Builder_Save_To_Theme` answers by writing the theme's files while
+  its switch is on. That class is the only place a core route is answered; it
+  hands a styles save to `Pattern_Builder_Styles_To_Theme`.
+  ([architecture](docs/architecture.md#save-goes-to-the-theme))
+- **A write to a JSON file of the theme's changes only the bytes that say what
+  changed.** `theme.json` and style variation files are written through
+  `Pattern_Builder_Theme_Json::write_file()`, which lays the new data over the
+  file's own text; nothing re-encodes a file whole.
+  ([architecture](docs/architecture.md#json-files-keep-their-formatting))
 - **A save that goes to the theme never falls back to the database**, and never
   writes this site's addresses or database IDs into the file. A pattern the
   editor was sent as a copy goes back as a reference while its blocks still
