@@ -69,6 +69,38 @@ class PatternBuilder {
 	}
 
 	/**
+	 * One pattern in the Site Editor's Patterns list on WordPress 7.2 when it
+	 * is laid out as a table: its row.
+	 *
+	 * @param {string} title The pattern's title.
+	 * @return {import('@playwright/test').Locator} The row.
+	 */
+	siteEditorPatternRow( title ) {
+		return this.siteEditorPatterns.getByRole( 'row' ).filter( {
+			has: this.page.getByText( title, { exact: true } ),
+		} );
+	}
+
+	/**
+	 * Lays the Site Editor's Patterns list on WordPress 7.2 out as a table or
+	 * as a grid, and waits for it. The choice lasts until the site is reset.
+	 *
+	 * @param {'Table'|'Grid'} layout The layout's name.
+	 */
+	async setSiteEditorPatternsLayout( layout ) {
+		await this.siteEditorPatterns
+			.getByRole( 'button', { name: 'Layout', exact: true } )
+			.click();
+		await this.page
+			.getByRole( 'menuitemradio', { name: layout, exact: true } )
+			.click();
+		await this.page.keyboard.press( 'Escape' );
+		await this.siteEditorPatterns
+			.getByRole( layout === 'Table' ? 'table' : 'grid' )
+			.waitFor();
+	}
+
+	/**
 	 * Opens the Actions menu of a pattern in the Site Editor's Patterns list
 	 * on WordPress 7.2.
 	 *

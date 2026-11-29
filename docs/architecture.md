@@ -132,15 +132,20 @@ settings are printed where the editor script is and nowhere else. A module
 reads nothing a classic bundle leaves on `window`: whether one is enqueued
 beside it is not something it can count on.
 
-**Which rows are theme patterns.** The list shows every registered pattern as
-an item of type `pattern`, whoever registered it, and the item carries no
-source. So `mark_pattern_sources()` adds `pattern_builder_source: theme` to the
-entries of `/wp/v2/block-patterns/patterns` that are files in the theme — found
-by `Pattern_File_Store::get_theme_pattern_slugs()`, which reads headers and
-runs no pattern file, since this happens on every load of an editor; core
-copies every property of an entry onto its row, camel-cased, and
-`isThemePatternItem()` reads it there. The mark travels with the row, so a row
-that appears after the page loaded is judged like any other.
+**Where a row's pattern comes from.** The list shows every registered pattern
+as an item of type `pattern`, whoever registered it, and the item carries no
+source. So `mark_pattern_sources()` adds two properties to the entries of
+`/wp/v2/block-patterns/patterns`: `pattern_builder_source`, which is `theme`
+for a file in the theme and `plugin` for anything else that is not WordPress's
+own, and for a theme pattern `pattern_builder_synced`, straight from
+`Synced_Patterns::is_synced()`. The theme's slugs come from
+`Pattern_File_Store::get_theme_pattern_slugs()`, which reads headers and runs
+no pattern file, since this happens on every load of an editor. Core copies
+every property of an entry onto its row, camel-cased, and `getPatternKind()`,
+`isSyncedPattern()` and `isThemePatternItem()` read them there. The marks
+travel with the row, so a row that appears after the page loaded is judged like
+any other. A pattern made on the site needs none: it is a `wp_block` record,
+with core's own sync status on it.
 
 **The `--synced-instance` mapping.** A synced theme pattern is not listed under
 its own slug: `Editor_Support` hides it from the inserter and adds a companion
@@ -150,6 +155,50 @@ reference to it — and that companion is the row. `getPatternSlug()` in
 `getThemePattern()` returns the pattern in the shape the rest of the plugin
 passes around. Every action and field goes through those two rather than
 reading `item.name`.
+
+**The title and the label.** `update_fields()` runs on
+`wp_entity_fields_api_init` and calls `wp_update_entity_fields()` for two of
+core's fields of `postType` / `wp_block`, `title` and `sync-status`, naming
+`Pattern_Builder_Site_Editor::FIELDS_MODULE`. An update keeps everything core
+registered and lists the plugin's module after core's, and the editor merges
+the modules of a field in that order, so the `render` in
+`src/site-editor/pattern-fields.js` is the one used. That module imports
+core's, `@wordpress/core-fields/wp_block`, as the script module it is, and
+hands back to core's `render` every row it has nothing to say about — which is
+how a site pattern's title stays exactly what WordPress draws.
+
+| Row | Title | Label |
+|---|---|---|
+| Theme pattern | A link to the editor, the address Edit uses. No lock. | `Theme`, or `Theme · Synced` |
+| Site pattern | Core's, which the row itself makes clickable. | `Site`, or `Site · Synced` |
+| A plugin's pattern | Core's, lock included. | `Plugin` |
+| Anything else | Core's. | Core's. |
+
+A plugin's pattern keeps core's lock and its "This pattern cannot be edited",
+because for that row it is true: there is no file to write and nothing here
+opens it. Only a theme pattern's title opens it; the preview above it does not,
+because core decides which rows are clickable and a registered pattern is not
+one of them. The label is text, in the element and with the class core's own
+status has, so a grid shows it as the same badge and nothing about it depends
+on colour.
+
+The label can be sorted by and not filtered by. `enableSorting` is turned on,
+and the field's `getValue` is `getPatternSortKey()`: theme patterns, then the
+site's, then a plugin's, the synced first among each. Core's **Sync status**
+filter is left as it is, with its two choices, and still finds the synced and
+unsynced site patterns. It does not agree with the label about theme patterns:
+the Patterns list applies that filter itself, before any field is consulted,
+and counts every registered pattern as not synced, so *Synced* leaves out the
+rows labelled `Theme · Synced`. Nothing a field can do changes that. The
+field's own name is left as *Sync status* too, since it is the filter's name
+as well as the column's.
+
+The same field is shown in the editor's inspector for a site pattern, which
+therefore reads `Site · Synced` there as well.
+
+The Patterns list has two layouts on 7.2, grid and table, and both show the
+link and the label. In the table a theme pattern's row also shows Edit as a
+button, which is what a primary action is.
 
 The one action so far is **Edit**, offered on theme pattern rows only, which
 opens the pattern at the address `getAdminEditorUrl()` builds — the same edit
@@ -1163,13 +1212,16 @@ Three classic webpack bundles:
   post.php and rewrites the address bar; a string id would 404 there), and a
   `MainDashboardButton` fill whose Back button returns to the `back` URL.
 
-One script module, built by the second of the two configurations
+Two script modules, built by the second of the two configurations
 `webpack.config.js` exports (`--experimental-modules` is what makes there be
 two):
 
 - **`site-editor/pattern-actions`** — registered as
   `@pattern-builder/pattern-actions`: the JavaScript half of the actions on the
   Site Editor's Patterns list. See [above](#the-site-editors-patterns-list).
+- **`site-editor/pattern-fields`** — registered as
+  `@pattern-builder/pattern-fields`: the title and the label of each row of
+  that list.
 
 A module entry is a line in that configuration's `entry` and a line in
 `Pattern_Builder_Site_Editor::MODULES`. The module configuration waits for the
@@ -1179,9 +1231,12 @@ extraction for `scripts/script-module-externals-plugin.js`, since
 `@wordpress/scripts` has no way to give a module a classic WordPress package;
 the asset file it writes has the shape of core's own module asset
 files — classic handles under `dependencies`, script modules under
-`module_dependencies`, and a `version`.
+`module_dependencies`, and a `version`. Core's own field modules,
+`@wordpress/core-fields/*`, are script modules the stock list does not know;
+the configuration names them, so the fields module imports core's rather than
+reaching for a global that does not exist.
 
-Supporting modules: `src/site-editor/` (`pattern-item`, `settings`), `src/admin/` (App, PatternBrowser, editor-boot),
+Supporting modules: `src/site-editor/` (`pattern-item`, `settings`, `edit-url`), `src/admin/` (App, PatternBrowser, editor-boot),
 `src/cloud/` (see [`cloud.md`](cloud.md)), `src/components/`, `src/objects/`,
 `src/utils/` (`tileKey`, `patternTree`, `blockValidity`, `patternExport`,
 `telemetry`, `bindings`, `patternConversion`, `repointBlocks`,
