@@ -481,6 +481,104 @@ wherever it was opened from.
 What isn't followed: revisions and autosaves, which are history; block widgets
 and markup kept in options or post meta; and themes that aren't active.
 
+## Deleting, duplicating and renaming
+
+These three stand on the same finding of instances a conversion does, and none
+of them rewrites a place that uses the pattern.
+
+**Delete asks first only when the pattern has instances.** A deleted pattern's
+slug or post ID resolves to nothing, so every place that used it shows nothing
+where it was, and that is what the person is asked about; the places themselves
+are left as they were written. `Pattern_File_Store::delete_pattern()` is the
+one method behind it, for a theme pattern's file and a user pattern's post. It
+deletes a pattern nothing places. One that is placed it deletes only when told
+the caller has confirmed, and otherwise answers
+`pattern_builder_pattern_in_use` (409) carrying the instances. A plugin's
+pattern is refused: there is nothing of this site's to delete.
+
+Nothing blocks a delete the way the theme's files block a theme-to-user
+conversion. That refusal exists because the conversion would write a database
+ID into a theme file; a delete writes nothing, so a template or another pattern
+file that places the pattern is an instance like a page is, reported and
+confirmed. Instances are counted as `places()` counts them, so a draft or a
+trashed page that places the pattern is one.
+
+Two routes carry it. `GET /pattern-builder/v1/instances` takes the same `type`
+and `id` as the conversion route and answers `files`, `plugins`, `posts` (the
+first ten) and `postTotal`, in the shapes that route uses and with no
+filesystem paths; it reads and changes nothing. It is for whoever may delete
+the pattern: `edit_theme_options` for a theme pattern, and for a user pattern
+whoever may delete that post, so an Editor is asked about the user patterns an
+Editor can delete. A post the asker may not read is counted in `postTotal` and
+not named, so the count stays true and no title is shown to someone who could
+not have opened the post. The conversion route's answer is built from the same
+`instances()`. `DELETE` on the theme pattern
+route takes `confirmed`, and without it answers the same instances in the
+error's data, so a pattern that came into use between the question and the
+delete is still asked about. The parameter is not core's `force`, which on a
+`wp_block` chooses between the Trash and deleting and is sent as a matter of
+course by clients that mean nothing more than that.
+
+A user pattern is deleted through core's own `wp/v2/blocks` route, as it always
+was, because no core route is intercepted. So for a user pattern the question
+is the client's to ask, with the instances route; `delete_pattern()` enforces
+it for callers on the server. `PatternActionsPanel` asks the instances route
+for either kind, deletes straight away when the answer is empty, and otherwise
+shows `PatternDeleteDialog` before deleting with `confirmed`.
+
+**Duplicate keeps the kind.** `POST` to the collection with `duplicateOf` makes
+a theme pattern from a theme pattern, through `update_theme_pattern()`, and a
+user pattern from a user pattern, through `create_user_pattern()`;
+`Pattern_File_Store::duplicate_pattern()` does both. The answer is the new
+pattern as the collection lists it. Duplicating a theme pattern takes
+`edit_theme_options`; duplicating a user pattern takes what creating a
+`wp_block` and reading that one take, and only a user pattern the library
+lists is duplicated, so a draft or a trashed one is not found. The copy is
+titled `%s (Copy)`, the words core's editor gives a duplicate, unless the
+request sends a `title`. The string is this plugin's own to translate, because
+core ships its copy only to JavaScript. A theme copy is named after its
+original with `-copy`, and `unused_theme_name()` numbers it until neither a
+pattern nor a file has the name, since a file in the way would otherwise be
+written over. It is always named in the active theme's namespace: a copy of
+`studio/heroes/hero` is `{theme}/hero-copy`, because a three-segment name is a
+cloud name and the copy is not on the cloud.
+
+Every header is carried, the preserved comment lines among them, but two, and
+the same two are left off a user pattern's copy. The
+`Cloud:` reference is dropped: it names the original's copy on the cloud, and
+two local patterns answering to one cloud pattern would each update it over the
+other. An `Origin:` naming a cloud pattern is kept, because whose work a
+pattern started as is as true of the copy. An `Origin:` with a scheme is
+dropped, because `plugin:` is how `find_copy_of_plugin_pattern()` recognises
+the site's one copy of a registered pattern, and a second pattern carrying it
+would make that ambiguous.
+
+The content is the pattern as it was last saved. Images it points at elsewhere
+are not imported, and links to the theme's own files go back to the calls they
+were. Localization is all or nothing: the copy of a file that holds any
+localized string is written with every string localized, including ones the
+original had left plain, and the copy of a file that holds none has none. A
+file that holds any other PHP is not duplicated
+(`pattern_file_has_custom_php`), for the reason it is not saved: the pattern
+in hand is the output of one run, and a copy of that is not a copy of the file.
+A plugin's pattern is refused and pointed at `fromPlugin`, which already copies
+one into the theme.
+
+**Rename changes the title only**, as WordPress's own Rename does. A theme
+pattern's slug is its address and a user pattern's post ID is, and neither
+moves, so nothing needs repointing. An update whose only difference from the
+pattern on disk is its title goes through `update_theme_pattern()` with
+`title_only`, which rewrites the `Title:` line as text and leaves every other
+byte of the file alone. A whole write would do more than rename: it re-renders
+the file, so it would flatten localized strings unless asked to localize, and
+import the images the pattern points at. It is also why a file that is a
+program can be renamed though it can't be saved, since the one line changed is
+inside the header comment and `header_value()` keeps the title there. A user
+pattern is renamed through core's route, which leaves its slug alone. An
+update that changes anything else is a whole write as before, and one that
+sends a different `name` still moves the file, as the Metadata panel offers,
+and repoints nothing.
+
 ## Names
 
 A pattern installed from the cloud keeps its cloud name,
@@ -793,9 +891,9 @@ map*, then deletes the rows and the old capabilities.
 |---|---|
 | `Pattern_Builder` | Singleton bootstrap; requires and wires every component. |
 | `Pattern_Builder_Entity` | The rowless `pb_pattern` post type. |
-| `Pattern_Builder_REST_Patterns_Controller` | String-ID CRUD for theme patterns; the collection also lists `wp_block` so one request paints the library, and answers `?source=plugin` with the registered ones. |
-| `Pattern_File_Store` | The file pipeline: theme scanning, the registry read behind the Plugin tab, header round-trip, image import/export, conversions, cache flushing. |
-| `Pattern_Builder_API` | `POST /pattern-builder/v1/process-theme` (bulk localize / import images), and `GET /pattern-builder/v1/conversion`, what converting a pattern would touch. |
+| `Pattern_Builder_REST_Patterns_Controller` | String-ID CRUD for theme patterns; the collection also lists `wp_block` so one request paints the library, and answers `?source=plugin` with the registered ones. A create with `duplicateOf` duplicates a pattern, and a delete of a pattern in use waits for `confirmed`. |
+| `Pattern_File_Store` | The file pipeline: theme scanning, the registry read behind the Plugin tab, header round-trip, image import/export, conversions, delete and duplicate, cache flushing. |
+| `Pattern_Builder_API` | `POST /pattern-builder/v1/process-theme` (bulk localize / import images), `GET /pattern-builder/v1/conversion`, what converting a pattern would touch, and `GET /pattern-builder/v1/instances`, where a pattern is placed. |
 | `Pattern_Builder_Admin` | Appearance → Pattern Builder: the browse grid and the edit-mode boot. |
 | `Pattern_Builder_Editor` | Enqueues the management bundle on block-editor screens. |
 | `Pattern_Builder_Preview` | Whole-page renders, the lab-theme swap, and the grid's tiles. |
@@ -808,7 +906,7 @@ map*, then deletes the rows and the old capabilities.
 | `Pattern_Builder_Template_Store` | The theme's templates and template parts: resolved as core resolves them, written only into the active theme. See [below](#templates-and-template-parts). |
 | `Pattern_Builder_Template_Checks` | The markup checks, plus what a theme file may not carry and what will not travel with it. |
 | `Pattern_Builder_Usage` | Where a pattern is used: the patterns, templates, template parts and posts that place it, directly or through another pattern. See [`abilities.md`](abilities.md). |
-| `Pattern_Builder_References` | Every place that names a pattern, and the rewrite that points them at its new address when it's converted. See [above](#converting-between-theme-and-user). |
+| `Pattern_Builder_References` | Every place that names a pattern, the rewrite that points them at its new address when it's converted, and the instances a delete asks about. See [above](#converting-between-theme-and-user). |
 | `Pattern_Builder_Migration` | The one-time 1.x upgrade. |
 | `Pattern_Builder_Security` / `Pattern_Builder_Localization` | Path-validated filesystem helpers; pattern localization. |
 | Vendored runtime | `Pattern_Block`, `Pattern_Resolver`, `Block_Markup`, `Inner_HTML_Processor`, `Synced_Patterns`, `Editor_Support`. |
@@ -833,7 +931,8 @@ Three webpack bundles:
 Supporting modules: `src/admin/` (App, PatternBrowser, editor-boot),
 `src/cloud/` (see [`cloud.md`](cloud.md)), `src/components/`, `src/objects/`,
 `src/utils/` (`tileKey`, `patternTree`, `blockValidity`, `patternExport`,
-`telemetry`, `bindings`, `patternConversion`, `repointBlocks`), and
+`telemetry`, `bindings`, `patternConversion`, `repointBlocks`,
+`patternDeletion`), and
 `src/runtime/` (vendored; keep identical to the companion's `src/`).
 
 State comes from the core data stores (`core`, `core/editor`,
