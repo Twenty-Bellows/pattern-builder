@@ -1045,7 +1045,9 @@ on. Everything else is left to core:
 
 - a request that carries `source: theme`, which is how WordPress's Reset removes
   a customization;
-- deleting, autosaves and revisions, which have other callbacks or controllers;
+- deleting, autosaves and revisions, which have other callbacks or controllers.
+  Core refuses to delete a template that is a theme file, so one saved this way
+  is removed as any theme file is, or with the `delete-template` ability;
 - a template filed under a theme that isn't active;
 - every other entity. Pages, navigation menus and global styles in the same
   Save are saved as they always were;
