@@ -148,6 +148,7 @@ class Pattern_Builder_Styles_To_Theme {
 			$data[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ] = array(
 				'path'  => $plan['path'],
 				'notes' => array_values( array_unique( $plan['notes'] ) ),
+				'files' => array_values( array_unique( $plan['files'] ) ),
 			);
 			$response->set_data( $data );
 			$response->header( Pattern_Builder_Save_To_Theme::RESPONSE_HEADER, $plan['path'] );
@@ -252,7 +253,7 @@ class Pattern_Builder_Styles_To_Theme {
 	 *     path: the file as the theme names it; file: its full path; data: what it is to hold,
 	 *     or null when nothing in it changes; like: text whose formatting a new file takes;
 	 *     post: a callable giving { settings, styles } to keep on the site, called after the
-	 *     write; notes: string[]
+	 *     write; notes: string[]; files: the font files brought into the theme
 	 * }
 	 */
 	public static function plan( $user ) {
@@ -310,6 +311,7 @@ class Pattern_Builder_Styles_To_Theme {
 			'data'  => Pattern_Builder_Json_Text::same( $before, $folded['file'] ) ? null : $folded['file'],
 			'like'  => $like,
 			'notes' => $folded['notes'],
+			'files' => $folded['files'],
 			'post'  => static function () use ( $kept, $variation, $path, $user ) {
 				if ( null === $variation ) {
 					return $kept;
@@ -343,7 +345,8 @@ class Pattern_Builder_Styles_To_Theme {
 	 *                         merged data, or the variation as core reads it.
 	 * @param bool  $variation Whether the file is a style variation.
 	 * @return array|WP_Error { file: the data to write, kept: { settings, styles } that stay
-	 * on the site, notes: string[] }
+	 * on the site, notes: string[], files: the font files brought into the theme, as the
+	 * theme names them }
 	 */
 	public static function fold( $file, $user, $base, $variation = false ) {
 		$kept    = array(
@@ -351,6 +354,7 @@ class Pattern_Builder_Styles_To_Theme {
 			'styles'   => array(),
 		);
 		$notes   = array();
+		$files   = array();
 		$can_css = current_user_can( 'edit_css' );
 		// WordPress filters what a person without this may save, and a value it dropped is not one they removed.
 		$can_remove = $variation && current_user_can( 'unfiltered_html' );
@@ -432,6 +436,27 @@ class Pattern_Builder_Styles_To_Theme {
 			}
 
 			foreach ( isset( $origins['custom'] ) && is_array( $origins['custom'] ) ? $origins['custom'] : array() as $entry ) {
+				$font = 'fontFamilies' === end( $path ) ? Pattern_Builder_Fonts_To_Theme::move( $entry, self::entry_of( $presets, $entry ), array( self::class, 'names_this_site' ) ) : null;
+				if ( is_wp_error( $font ) ) {
+					return $font;
+				}
+				if ( null !== $font ) {
+					foreach ( $font['files'] as $relative ) {
+						self::$imported[] = get_stylesheet_directory() . '/' . $relative;
+						$files[]          = $relative;
+					}
+					$notes = array_merge( $notes, $font['notes'] );
+					if ( null !== $font['family'] ) {
+						$presets = self::with_entry( $presets, $font['family'] );
+					}
+					if ( null !== $font['stays'] ) {
+						$stays   = _wp_array_get( $kept, array_merge( $path, array( 'custom' ) ), array() );
+						$stays[] = $font['stays'];
+						_wp_array_set( $kept, array_merge( $path, array( 'custom' ) ), $stays );
+					}
+					continue;
+				}
+
 				if ( self::names_this_site( $entry ) ) {
 					$stays   = _wp_array_get( $kept, array_merge( $path, array( 'custom' ) ), array() );
 					$stays[] = $entry;
@@ -482,6 +507,7 @@ class Pattern_Builder_Styles_To_Theme {
 			'file'  => $file,
 			'kept'  => $kept,
 			'notes' => $notes,
+			'files' => $files,
 		);
 	}
 
@@ -694,7 +720,7 @@ class Pattern_Builder_Styles_To_Theme {
 	 * @param mixed $value A value.
 	 * @return bool
 	 */
-	private static function names_this_site( $value ) {
+	public static function names_this_site( $value ) {
 		return array() !== self::site_addresses( $value );
 	}
 
