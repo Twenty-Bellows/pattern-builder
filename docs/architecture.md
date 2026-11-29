@@ -857,17 +857,28 @@ over them, and makes only these changes:
   after a comma and whatever space the file uses there. Anything nested in it
   is indented with the file's own unit and newline;
 - a member or an item that is gone is removed with one comma;
-- in a list, the items both ends still share stay, the items between are laid
-  over one another in order, and the rest is removed or put in.
+- a list whose items each have a `slug` of their own, as every preset has, is
+  matched by slug, so a preset that changed is rewritten where it stands
+  whatever was removed or put in around it;
+- in any other list, the items both ends still share stay, the items between
+  are laid over one another in order, and the rest is removed or put in.
 
 A value that didn't change is never rewritten, so its number form (`1.0`,
 `1e3`), its escapes (`\/`, `\u00e9`), an empty `{}` or `[]`, the order of
 keys, a byte order mark and the last newline or the lack of one all stay. New
 text follows the file: escaped slashes and escaped characters when the file
-escapes them. The result is decoded and compared with the data before it is
-used; text that isn't JSON, or a result that doesn't compare, is written out
-whole in the file's style instead. A file that doesn't exist yet is written
-with tabs. The write is `safe_file_replace()`, and WordPress is made to read
+escapes them, a space before a comma where the file puts one. A new empty value
+is `{}`, except under a key where theme.json keeps a list (`LIST_KEYS`).
+
+Text that isn't JSON is refused with `pattern_builder_json_invalid` and never
+repaired: a trailing comma, a comment, an empty file. WordPress ignores such a
+file whole, and writing it out again from nothing would replace what someone
+left half-edited. Data JSON can't say (a number that isn't finite) is refused
+too. The result is decoded and compared with the data before it is used. If it
+doesn't compare, the data is written out whole in the file's style,
+`$reformatted` says so and `write_file()` raises a notice; a test runs random
+changes over random documents to hold that it doesn't happen. A file that
+doesn't exist yet is written with tabs. The write is `safe_file_replace()`, and WordPress is made to read
 the file again (`forget()`): `wp_clean_theme_json_cache()` leaves each decoded
 file cached for the rest of the request, which
 `Pattern_Builder_Theme_Json_Files` clears.
@@ -1926,26 +1937,42 @@ else ([`cloud.md`](cloud.md)).
 
 **Which file.** The editor has no record of which style variation a site uses:
 choosing one copies its settings and styles into the site's styles, and the
-editor shows a variation as chosen when the two are equal. So the fold compares
-too (`variation_of()`):
+editor shows a variation as chosen when the two are equal. Nothing is read into
+a likeness, because styles can come to hold a variation's values one at a time
+and a variation can be changed past recognition in one sitting. A save is a
+variation with changes only when something says so (`variation_of()`):
 
-- When what was saved holds more than half of the values of one of the theme's
-  style variations, it is that variation with changes, and the changes go into
-  the variation's file, `styles/<name>.json`. A value the save no longer holds
-  is removed from the file. The site goes on using the variation: its post is
-  left holding the variation as the file now reads, which is what makes the
-  editor show it as chosen, and customizes nothing. Choosing a variation and
-  changing nothing writes nothing.
-- Otherwise it is the theme's own styles with changes, and they go into
-  `theme.json`.
+- **The editor says so.** `SaveToThemeMonitor` watches the styles being edited.
+  When they equal one of the theme's variations exactly, CSS apart since the
+  editor joins the site's CSS to a variation's as it is chosen, that variation
+  was chosen; when they hold nothing, the theme's own styles were. What was
+  chosen since the last save goes with the save in the
+  `X-Pattern-Builder-Style-Variation` header. The server takes the editor's word
+  for a variation only if the theme has one of that title and the saved styles
+  still set a value in more than half of the places it sets one; a word that
+  doesn't hold is ignored. Its word for the theme's own styles is always taken.
+- **The site's copy was the variation exactly** until this save, there is no
+  word from the editor, and the styles still set most of what it sets. That is
+  how every save of a variation leaves the post, so the second change to a
+  variation needs no word.
+- **The styles are the variation exactly**: it was chosen and nothing changed.
+  Nothing is written, and the choice stays the site's.
+
+Then the changes go into the variation's file, `styles/<name>.json`, and the
+post is left holding the variation as the file now reads, which is what makes
+the editor show it as chosen, and customizes nothing. A value the styles no
+longer hold is removed from the file only in the second case, where the site's
+copy was the variation and so the value's absence is the person's doing.
+Everything else is the theme's own styles with changes, and goes into
+`theme.json`.
 
 A variation of colours alone, or of typography alone (the editor's own rule: a
 variation that is unchanged when only those properties are kept), is never the
 file. It is something added to a set of styles, so it is folded into whichever
-file the save belongs to: choosing a palette and saving makes it that file's
-palette. When several variations qualify, the one sharing the most values is
-taken. A parent theme's variation saved from a child theme is written into the
-child under the same file name, which WordPress reads in place of the parent's.
+file the save belongs to, and a note says its colours or typography were
+written there. A parent theme's variation saved from a child theme is written
+into the child under the same file name, which WordPress reads in place of the
+parent's.
 
 **What folding does to `theme.json`.** The saved styles are an overlay, and they
 are laid over the file the way core lays them over the theme, so the site looks
@@ -1958,19 +1985,37 @@ the same before and after:
 - Presets (the palette, gradients, duotone, font sizes, font families, spacing
   sizes, shadows and the rest of core's `PRESETS_METADATA`, for the site and for
   each block) are kept by origin in the saved styles and as one list in a file.
-  The theme's list as the person left it replaces the file's. A preset the
-  person added joins it, in place of the theme's preset of the same slug when
-  there is one. An entry that came back as it went out is left as the file
-  writes it, since core hands the editor names it filled in or translated.
+  A preset the person added joins the file's list, in place of the theme's
+  preset of the same slug when there is one.
+- **The list the editor sends back is not the file's list, changed.** It is the
+  list the editor was handed, changed, and core hands it less than the file
+  has. A theme preset whose slug one of WordPress's own has (`black`, `small`)
+  is left out while the theme keeps WordPress's presets of that kind; names are
+  filled in and translated; and for someone whose saves WordPress filters, a
+  preset it finds fault with (a name with `&` in it) is dropped on the way in.
+  So `merged_presets()` works from what the editor was handed, which is the
+  theme's own styles as the REST route gives them. A preset is removed from the
+  file only when the editor was handed it and the list that came back lacks it,
+  and never by someone whose saves are filtered. A field of a preset is written
+  only when it differs from what was handed, so a translated name stays the
+  file's own.
 - Something turned off, a preset removed, a list of units cut down: the file
-  says so, because the saved styles say so.
+  says so, because the saved styles say so. `appearanceTools` set to false is
+  the exception, as it is in core, which reads a theme's `true` into the
+  settings it stands for before anything is laid over it.
 - Block style variations are folded where `theme.json` keeps them,
   `styles.blocks.<block>.variations.<name>`, which WordPress lays over a
   variation's own partial in `styles/`. The partial is not rewritten: it styles
   every block type it names, and the edit was to one.
-- The file's `version` is never changed. Saved styles are version 3; every key
-  they can hold means the same in a version 2 file, and a version 1 file, where
-  settings have other names, is refused.
+- The file's `version` is never changed, and a version 1 file, where settings
+  have other names, is refused. A version 2 file means something a version 3
+  file doesn't: core reads one that has `fontSizes` as turning WordPress's own
+  font sizes off, and one that has `spacingSizes` or a `spacingScale` as turning
+  its spacing sizes off, whatever `defaultFontSizes` or `defaultSpacingSizes`
+  say. So the first font size or spacing size written into a version 2 file
+  that had none would hide presets the site showed until then. Those values,
+  and those two settings where the file overrules them, stay on the site with a
+  note that says to bring the file up to version 3.
 
 **What stays on the site**, in the post, with a note in the response:
 
@@ -1980,14 +2025,23 @@ the same before and after:
   is still in the site's styles;
 - a change to WordPress's own default presets, which a theme's file has nowhere
   to say;
+- a preset the person added under the slug of one of WordPress's own, while the
+  theme keeps WordPress's presets of that kind. As the site's it wins; in the
+  theme's list core would leave it out;
+- what this WordPress's theme.json schema has no name for. Core stores such a
+  key as it arrives and drops it when it reads the styles back, so it does
+  nothing, and it is not the theme's to take;
+- CSS, for someone who may post unfiltered HTML and may not edit CSS, which is
+  where core leaves it too;
+- what would change the meaning of a version 2 `theme.json`, above;
 - any value that holds an address on this site: with its scheme, without it, or
   as a path from the root into the uploads folder. That includes CSS with such a
   `url()`. The value stays whole; nothing is rewritten.
 
 A background image from the media library is the exception: its file is copied
 into `assets/images/` through `Pattern_Builder_Assets`, and the file gets
-`file:./assets/images/…`, which WordPress resolves against the theme, without
-the attachment's ID.
+`file:./assets/images/…`, which WordPress resolves against the theme. No
+background image is written with an attachment's ID, wherever its file is.
 
 **If the write fails, the save fails**, as for a template, and the post is not
 touched. If the post can't be updated after the file was written, the file is

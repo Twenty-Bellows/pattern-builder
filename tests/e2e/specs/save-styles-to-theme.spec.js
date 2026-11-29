@@ -401,9 +401,9 @@ test.describe( 'Saving styles in the Site Editor', () => {
 				'globalStyles',
 				recordId
 			);
-			const file = core
+			const variation = core
 				.__experimentalGetCurrentThemeGlobalStylesVariations()
-				.find( ( variation ) => variation.title === 'Dark' );
+				.find( ( { title } ) => title === 'Dark' );
 
 			return {
 				dirty: core.hasEditsForEntityRecord(
@@ -413,9 +413,9 @@ test.describe( 'Saving styles in the Site Editor', () => {
 				),
 				same:
 					JSON.stringify( user.styles ) ===
-						JSON.stringify( file.styles ) &&
+						JSON.stringify( variation.styles ) &&
 					JSON.stringify( user.settings ) ===
-						JSON.stringify( file.settings ),
+						JSON.stringify( variation.settings ),
 			};
 		}, id );
 		expect( chosen ).toEqual( { dirty: false, same: true } );
