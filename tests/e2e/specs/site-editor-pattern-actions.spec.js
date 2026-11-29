@@ -28,10 +28,9 @@ test.describe( 'Pattern actions in the Site Editor’s Patterns list', () => {
 
 				const menu =
 					await patternBuilder.openSiteEditorPatternActions( title );
-				await expect( menu.getByRole( 'menuitem' ) ).toHaveText( [
-					'Edit',
-					'Duplicate…',
-				] );
+				await expect( menu.getByRole( 'menuitem' ).first() ).toHaveText(
+					'Edit'
+				);
 
 				await menu
 					.getByRole( 'menuitem', { name: 'Edit', exact: true } )

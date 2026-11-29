@@ -9,12 +9,15 @@
  *
  * Added here:
  * - `site`            The site under test: `wpVersion`, `isWordPress()`,
- *                     `reset()`, `themeFile()`, `themeFiles()`, `debugLog()`.
+ *                     `reset()`, `themeFile()`, `themeFiles()`, `debugLog()`,
+ *                     `registerPluginPattern()`.
  * - `patternBuilder`  The plugin's screens: `visit()`, `tile()`,
  *                     `editFromBrowser()`, `edit()`, `canvas`, `save()`, and
  *                     the Site Editor's Patterns list,
  *                     `visitSiteEditorPatterns()`, `siteEditorPatterns`,
- *                     `siteEditorPattern()` and `siteEditorPatternAction()`.
+ *                     `siteEditorPattern()`, `siteEditorPatternRow()`,
+ *                     `setSiteEditorPatternsLayout()` and
+ *                     `siteEditorPatternAction()`, and `snackbar()`.
  * - `browserErrors`   Every console error and uncaught exception the page has
  *                     raised so far, for a test that asserts there were none.
  *
