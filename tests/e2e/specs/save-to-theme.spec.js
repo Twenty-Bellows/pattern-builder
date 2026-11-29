@@ -1772,3 +1772,313 @@ test.describe( 'An edit made inside the copy of a pattern', () => {
 		expect( lost ).toEqual( [] );
 	} );
 } );
+
+/**
+ * Every text file of the theme, by path.
+ *
+ * @param {Object} site The site.
+ * @return {Promise<Object<string, string>>} Path => content.
+ */
+async function themeText( site ) {
+	const files = {};
+	for ( const file of await site.themeFiles() ) {
+		if ( /\.(html|php|json|css)$/.test( file ) ) {
+			files[ file ] = await site.themeFile( file );
+		}
+	}
+
+	return files;
+}
+
+test.describe( 'A picture of the media library placed in a template', () => {
+	test( 'goes into the theme by way of a pattern, and stays one pattern and one file', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const media = await requestUtils.uploadMedia(
+			join(
+				__dirname,
+				'../fixtures/simple-theme/assets/images/twenty_bellows_logo.png'
+			)
+		);
+		const file = media.source_url.split( '/' ).pop();
+		const index = 'simple-theme//index';
+
+		// An image block, and a group with a background image, placed in the template.
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await editor.insertBlock( {
+			name: 'core/heading',
+			attributes: { content: 'A heading elsewhere' },
+		} );
+		await editor.insertBlock( {
+			name: 'core/image',
+			attributes: {
+				id: media.id,
+				url: media.source_url,
+				alt: 'Logo',
+				sizeSlug: 'full',
+				linkDestination: 'none',
+			},
+		} );
+		await editor.insertBlock( {
+			name: 'core/group',
+			attributes: {
+				style: {
+					background: {
+						backgroundImage: {
+							url: media.source_url,
+							id: media.id,
+							source: 'file',
+							title: 'Logo',
+						},
+					},
+				},
+			},
+			innerBlocks: [
+				{
+					name: 'core/paragraph',
+					attributes: { content: 'Over the background' },
+				},
+			],
+		} );
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · templates/index.html' )
+		).toBeVisible();
+
+		const call = `<?php echo esc_url( get_theme_file_uri( 'assets/images/${ file }' ) ); ?>`;
+		const check = async () => {
+			const files = await site.themeFiles();
+			const text = await themeText( site );
+
+			// The file is the theme's.
+			expect( files ).toContain( `assets/images/${ file }` );
+			// Each block is a pattern that loads it from the theme.
+			const image = text[ 'patterns/template-media-index-image.php' ];
+			const group =
+				text[ 'patterns/template-media-index-background.php' ];
+			expect( image ).toContain( `src="${ call }"` );
+			expect( image ).toContain( 'Inserter: no' );
+			expect( image ).toContain( 'Template Media: templates/index' );
+			expect( image ).not.toContain( 'wp-image-' );
+			expect( group ).toContain( `"url":"${ call }"` );
+			expect( group ).toContain( 'Over the background' );
+			expect( group ).not.toContain( '"id":' );
+			// The template references the patterns.
+			const template = text[ 'templates/index.html' ];
+			expect( template ).toContain(
+				'<!-- wp:pattern {"slug":"simple-theme/template-media-index-image"} /-->'
+			);
+			expect( template ).toContain(
+				'<!-- wp:pattern {"slug":"simple-theme/template-media-index-background"} /-->'
+			);
+			expect( template ).not.toContain( 'wp:image' );
+			// And nothing in the theme names this site or its media library.
+			for ( const [ path, content ] of Object.entries( text ) ) {
+				expect( content, path ).not.toContain( 'uploads/' );
+				expect( content, path ).not.toContain(
+					new URL( process.env.WP_BASE_URL ).host
+				);
+			}
+
+			return files;
+		};
+		const before = await check();
+		await expect(
+			notice( page, /moved into the theme as the pattern “Index image”/ )
+		).toBeVisible();
+
+		// Opened again, something else is changed and saved.
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await editor.canvas
+			.getByRole( 'document', { name: 'Block: Heading' } )
+			.filter( { hasText: 'A heading elsewhere' } )
+			.fill( 'The heading, changed' );
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · templates/index.html' )
+		).toBeVisible();
+
+		expect( await site.themeFile( 'templates/index.html' ) ).toContain(
+			'The heading, changed'
+		);
+		// The same patterns and the same file, and no more of either.
+		expect( await check() ).toEqual( before );
+		expect( await site.posts( 'wp_template' ) ).toEqual( [] );
+		expect( await site.debugLog() ).toBe( '' );
+	} );
+} );
+
+test.describe( 'A pattern that holds a picture, edited in a template part', () => {
+	const call =
+		"<?php echo esc_url( get_theme_file_uri( 'assets/images/twenty_bellows_logo.png' ) ); ?>";
+	const header = ( slug, title, content ) =>
+		`<?php\n/**\n * Title: ${ title }\n * Slug: simple-theme/${ slug }\n * Inserter: no\n */\n?>\n${ content }\n`;
+	const picture = `<!-- wp:group -->\n<div class="wp-block-group"><!-- wp:paragraph -->\n<p>Beside the picture</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:image -->\n<figure class="wp-block-image"><img src="${ call }" alt=""/></figure>\n<!-- /wp:image --></div>\n<!-- /wp:group -->`;
+	const heading =
+		'<!-- wp:heading -->\n<h2 class="wp-block-heading">Welcome</h2>\n<!-- /wp:heading -->';
+
+	/**
+	 * Opens a part, changes the words of one block in it, and saves.
+	 *
+	 * @param {Object} fixtures        The test's fixtures.
+	 * @param {Object} fixtures.admin  The admin helper.
+	 * @param {Object} fixtures.editor The editor helper.
+	 * @param {Object} fixtures.page   The page.
+	 * @param {string} part            The part's slug.
+	 * @param {string} role            The block's label, as its role names it.
+	 * @param {string} from            Words the block holds.
+	 * @param {string} to              The words to give it.
+	 */
+	async function edit( { admin, editor, page }, part, role, from, to ) {
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template_part',
+			`simple-theme//${ part }`
+		);
+		await editor.canvas
+			.getByRole( 'document', { name: role } )
+			.filter( { hasText: from } )
+			.fill( to );
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, `Saved to theme · parts/${ part }.html` )
+		).toBeVisible();
+	}
+
+	test( 'moves whole into a pattern of the part’s own, the same on every WordPress', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		const own = header( 'with-picture', 'With Picture', picture );
+		await site.writeThemeFile( 'patterns/with-picture.php', own );
+		await site.writeThemeFile(
+			'parts/pictured.html',
+			'<!-- wp:pattern {"slug":"simple-theme/with-picture"} /-->\n'
+		);
+		const assets = ( await site.themeFiles() ).filter( ( file ) =>
+			file.startsWith( 'assets/' )
+		);
+
+		await edit(
+			{ admin, editor, page },
+			'pictured',
+			'Block: Paragraph',
+			'Beside the picture',
+			'Beside the picture, here'
+		);
+
+		// One reference to one pattern: the picture is not split from its group.
+		expect( await site.themeFile( 'parts/pictured.html' ) ).toBe(
+			'<!-- wp:pattern {"slug":"simple-theme/template-media-pictured-with-picture"} /-->\n'
+		);
+		const made = await site.themeFile(
+			'patterns/template-media-pictured-with-picture.php'
+		);
+		expect( made ).toContain( 'Beside the picture, here' );
+		expect( made ).toContain( `src="${ call }"` );
+		expect( made ).toContain( 'Template Media: parts/pictured' );
+		// The pattern it came from is as it was, and no file was copied.
+		expect( await site.themeFile( 'patterns/with-picture.php' ) ).toBe(
+			own
+		);
+		expect(
+			( await site.themeFiles() ).filter( ( file ) =>
+				file.startsWith( 'assets/' )
+			)
+		).toEqual( assets );
+		await expect(
+			notice( page, /simple-theme\/with-picture itself was not changed/ )
+		).toBeVisible();
+	} );
+
+	test( 'moves the block of a several-block pattern that holds the picture, and writes the rest as blocks', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		const own = header(
+			'two-with-picture',
+			'Two With Picture',
+			heading + '\n\n' + picture
+		);
+		await site.writeThemeFile( 'patterns/two-with-picture.php', own );
+		await site.writeThemeFile(
+			'parts/pictured-two.html',
+			'<!-- wp:pattern {"slug":"simple-theme/two-with-picture"} /-->\n'
+		);
+
+		await edit(
+			{ admin, editor, page },
+			'pictured-two',
+			'Block: Heading',
+			'Welcome',
+			'Welcome, changed'
+		);
+
+		expect( await site.themeFile( 'parts/pictured-two.html' ) ).toBe(
+			heading.replace( 'Welcome', 'Welcome, changed' ) +
+				'\n\n<!-- wp:pattern {"slug":"simple-theme/template-media-pictured-two-two-with-picture"} /-->\n'
+		);
+		const made = await site.themeFile(
+			'patterns/template-media-pictured-two-two-with-picture.php'
+		);
+		expect( made ).toContain( 'Beside the picture' );
+		expect( made ).toContain( `src="${ call }"` );
+		expect( made ).not.toContain( 'Welcome' );
+		expect( await site.themeFile( 'patterns/two-with-picture.php' ) ).toBe(
+			own
+		);
+	} );
+
+	test( 'with no picture in it, a several-block pattern edited here is written as blocks', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		const second =
+			'<!-- wp:paragraph -->\n<p>The second block</p>\n<!-- /wp:paragraph -->';
+		await site.writeThemeFile(
+			'patterns/two-plain.php',
+			header( 'two-plain', 'Two Plain', heading + '\n\n' + second )
+		);
+		await site.writeThemeFile(
+			'parts/plain-two.html',
+			'<!-- wp:pattern {"slug":"simple-theme/two-plain"} /-->\n'
+		);
+
+		await edit(
+			{ admin, editor, page },
+			'plain-two',
+			'Block: Heading',
+			'Welcome',
+			'Welcome, changed'
+		);
+
+		expect( await site.themeFile( 'parts/plain-two.html' ) ).toBe(
+			heading.replace( 'Welcome', 'Welcome, changed' ) +
+				'\n\n' +
+				second +
+				'\n'
+		);
+		await expect(
+			notice(
+				page,
+				/The file no longer references simple-theme\/two-plain/
+			)
+		).toBeVisible();
+		expect(
+			( await site.themeFiles() ).filter( ( file ) =>
+				file.startsWith( 'patterns/template-media-' )
+			)
+		).toEqual( [] );
+	} );
+} );
