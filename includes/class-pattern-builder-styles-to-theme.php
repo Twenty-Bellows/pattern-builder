@@ -25,10 +25,28 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class Pattern_Builder_Styles_To_Theme {
 	/**
-	 * How much of a style variation the saved styles have to hold, as a share of its values,
-	 * for the save to be that variation with changes.
+	 * How much of a style variation the saved styles still have to set, as a share of the
+	 * places it sets a value, to be that variation with changes when the editor or the
+	 * site's own copy says they are.
 	 */
 	const VARIATION_SHARE = 0.5;
+
+	/**
+	 * The request header the editor names the style variation in that was chosen since the
+	 * styles were last saved: its title, or nothing for the theme's own styles.
+	 */
+	const VARIATION_HEADER = 'X-Pattern-Builder-Style-Variation';
+
+	/**
+	 * The settings whose presence in a version 2 theme.json changes what the file means:
+	 * core reads a version 2 file that has one as a file that turns WordPress's own font
+	 * sizes or spacing sizes off.
+	 */
+	const VERSION_2_SWITCHES = array(
+		'settings.typography.fontSizes' => 'settings.typography.defaultFontSizes',
+		'settings.spacing.spacingSizes' => 'settings.spacing.defaultSpacingSizes',
+		'settings.spacing.spacingScale' => 'settings.spacing.defaultSpacingSizes',
+	);
 
 	/**
 	 * The keys below which a value is laid over the theme's whole, never merged into it, as
@@ -102,7 +120,17 @@ class Pattern_Builder_Styles_To_Theme {
 
 		self::$imported = array();
 
-		$plan = self::plan( $user );
+		$before = get_post( (int) $request['id'] );
+		$before = $before ? json_decode( (string) $before->post_content, true ) : null;
+		$claim  = $request->get_header( str_replace( '-', '_', self::VARIATION_HEADER ) );
+		$plan   = self::plan(
+			$user,
+			array(
+				'stored' => $stored,
+				'before' => is_array( $before ) && ! empty( $before['isGlobalStylesUserThemeJSON'] ) ? ( new WP_Theme_JSON( $before, 'custom' ) )->get_raw_data() : array(),
+				'claim'  => null === $claim ? null : rawurldecode( (string) $claim ),
+			)
+		);
 		if ( is_wp_error( $plan ) ) {
 			self::undo( null );
 
@@ -247,7 +275,12 @@ class Pattern_Builder_Styles_To_Theme {
 	 * What a save does: the file it writes and what the file is to hold, and what stays on
 	 * the site.
 	 *
-	 * @param array $user { settings, styles } as core would store and return them.
+	 * @param array $user    { settings, styles } as core would store and return them.
+	 * @param array $context What else is known of the save: `stored`, the config as core
+	 *                       would store it, before it is made the shape the editor is handed;
+	 *                       `before`, the site's styles as they were stored until now; and
+	 *                       `claim`, the title of the variation the editor says was chosen
+	 *                       since then, '' for the theme's own styles, null for no word.
 	 * @return array|WP_Error {
 	 *     path: the file as the theme names it; file: its full path; data: what it is to hold,
 	 *     or null when nothing in it changes; like: text whose formatting a new file takes;
@@ -255,8 +288,8 @@ class Pattern_Builder_Styles_To_Theme {
 	 *     write; notes: string[]
 	 * }
 	 */
-	public static function plan( $user ) {
-		$variation = self::variation_of( $user );
+	public static function plan( $user, $context = array() ) {
+		$variation = self::variation_of( $user, $context );
 		$relative  = null === $variation ? 'theme.json' : $variation['relative'];
 		$path      = get_stylesheet_directory() . '/' . $relative;
 
@@ -266,22 +299,25 @@ class Pattern_Builder_Styles_To_Theme {
 		}
 
 		if ( null === $variation ) {
-			$base = WP_Theme_JSON_Resolver::get_theme_data( array(), array( 'with_supports' => false ) )->get_raw_data();
 			$like = '';
 			$file = array(
 				'$schema' => 'https://schemas.wp.org/trunk/theme.json',
 				'version' => WP_Theme_JSON::LATEST_SCHEMA,
 			);
 			if ( file_exists( $path ) ) {
+				// Before core is asked for the theme's data: it complains of a file it cannot read.
 				$file = Pattern_Builder_Theme_Json::load( 'theme' );
 				if ( is_wp_error( $file ) ) {
 					return $file;
 				}
 			}
+			$base   = WP_Theme_JSON_Resolver::get_theme_data( array(), array( 'with_supports' => false ) )->get_raw_data();
+			$handed = array( 'settings' => WP_Theme_JSON_Resolver::get_merged_data( 'theme' )->get_settings() );
 		} else {
-			$base = $variation['normal'];
-			$file = $variation['raw'];
-			$like = $variation['text'];
+			$base   = $variation['normal'];
+			$handed = $variation['normal'];
+			$file   = $variation['raw'];
+			$like   = $variation['text'];
 		}
 
 		if ( isset( $file['version'] ) && (int) $file['version'] < 2 ) {
@@ -297,19 +333,68 @@ class Pattern_Builder_Styles_To_Theme {
 		}
 
 		$before = $file;
-		$folded = self::fold( $file, $user, $base, null !== $variation );
+		$folded = self::fold(
+			$file,
+			$user,
+			$base,
+			null !== $variation,
+			array(
+				'remove' => null !== $variation && $variation['exact'],
+				'handed' => $handed,
+			)
+		);
 		if ( is_wp_error( $folded ) ) {
 			return $folded;
 		}
 
-		$kept = $folded['kept'];
+		$kept    = $folded['kept'];
+		$notes   = $folded['notes'];
+		$changed = ! Pattern_Builder_Json_Text::same( $before, $folded['file'] );
+
+		// What core's schema has no name for is not the theme's to take, and not lost either.
+		if ( isset( $context['stored'] ) && is_array( $context['stored'] ) ) {
+			$stored = array(
+				'settings' => isset( $context['stored']['settings'] ) && is_array( $context['stored']['settings'] ) ? $context['stored']['settings'] : array(),
+				'styles'   => isset( $context['stored']['styles'] ) && is_array( $context['stored']['styles'] ) ? $context['stored']['styles'] : array(),
+			);
+			$known  = $user;
+			self::take_presets( $stored );
+			self::take_presets( $known );
+
+			foreach ( self::leaves( $stored ) as $leaf ) {
+				// The spacing scale is kept by origin as presets are, so it is there under another path.
+				if ( array() !== $leaf[1] && ! in_array( 'spacingScale', $leaf[0], true ) && ! self::has_path( $known, $leaf[0] ) ) {
+					_wp_array_set( $kept, $leaf[0], $leaf[1] );
+					$notes[] = sprintf(
+						/* translators: %s: where a value is in Global Styles, e.g. styles.futureProp. */
+						__( '%s is not something this WordPress knows a theme.json to hold, so it was left in the site’s styles and not written to the theme.', 'pattern-builder' ),
+						implode( '.', $leaf[0] )
+					);
+				}
+			}
+		}
+
+		if ( $changed ) {
+			$held = self::scalars( $user );
+			foreach ( self::variation_files() as $partial ) {
+				$values = self::scalars( self::settings_and_styles( $partial['normal'] ) );
+				if ( $values && self::is_partial( $partial['normal'] ) && self::same_values( $values, array_intersect_key( $held, $values ) ) ) {
+					$notes[] = sprintf(
+						/* translators: 1: a style variation's title, 2: a file in the theme. */
+						__( 'The colors or typography of “%1$s” were chosen with these styles, so they were written into %2$s with them.', 'pattern-builder' ),
+						isset( $partial['normal']['title'] ) ? $partial['normal']['title'] : basename( $partial['relative'], '.json' ),
+						$relative
+					);
+				}
+			}
+		}
 
 		return array(
 			'path'  => $relative,
 			'file'  => $path,
-			'data'  => Pattern_Builder_Json_Text::same( $before, $folded['file'] ) ? null : $folded['file'],
+			'data'  => $changed ? $folded['file'] : null,
 			'like'  => $like,
-			'notes' => $folded['notes'],
+			'notes' => $notes,
 			'post'  => static function () use ( $kept, $variation, $path, $user ) {
 				if ( null === $variation ) {
 					return $kept;
@@ -334,18 +419,22 @@ class Pattern_Builder_Styles_To_Theme {
 	 *
 	 * Over theme.json they are an overlay, as core lays them over the theme: a value the
 	 * theme already has is not written, and nothing the styles do not mention is touched.
-	 * Over a style variation they are the variation with changes: a value they no longer
-	 * hold is removed from the file.
+	 * Over a style variation they are the variation with changes, and when the site's copy
+	 * was the variation exactly, a value they no longer hold is removed from the file.
 	 *
 	 * @param array $file      The file's decoded data.
 	 * @param array $user      { settings, styles } as saved.
 	 * @param array $base      What the styles were laid over when they were made: the theme's
 	 *                         merged data, or the variation as core reads it.
 	 * @param bool  $variation Whether the file is a style variation.
+	 * @param array $options   `remove`: whether what the styles no longer hold goes from a
+	 *                         variation's file. `handed`: { settings } as the editor was
+	 *                         handed them, which for a theme is its presets less the ones
+	 *                         WordPress's own defaults stand in for; the base without it.
 	 * @return array|WP_Error { file: the data to write, kept: { settings, styles } that stay
 	 * on the site, notes: string[] }
 	 */
-	public static function fold( $file, $user, $base, $variation = false ) {
+	public static function fold( $file, $user, $base, $variation = false, $options = array() ) {
 		$kept    = array(
 			'settings' => array(),
 			'styles'   => array(),
@@ -353,25 +442,52 @@ class Pattern_Builder_Styles_To_Theme {
 		$notes   = array();
 		$can_css = current_user_can( 'edit_css' );
 		// WordPress filters what a person without this may save, and a value it dropped is not one they removed.
-		$can_remove = $variation && current_user_can( 'unfiltered_html' );
+		$filtered   = ! current_user_can( 'unfiltered_html' );
+		$can_remove = $variation && ! empty( $options['remove'] ) && ! $filtered;
+		$version_2  = ! $variation && isset( $file['version'] ) && 2 === (int) $file['version'];
 
 		$plain        = $user;
 		$user_presets = self::take_presets( $plain );
-		$base_plain   = array(
-			'settings' => isset( $base['settings'] ) && is_array( $base['settings'] ) ? $base['settings'] : array(),
-			'styles'   => isset( $base['styles'] ) && is_array( $base['styles'] ) ? $base['styles'] : array(),
-		);
+		$base_plain   = self::settings_and_styles( $base );
 		$base_presets = self::take_presets( $base_plain );
+		$handed       = self::settings_and_styles( isset( $options['handed'] ) && is_array( $options['handed'] ) ? $options['handed'] : $base );
+		$handed       = self::take_presets( $handed );
 
 		foreach ( self::leaves( $plain ) as $leaf ) {
 			list( $path, $value ) = $leaf;
 
 			if ( 'css' === end( $path ) && ! $can_css ) {
+				// Core stores it for this person all the same, so it is not lost here either.
+				_wp_array_set( $kept, $path, $value );
 				continue;
 			}
 
 			$whole = self::is_whole( $path );
 			if ( array() === $value && ! $whole ) {
+				continue;
+			}
+
+			// The spacing scale is kept by origin, as presets are, and a file has the theme's alone.
+			$from   = $path;
+			$origin = array_search( 'spacingScale', $path, true );
+			if ( false !== $origin && isset( $path[ $origin + 1 ] ) && in_array( $path[ $origin + 1 ], WP_Theme_JSON::VALID_ORIGINS, true ) ) {
+				if ( 'default' === $path[ $origin + 1 ] ) {
+					_wp_array_set( $kept, $path, $value );
+					continue;
+				}
+				$from[ $origin + 1 ] = 'theme';
+				array_splice( $path, $origin + 1, 1 );
+			}
+
+			// Core turns a theme's appearance tools into the settings they stand for as it reads the file, and "off" over that turns nothing off.
+			if ( 'appearanceTools' === end( $path ) && ! $value ) {
+				continue;
+			}
+
+			$switch = $version_2 ? self::version_2_switch( $file, $path ) : '';
+			if ( '' !== $switch ) {
+				_wp_array_set( $kept, $leaf[0], $value );
+				$notes[] = $switch;
 				continue;
 			}
 
@@ -381,7 +497,7 @@ class Pattern_Builder_Styles_To_Theme {
 					return $image;
 				}
 				if ( ! is_array( $image ) ) {
-					_wp_array_set( $kept, $path, $value );
+					_wp_array_set( $kept, $leaf[0], $value );
 					$notes[] = sprintf(
 						/* translators: 1: where a value is in Global Styles, e.g. styles.css, 2: an address on this site. */
 						__( '%1$s points at this site (%2$s), so it was left in the site’s styles and not written to the theme.', 'pattern-builder' ),
@@ -393,12 +509,21 @@ class Pattern_Builder_Styles_To_Theme {
 				$value = $image;
 			}
 
-			$now = _wp_array_get( $base_plain, $path, null );
-			if ( ! $variation && ! $whole && is_array( $value ) && is_array( $now ) && array_is_list( $now ) ) {
-				$value = array_replace_recursive( $now, $value );
+			$now = _wp_array_get( $base_plain, $from, null );
+			if ( is_array( $value ) && is_array( $now ) && array_is_list( $now ) && array_is_list( $value ) ) {
+				if ( ! $variation && ! $whole ) {
+					$value = array_replace_recursive( $now, $value );
+				} elseif ( $filtered ) {
+					$value = array_values( array_unique( array_merge( $value, $now ), SORT_REGULAR ) );
+				}
 			}
 			if ( Pattern_Builder_Json_Text::same( $value, $now ) ) {
 				continue;
+			}
+
+			// An attachment's ID names a row of this site's, wherever the image is.
+			if ( array( 'background', 'backgroundImage' ) === array_slice( $path, -2 ) && is_array( $value ) ) {
+				unset( $value['id'] );
 			}
 
 			_wp_array_set( $file, $path, $value );
@@ -419,25 +544,33 @@ class Pattern_Builder_Styles_To_Theme {
 				$origins = array( 'custom' => $origins );
 			}
 
-			$was     = isset( $base_presets[ $key ]['value']['theme'] ) && is_array( $base_presets[ $key ]['value']['theme'] ) ? $base_presets[ $key ]['value']['theme'] : array();
-			$presets = $was;
+			$read  = isset( $base_presets[ $key ]['value']['theme'] ) && is_array( $base_presets[ $key ]['value']['theme'] ) ? $base_presets[ $key ]['value']['theme'] : array();
+			$own   = _wp_array_get( $file, $path, null );
+			$start = is_array( $own ) && array_is_list( $own ) ? $own : $read;
+			$seen  = isset( $handed[ $key ]['value']['theme'] ) && is_array( $handed[ $key ]['value']['theme'] ) ? $handed[ $key ]['value']['theme'] : array();
 
-			if ( isset( $origins['theme'] ) && is_array( $origins['theme'] ) ) {
-				$presets = array();
-				foreach ( $origins['theme'] as $entry ) {
-					// The theme's own entry names nothing of this site's; one that does was resolved on the way.
-					$presets[] = self::names_this_site( $entry ) ? self::entry_of( $was, $entry ) : $entry;
+			$switch = $version_2 && ( isset( $origins['theme'] ) || ! empty( $origins['custom'] ) ) ? self::version_2_switch( $file, $path ) : '';
+			if ( '' !== $switch ) {
+				foreach ( array_intersect_key( $origins, array_flip( WP_Theme_JSON::VALID_ORIGINS ) ) as $origin => $entries ) {
+					_wp_array_set( $kept, array_merge( $path, array( $origin ) ), $entries );
 				}
-				$presets = array_values( array_filter( $presets ) );
+				$notes[] = $switch;
+				continue;
 			}
 
+			$presets = isset( $origins['theme'] ) && is_array( $origins['theme'] )
+				? self::merged_presets( $start, $origins['theme'], $seen, $filtered )
+				: $start;
+
+			$shadowed = self::default_slugs_in_force( $path );
 			foreach ( isset( $origins['custom'] ) && is_array( $origins['custom'] ) ? $origins['custom'] : array() as $entry ) {
+				$name = is_array( $entry ) && isset( $entry['name'] ) ? $entry['name'] : ( is_array( $entry ) && isset( $entry['slug'] ) ? $entry['slug'] : '' );
+
 				if ( self::names_this_site( $entry ) ) {
 					$stays   = _wp_array_get( $kept, array_merge( $path, array( 'custom' ) ), array() );
 					$stays[] = $entry;
 					_wp_array_set( $kept, array_merge( $path, array( 'custom' ) ), $stays );
 
-					$name    = is_array( $entry ) && isset( $entry['name'] ) ? $entry['name'] : ( is_array( $entry ) && isset( $entry['slug'] ) ? $entry['slug'] : '' );
 					$notes[] = 'fontFamilies' === end( $path )
 						? sprintf(
 							/* translators: %s: a font family's name. */
@@ -453,6 +586,20 @@ class Pattern_Builder_Styles_To_Theme {
 					continue;
 				}
 
+				if ( is_array( $entry ) && isset( $entry['slug'] ) && in_array( (string) $entry['slug'], $shadowed, true ) ) {
+					$stays   = _wp_array_get( $kept, array_merge( $path, array( 'custom' ) ), array() );
+					$stays[] = $entry;
+					_wp_array_set( $kept, array_merge( $path, array( 'custom' ) ), $stays );
+
+					$notes[] = sprintf(
+						/* translators: 1: a preset's name, 2: where presets of its kind are in Global Styles. */
+						__( '“%1$s” (%2$s) has the slug of one of WordPress’s own presets, which a theme’s preset of that slug does not replace while the theme keeps WordPress’s. It was left in the site’s styles, where it does.', 'pattern-builder' ),
+						$name,
+						implode( '.', $path )
+					);
+					continue;
+				}
+
 				$presets = self::with_entry( $presets, $entry );
 			}
 
@@ -465,8 +612,8 @@ class Pattern_Builder_Styles_To_Theme {
 				);
 			}
 
-			if ( ! Pattern_Builder_Json_Text::same( $presets, $was ) ) {
-				_wp_array_set( $file, $path, self::as_the_file_has_them( $presets, $was, _wp_array_get( $file, $path, null ) ) );
+			if ( ! Pattern_Builder_Json_Text::same( $presets, $start ) ) {
+				_wp_array_set( $file, $path, $presets );
 			}
 		}
 
@@ -483,6 +630,148 @@ class Pattern_Builder_Styles_To_Theme {
 			'kept'  => $kept,
 			'notes' => $notes,
 		);
+	}
+
+	/**
+	 * The settings and styles of a config, each an array.
+	 *
+	 * @param array $config A theme.json-shaped config.
+	 * @return array { settings, styles }
+	 */
+	private static function settings_and_styles( $config ) {
+		return array(
+			'settings' => isset( $config['settings'] ) && is_array( $config['settings'] ) ? $config['settings'] : array(),
+			'styles'   => isset( $config['styles'] ) && is_array( $config['styles'] ) ? $config['styles'] : array(),
+		);
+	}
+
+	/**
+	 * A file's presets with the person's changes to them, and nothing else changed.
+	 *
+	 * The list the editor sends back is the one it was handed, changed. That is not the
+	 * file's list: core leaves out a theme's preset whose slug one of WordPress's own has
+	 * while the theme keeps WordPress's, fills in and translates names, and, for someone
+	 * whose saves it filters, drops a preset it finds fault with. So a preset is removed only
+	 * when the editor was handed it and the person's list lacks it, and a field is written
+	 * only when it differs from what the editor was handed.
+	 *
+	 * @param array[] $start    The file's presets, or the theme's when the file has none.
+	 * @param array[] $theirs   The presets the editor sent.
+	 * @param array[] $seen     The presets the editor was handed.
+	 * @param bool    $filtered Whether WordPress filters what this person saves.
+	 * @return array[]
+	 */
+	private static function merged_presets( $start, $theirs, $seen, $filtered ) {
+		foreach ( array_merge( $start, $theirs ) as $entry ) {
+			if ( ! is_array( $entry ) || ! isset( $entry['slug'] ) ) {
+				// Without slugs there is no telling which is which: the person's list, or none of it.
+				return $filtered ? $start : $theirs;
+			}
+		}
+
+		$merged = array();
+		foreach ( $theirs as $entry ) {
+			$mine   = self::entry_of( $start, $entry );
+			$handed = self::entry_of( $seen, $entry );
+
+			// The theme's own entry names nothing of this site's; one that does was resolved on the way.
+			if ( self::names_this_site( $entry ) ) {
+				if ( null !== $mine ) {
+					$merged[] = $mine;
+				}
+				continue;
+			}
+
+			if ( null !== $mine && null !== $handed ) {
+				$fields = array();
+				foreach ( $mine as $field => $value ) {
+					if ( array_key_exists( $field, $entry ) ) {
+						$fields[ $field ] = array_key_exists( $field, $handed ) && Pattern_Builder_Json_Text::same( $entry[ $field ], $handed[ $field ] ) ? $value : $entry[ $field ];
+					} elseif ( ! array_key_exists( $field, $handed ) || $filtered ) {
+						$fields[ $field ] = $value;
+					}
+				}
+				foreach ( $entry as $field => $value ) {
+					if ( ! array_key_exists( $field, $mine ) && ! ( array_key_exists( $field, $handed ) && Pattern_Builder_Json_Text::same( $value, $handed[ $field ] ) ) ) {
+						$fields[ $field ] = $value;
+					}
+				}
+				$entry = $fields;
+			}
+
+			$merged[] = $entry;
+		}
+
+		foreach ( $start as $index => $entry ) {
+			if ( null === self::entry_of( $theirs, $entry ) && ( $filtered || null === self::entry_of( $seen, $entry ) ) ) {
+				array_splice( $merged, min( $index, count( $merged ) ), 0, array( $entry ) );
+			}
+		}
+
+		return $merged;
+	}
+
+	/**
+	 * The slugs of WordPress's own presets of one kind, while the theme keeps them: a
+	 * theme's preset of such a slug is left out by core, and one of the site's is not.
+	 *
+	 * @param string[] $path Where the presets are, from `settings` down.
+	 * @return string[]
+	 */
+	private static function default_slugs_in_force( $path ) {
+		foreach ( WP_Theme_JSON::PRESETS_METADATA as $metadata ) {
+			$length = count( $metadata['path'] );
+			if ( array_slice( $path, -$length ) !== $metadata['path'] ) {
+				continue;
+			}
+
+			$prevent = $metadata['prevent_override'];
+			if ( is_array( $prevent ) ) {
+				$settings = WP_Theme_JSON_Resolver::get_merged_data( 'theme' )->get_settings();
+				$node     = array_slice( $path, 1, -$length );
+				$prevent  = _wp_array_get( $settings, array_merge( $node, $prevent ), _wp_array_get( $settings, $prevent, null ) );
+			}
+			if ( ! $prevent ) {
+				return array();
+			}
+
+			$defaults = _wp_array_get( WP_Theme_JSON_Resolver::get_core_data()->get_raw_data(), array_merge( array( 'settings' ), $metadata['path'], array( 'default' ) ), array() );
+
+			return array_map( 'strval', wp_list_pluck( is_array( $defaults ) ? $defaults : array(), 'slug' ) );
+		}
+
+		return array();
+	}
+
+	/**
+	 * Why a value cannot go into a version 2 theme.json without changing what the file
+	 * means, when it cannot.
+	 *
+	 * Core reads a version 2 file that has font sizes as one that turns WordPress's own font
+	 * sizes off, and the same for spacing. So the first font size written into a file that
+	 * had none would hide WordPress's, which the site showed until then, and the setting that
+	 * says otherwise is overruled in such a file.
+	 *
+	 * @param array    $file The file's decoded data.
+	 * @param string[] $path Where the value would go.
+	 * @return string The note to give, or '' when the value can be written.
+	 */
+	private static function version_2_switch( $file, $path ) {
+		$dotted = implode( '.', $path );
+
+		foreach ( self::VERSION_2_SWITCHES as $presence => $setting ) {
+			$there = self::has_path( $file, explode( '.', $presence ) );
+
+			if ( ( ! $there && ( $dotted === $presence || 0 === strpos( $dotted, $presence . '.' ) ) ) || ( $there && $dotted === $setting ) ) {
+				return sprintf(
+					/* translators: %s: where a value is in Global Styles, e.g. settings.typography.fontSizes. */
+					__( '%s was left in the site’s styles: theme.json is written for version 2 of the schema, where writing it would change which of WordPress’s own presets the theme shows. Bring the file up to version 3 to have it written.', 'pattern-builder' ),
+					$dotted
+				);
+			}
+		}
+
+		return '';
 	}
 
 	/**
@@ -564,6 +853,26 @@ class Pattern_Builder_Styles_To_Theme {
 		}
 
 		return $scalars;
+	}
+
+	/**
+	 * Whether two sets of scalars, as `scalars()` gives them, are the same.
+	 *
+	 * @param array $a "path" => value.
+	 * @param array $b "path" => value.
+	 * @return bool
+	 */
+	private static function same_values( $a, $b ) {
+		if ( count( $a ) !== count( $b ) ) {
+			return false;
+		}
+		foreach ( $a as $path => $value ) {
+			if ( ! array_key_exists( $path, $b ) || $b[ $path ] !== $value ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/**
@@ -663,32 +972,6 @@ class Pattern_Builder_Styles_To_Theme {
 	}
 
 	/**
-	 * Presets to write, each as the file already writes it when it did not change: core
-	 * hands the editor a theme's presets with their names translated and filled in, and a
-	 * preset that comes back as it went out is not one to rewrite.
-	 *
-	 * @param array[] $presets The presets to write.
-	 * @param array[] $was  The theme's presets as core read them.
-	 * @param mixed   $own  The file's own list, if it has one.
-	 * @return array[]
-	 */
-	private static function as_the_file_has_them( $presets, $was, $own ) {
-		if ( ! is_array( $own ) || ! $own || ! array_is_list( $own ) ) {
-			return $presets;
-		}
-
-		foreach ( $presets as $index => $entry ) {
-			$read    = self::entry_of( $was, $entry );
-			$written = self::entry_of( $own, $entry );
-			if ( null !== $read && null !== $written && Pattern_Builder_Json_Text::same( $read, $entry ) ) {
-				$presets[ $index ] = $written;
-			}
-		}
-
-		return $presets;
-	}
-
-	/**
 	 * Whether a value holds an address on this site.
 	 *
 	 * @param mixed $value A value.
@@ -768,44 +1051,63 @@ class Pattern_Builder_Styles_To_Theme {
 	}
 
 	/**
-	 * The style variation the saved styles are, with changes: the one whose values they
-	 * mostly hold. A variation of colours alone, or of typography alone, is something added
-	 * to a set of styles and never the set itself.
+	 * The style variation the saved styles are, with changes, when something says they are.
+	 * Nothing is read into a likeness: the editor keeps no record of the variation a site
+	 * uses, and styles can come to hold a variation's values one at a time.
 	 *
-	 * @param array $user { settings, styles } as saved.
-	 * @return array|null What `read_variation()` returns, with `relative` and `own`, or null
-	 * when the styles are the theme's own with changes.
+	 * - The editor says a variation was chosen since the styles were last saved, and the
+	 *   styles still set most of what the variation sets. Its word for the theme's own
+	 *   styles ends the matter.
+	 * - With no word from the editor, the site's copy was that variation exactly until now,
+	 *   which is how a save of a variation leaves it, and the styles still set most of what
+	 *   it sets.
+	 * - The styles are the variation exactly: it was chosen and nothing else was changed.
+	 *
+	 * A variation of colours alone, or of typography alone, is something added to a set of
+	 * styles and never the set itself.
+	 *
+	 * @param array $user    { settings, styles } as saved.
+	 * @param array $context `before` and `claim`, as `plan()` takes them.
+	 * @return array|null What `read_variation()` returns, with `relative`, `own`, and `exact`,
+	 * whether the site's copy was the variation exactly; or null when the styles are the
+	 * theme's own with changes.
 	 */
-	public static function variation_of( $user ) {
-		$held  = self::scalars( $user );
-		$best  = null;
-		$score = 0;
+	public static function variation_of( $user, $context = array() ) {
+		$held   = self::scalars( $user );
+		$before = self::scalars( self::settings_and_styles( isset( $context['before'] ) && is_array( $context['before'] ) ? $context['before'] : array() ) );
+		$claim  = array_key_exists( 'claim', $context ) ? $context['claim'] : null;
+		$picked = null;
+
+		if ( '' === $claim ) {
+			return null;
+		}
 
 		foreach ( self::variation_files() as $candidate ) {
-			$values = self::scalars(
-				array(
-					'settings' => isset( $candidate['normal']['settings'] ) ? $candidate['normal']['settings'] : array(),
-					'styles'   => isset( $candidate['normal']['styles'] ) ? $candidate['normal']['styles'] : array(),
-				)
-			);
+			$values = self::scalars( self::settings_and_styles( $candidate['normal'] ) );
 			if ( ! $values || self::is_partial( $candidate['normal'] ) ) {
 				continue;
 			}
 
-			$shared = 0;
-			foreach ( $values as $path => $value ) {
-				if ( array_key_exists( $path, $held ) && $held[ $path ] === $value ) {
-					++$shared;
+			$candidate['exact'] = self::same_values( $values, $before );
+			$still_set          = count( array_intersect_key( $values, $held ) ) / count( $values ) > self::VARIATION_SHARE;
+			$title              = isset( $candidate['normal']['title'] ) ? (string) $candidate['normal']['title'] : '';
+
+			if ( null !== $claim ) {
+				if ( $title === $claim && $still_set ) {
+					return $candidate;
 				}
+				continue;
 			}
 
-			if ( $shared / count( $values ) > self::VARIATION_SHARE && $shared > $score ) {
-				$best  = $candidate;
-				$score = $shared;
+			if ( $candidate['exact'] && $still_set ) {
+				return $candidate;
+			}
+			if ( null === $picked && self::same_values( $values, $held ) ) {
+				$picked = $candidate;
 			}
 		}
 
-		return $best;
+		return $picked;
 	}
 
 	/**
