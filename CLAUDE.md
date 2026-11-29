@@ -132,13 +132,21 @@ The things that bite. Each is expanded in the document beside it.
   template or a template part, which `Pattern_Builder_Save_To_Theme` answers by
   writing the theme's file while its switch is on. That class is the only place
   a core route is answered. ([architecture](docs/architecture.md#save-goes-to-the-theme))
-- **A save that goes to the theme never falls back to the database**, and never
-  writes this site's addresses or database IDs into the file. A pattern the
-  editor was sent as a copy goes back as a reference while its blocks still
-  equal the pattern; what can't be written without the site refuses the save
-  and is named. The switch is the `pattern_builder_save_to_theme` option, on by
-  default only in `local`, `development` and `staging` environments.
+- **A save that goes to the theme never falls back to the database**, never
+  writes this site's addresses or database IDs into the file, and leaves the
+  theme as it found it when it fails. The switch is the
+  `pattern_builder_save_to_theme` option: until someone sets it, on only in
+  `local`, `development` and `staging` environments, never on a network, and
+  not while the theme can't be written.
   ([architecture](docs/architecture.md#save-goes-to-the-theme))
+- **A change is never taken for the pattern.** A pattern the editor was sent as
+  a copy goes back as a reference only while its blocks equal the pattern's, by
+  name, by attributes under their keys, by HTML and by inner blocks. What may
+  be evened out is a short table of what the editor rewrites by itself, each
+  row with a capture or a test behind it; anything else is a difference, which
+  costs a reference and says so. The other mistake replaces someone's work with
+  the reference, and nothing keeps a copy.
+  ([architecture](docs/architecture.md#references-are-restored))
 - **The vendored runtime must stay logic-identical** to
   [synced-patterns-for-themes](https://github.com/Twenty-Bellows/synced-patterns-for-themes):
   `Pattern_Block`, `Pattern_Resolver`, `Block_Markup`,
