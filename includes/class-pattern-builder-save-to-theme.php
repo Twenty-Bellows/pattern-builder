@@ -1378,11 +1378,12 @@ class Pattern_Builder_Save_To_Theme {
 		}
 
 		foreach ( $wanted as $slug => $count ) {
-			$slots = self::expanded( array( self::reference( $slug ) ) );
+			$slots  = self::expanded( array( self::reference( $slug ) ) );
+			$single = 1 === count( $slots );
 			for ( $left = $count - count( isset( $taken[ $slug ] ) ? $taken[ $slug ] : array() ); $left > 0; $left-- ) {
 				$moved = false;
 				foreach ( $slots as $slot ) {
-					$as = self::named_copy( $slot, $slug, 1 === count( $slots ) );
+					$as = self::named_copy( $slot, $slug, $single );
 					if ( '' === $as ) {
 						continue;
 					}
@@ -1436,8 +1437,8 @@ class Pattern_Builder_Save_To_Theme {
 	private static function moved_copy( $blocks, $slot, $claimed, $path = array() ) {
 		$names = self::names_of( $slot );
 		$best  = null;
-		$walk  = static function ( $list, $at ) use ( &$walk, &$best, $slot, $names, $claimed ) {
-			foreach ( $list as $index => $block ) {
+		$walk  = static function ( $siblings, $at ) use ( &$walk, &$best, $slot, $names, $claimed ) {
+			foreach ( $siblings as $index => $block ) {
 				if ( empty( $block['blockName'] ) || ! empty( $block['pbCopy'] ) ) {
 					continue;
 				}

@@ -450,6 +450,10 @@ add_action(
 					$file = site_theme_dir() . '/' . $path;
 					wp_mkdir_p( dirname( $file ) );
 					file_put_contents( $file, (string) $request['content'] );
+					// As git would leave it: an opcode cache would go on serving the file replaced.
+					if ( function_exists( 'opcache_invalidate' ) ) {
+						@opcache_invalidate( $file, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+					}
 					// WordPress remembers which pattern files a theme has.
 					wp_get_theme()->delete_pattern_cache();
 					return array( 'written' => true );

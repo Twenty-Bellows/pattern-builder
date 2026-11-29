@@ -2401,6 +2401,109 @@ test.describe( 'A picture a save wrote into the template’s own pattern', () =>
 
 		await undoAndSave( { admin, editor, page, site }, 2, others );
 	} );
+
+	const MADE = 'patterns/template-media-index-image.php';
+	const captioned = ( markup ) =>
+		markup.replace(
+			'</figure>',
+			'<figcaption class="wp-element-caption">Caption from elsewhere</figcaption></figure>'
+		);
+
+	test( 'changed by hand while the template was open, is not written over by the page’s copy until the person saves anyway', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await placeTheFirst( { admin, editor, page, requestUtils } );
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+
+		// Meanwhile the pattern's file is changed by hand, or by git.
+		await site.writeThemeFile(
+			MADE,
+			captioned( await site.themeFile( MADE ) )
+		);
+		const theirs = await site.themeFile( MADE );
+
+		// Here, something else is changed and saved.
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Something else changed' },
+		} );
+		await saveInSiteEditor( page );
+
+		await expect(
+			notice(
+				page,
+				/Nothing was saved, because patterns\/template-media-index-image\.php changed after this editor read it/
+			)
+		).toBeVisible();
+		expect( await site.themeFile( MADE ) ).toBe( theirs );
+		expect( await site.themeFile( 'templates/index.html' ) ).not.toContain(
+			'Something else changed'
+		);
+
+		await noticeButton( page, 'Save anyway' ).click();
+
+		await expect
+			.poll( () => site.themeFile( 'templates/index.html' ) )
+			.toContain( 'Something else changed' );
+		expect( await site.themeFile( MADE ) ).not.toContain(
+			'Caption from elsewhere'
+		);
+		expect( await site.debugLog() ).toBe( '' );
+	} );
+
+	test( 'changed in Pattern Builder while the template was open, keeps the change, and is the person’s', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await placeTheFirst( { admin, editor, page, requestUtils } );
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+
+		// Meanwhile the pattern is given a caption in Pattern Builder's editor.
+		const path =
+			'/pattern-builder/v1/patterns/simple-theme/template-media-index-image';
+		const pattern = await requestUtils.rest( {
+			method: 'GET',
+			path,
+			params: { context: 'edit' },
+		} );
+		const content =
+			typeof pattern.content === 'string'
+				? pattern.content
+				: pattern.content.raw;
+		await requestUtils.rest( {
+			method: 'PUT',
+			path,
+			data: { content: captioned( content ) },
+		} );
+		const theirs = await site.themeFile( MADE );
+		expect( theirs ).toContain( 'Caption from elsewhere' );
+		expect( theirs ).not.toContain( 'Template Media:' );
+
+		// Here, something else is changed and saved.
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Something else changed' },
+		} );
+		await saved( page );
+
+		expect( await site.themeFile( MADE ) ).toBe( theirs );
+		const template = await site.themeFile( 'templates/index.html' );
+		expect( template ).toContain( 'Something else changed' );
+		expect( template ).toContain(
+			'<!-- wp:pattern {"slug":"simple-theme/template-media-index-image"} /-->'
+		);
+		expect( await made( site ) ).toEqual( [ MADE ] );
+		expect( await site.debugLog() ).toBe( '' );
+	} );
 } );
 
 test.describe( 'A pattern that holds a picture, edited in a template part', () => {
