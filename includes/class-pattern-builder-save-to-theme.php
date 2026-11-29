@@ -1459,7 +1459,8 @@ class Pattern_Builder_Save_To_Theme {
 			$menu  = self::menu_blocks( $ref );
 			$inner = null === $menu ? array() : self::expanded( $menu );
 		} else {
-			$chunks = array_values( array_filter( (array) $block['innerContent'], 'is_string' ) );
+			// A Spacer's HTML is its size and nothing else, which its attributes already say.
+			$chunks = 'core/spacer' === $name ? array() : array_values( array_filter( (array) $block['innerContent'], 'is_string' ) );
 			foreach ( $chunks as $chunk ) {
 				$html = array_merge( $html, self::html_tokens( $chunk, $name ) );
 			}
@@ -1502,6 +1503,14 @@ class Pattern_Builder_Save_To_Theme {
 		}
 		if ( 'core/query' === $name ) {
 			unset( $attrs['queryId'] );
+			// A query that takes the request's own shows as many posts as the site's
+			// setting says, and the editor writes that number over the block's.
+			if ( ! empty( $attrs['query']['inherit'] ) ) {
+				unset( $attrs['query']['perPage'] );
+			}
+		}
+		if ( 'core/spacer' === $name ) {
+			$attrs = self::canonical_spacer( $attrs );
 		}
 		if ( 'core/navigation' === $name ) {
 			unset( $attrs['ref'] );
@@ -1515,6 +1524,20 @@ class Pattern_Builder_Save_To_Theme {
 			$pattern  = isset( $metadata['patternName'] ) && is_string( $metadata['patternName'] ) ? $metadata['patternName'] : $assume;
 			unset( $metadata['patternName'] );
 			$attrs['metadata'] = self::without_copied_metadata( $metadata, $pattern, true );
+
+			// The editor names a block bound to a source after the source, unasked.
+			if ( isset( $attrs['metadata']['name'], $attrs['metadata']['bindings'] ) && is_array( $attrs['metadata']['bindings'] ) ) {
+				foreach ( $attrs['metadata']['bindings'] as $binding ) {
+					$source = is_array( $binding ) && isset( $binding['source'] ) && is_string( $binding['source'] ) ? get_block_bindings_source( $binding['source'] ) : null;
+					if ( $source && $source->label === $attrs['metadata']['name'] ) {
+						unset( $attrs['metadata']['name'] );
+						break;
+					}
+				}
+			}
+			if ( ! $attrs['metadata'] ) {
+				unset( $attrs['metadata'] );
+			}
 		}
 
 		if ( $type && is_array( $type->attributes ) ) {
@@ -1526,6 +1549,65 @@ class Pattern_Builder_Save_To_Theme {
 		}
 
 		return self::ordered( $attrs );
+	}
+
+	/**
+	 * A Spacer's attributes with its size said one way.
+	 *
+	 * Inside a row or a stack the editor rewrites a Spacer as soon as it shows it: the
+	 * height or width becomes `0px` and the size moves to `style.layout.flexSize`, a preset
+	 * resolved to its value on the way. Neither writing can be told from the other once that
+	 * has happened, so both are read as the size they come to.
+	 *
+	 * @param array $attrs The block's attributes.
+	 * @return array
+	 */
+	private static function canonical_spacer( $attrs ) {
+		$layout = isset( $attrs['style']['layout'] ) && is_array( $attrs['style']['layout'] ) ? $attrs['style']['layout'] : array();
+		$size   = null;
+
+		if ( isset( $layout['flexSize'], $layout['selfStretch'] ) && 'fixed' === $layout['selfStretch'] ) {
+			$size = $layout['flexSize'];
+			unset( $attrs['style']['layout']['flexSize'], $attrs['style']['layout']['selfStretch'] );
+			foreach ( array( 'height', 'width' ) as $side ) {
+				if ( isset( $attrs[ $side ] ) && '0px' === $attrs[ $side ] ) {
+					unset( $attrs[ $side ] );
+				}
+			}
+		} elseif ( ! isset( $layout['selfStretch'] ) ) {
+			foreach ( array( 'height', 'width' ) as $side ) {
+				if ( isset( $attrs[ $side ] ) && null === $size ) {
+					$size = $attrs[ $side ];
+					unset( $attrs[ $side ] );
+				}
+			}
+		}
+
+		if ( null === $size ) {
+			return $attrs;
+		}
+
+		if ( is_string( $size ) && preg_match( '/^var:preset\|spacing\|(.+)$/', $size, $preset ) ) {
+			foreach ( (array) wp_get_global_settings( array( 'spacing', 'spacingSizes' ) ) as $sizes ) {
+				foreach ( (array) $sizes as $spacing ) {
+					if ( is_array( $spacing ) && isset( $spacing['slug'], $spacing['size'] ) && (string) $spacing['slug'] === $preset[1] ) {
+						$size = $spacing['size'];
+					}
+				}
+			}
+		}
+
+		foreach ( array( 'layout', 'style' ) as $emptied ) {
+			if ( 'layout' === $emptied && isset( $attrs['style']['layout'] ) && array() === $attrs['style']['layout'] ) {
+				unset( $attrs['style']['layout'] );
+			}
+			if ( 'style' === $emptied && isset( $attrs['style'] ) && array() === $attrs['style'] ) {
+				unset( $attrs['style'] );
+			}
+		}
+		$attrs['size'] = $size;
+
+		return $attrs;
 	}
 
 	/**
