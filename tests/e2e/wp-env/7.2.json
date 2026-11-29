@@ -1,0 +1,23 @@
+{
+	"core": "https://wordpress.org/wordpress-7.2-RC3.zip",
+	"phpVersion": "8.3",
+	"port": 8720,
+	"testsEnvironment": false,
+	"plugins": [
+		".",
+		"https://downloads.wordpress.org/plugin/mcp-adapter.0.7.1.zip"
+	],
+	"mappings": {
+		"wp-content/mu-plugins": "./tests/e2e/mu-plugins",
+		"wp-content/e2e-fixtures/simple-theme": "./tests/e2e/fixtures/simple-theme"
+	},
+	"config": {
+		"WP_ENVIRONMENT_TYPE": "local",
+		"WP_DEVELOPMENT_MODE": "all",
+		"WP_DEBUG": true,
+		"SCRIPT_DEBUG": false,
+		"WP_DEBUG_LOG": true,
+		"WP_DEBUG_DISPLAY": false,
+		"PATTERN_BUILDER_E2E": true
+	}
+}

@@ -14,13 +14,81 @@ import {
 } from './localStorage';
 
 /**
- * Decorates pattern saves with this plugin's save options.
+ * The id core's editor gives the notice it raises when a save fails.
+ */
+const SAVE_NOTICE = 'editor-save';
+
+/**
+ * What to put in place of the editor's notice for a failed save.
+ *
+ * The editor says only that updating failed and to try again, with the server's reason
+ * behind a button. A refusal of this plugin's is for a reason trying again does not
+ * change, written to be read, so the reason is what is shown; so is any other refusal of
+ * the request itself that comes with plain words. A server that failed, an answer that
+ * was not JSON and a lost connection are left to the editor's notice and its details.
+ *
+ * @param {Object|undefined} notice The editor's save notice, if one is up.
+ * @param {Object|undefined} error  The error the last save of the pattern ended with.
+ * @return {string} The message to show instead; empty to leave things as they are.
+ */
+export function saveFailureMessage( notice, error ) {
+	if ( ! notice || notice.status !== 'error' || ! error?.message ) {
+		return '';
+	}
+
+	const code = String( error.code ?? '' );
+	const status = Number( error.data?.status ?? 0 );
+	const isOurs =
+		code.startsWith( 'pattern_builder_' ) ||
+		code === 'pattern_has_custom_php' ||
+		code === 'pattern_file_has_custom_php';
+	const isPlainRefusal =
+		status >= 400 &&
+		status < 500 &&
+		code !== 'invalid_json' &&
+		code !== 'unknown_error' &&
+		! /<\/?[^>]*>/.test( error.message );
+
+	if ( ! isOurs && ! isPlainRefusal ) {
+		return '';
+	}
+
+	return notice.content === error.message ? '' : error.message;
+}
+
+/**
+ * Decorates pattern saves with this plugin's save options, and says why one failed.
  */
 export const PatternSaveMonitor = () => {
 	const postType = useSelect(
 		( select ) => select( 'core/editor' )?.getCurrentPostType(),
 		[]
 	);
+	const failure = useSelect(
+		( select ) => {
+			if ( postType !== 'pb_pattern' ) {
+				return '';
+			}
+
+			return saveFailureMessage(
+				select( 'core/notices' )
+					.getNotices()
+					.find( ( notice ) => notice.id === SAVE_NOTICE ),
+				select( 'core' ).getLastEntitySaveError(
+					'postType',
+					'pb_pattern',
+					select( 'core/editor' ).getCurrentPostId()
+				)
+			);
+		},
+		[ postType ]
+	);
+	const { createErrorNotice } = useDispatch( 'core/notices' );
+	useEffect( () => {
+		if ( failure ) {
+			createErrorNotice( failure, { id: SAVE_NOTICE } );
+		}
+	}, [ failure, createErrorNotice ] );
 	const { lockPostAutosaving } = useDispatch( 'core/editor' ) || {};
 	useEffect( () => {
 		if ( postType === 'pb_pattern' && lockPostAutosaving ) {

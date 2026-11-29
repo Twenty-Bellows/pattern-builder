@@ -207,14 +207,22 @@ class Pattern_Builder_API {
 			);
 		}
 
-		$is_theme  = 'theme' === $request['type'];
+		$is_theme = 'theme' === $request['type'];
+
+		// Either conversion changes the theme's files, so whether it can is said before the question is asked.
+		$writable = $this->store->guard_conversion( $is_theme ? $this->store->find_theme_pattern( (string) $request['id'] ) : null );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
+		$blockers  = Pattern_Builder_References::blockers( $places, $is_theme ? 'user' : 'theme' );
 		$instances = Pattern_Builder_References::instances( $places );
 
 		return rest_ensure_response(
 			array(
-				'blockers'  => $is_theme ? Pattern_Builder_References::without_paths( Pattern_Builder_References::blockers( $places ) ) : array(),
+				'blockers'  => Pattern_Builder_References::without_paths( $blockers ),
 				// A blocked conversion rewrites nothing, and a theme pattern's files are its blockers.
-				'files'     => $is_theme ? array() : $instances['files'],
+				'files'     => $blockers ? array() : $instances['files'],
 				'posts'     => $instances['posts'],
 				'postTotal' => $instances['postTotal'],
 			)
@@ -225,7 +233,8 @@ class Pattern_Builder_API {
 	 * Where a pattern is placed: what would show nothing if it were deleted.
 	 *
 	 * @param WP_REST_Request $request The request.
-	 * @return WP_REST_Response|WP_Error As Pattern_Builder_References::instances() describes.
+	 * @return WP_REST_Response|WP_Error As Pattern_Builder_References::instances() describes,
+	 * or why a theme pattern could not be deleted at all.
 	 */
 	public function get_instances( $request ) {
 		$places = $this->places_of_requested_pattern( $request );
@@ -236,6 +245,15 @@ class Pattern_Builder_API {
 				__( 'No pattern with that name or ID exists.', 'pattern-builder' ),
 				array( 'status' => 404 )
 			);
+		}
+
+		// Asked before a delete, so a delete that could not happen is refused here, before
+		// anyone is asked to confirm it.
+		if ( 'theme' === $request['type'] ) {
+			$deletable = $this->store->guard_deletion( $this->store->find_theme_pattern( (string) $request['id'] ) );
+			if ( is_wp_error( $deletable ) ) {
+				return $deletable;
+			}
 		}
 
 		return rest_ensure_response( Pattern_Builder_References::instances( $places ) );

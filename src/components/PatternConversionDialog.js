@@ -4,10 +4,15 @@ import { Button, Flex, FlexItem, Modal } from '@wordpress/components';
 /**
  * One line for a theme file or a plugin's pattern.
  *
- * @param {Object} place A file (`{ kind, file }`) or a plugin pattern (`{ kind, name }`).
+ * @param {Object} place A file (`{ kind, file }`, with `theme` when it is the parent
+ *                       theme's) or a plugin pattern (`{ kind, name }`).
  * @return {string} What to show.
  */
 function describeThemePlace( place ) {
+	if ( place.file && place.theme ) {
+		return `${ place.theme }/${ place.file }`;
+	}
+
 	return place.file ?? place.name;
 }
 
@@ -50,19 +55,31 @@ export function PatternConversionDialog( {
 	if ( blocked ) {
 		return (
 			<Modal
-				title={ __(
-					'This pattern is used by the theme',
-					'pattern-builder'
-				) }
+				title={
+					toTheme
+						? __(
+								'This pattern is used where it can’t be updated',
+								'pattern-builder'
+						  )
+						: __(
+								'This pattern is used by the theme',
+								'pattern-builder'
+						  )
+				}
 				onRequestClose={ onCancel }
 				className="pattern-builder-conversion"
 				size="medium"
 			>
 				<p>
-					{ __(
-						'A user pattern lives in this site’s database, and a theme file can’t take a database ID with it to another site. Remove the pattern from these places first, then convert it.',
-						'pattern-builder'
-					) }
+					{ toTheme
+						? __(
+								'Pattern Builder changes only the active theme’s files, so these places would be left pointing at a pattern that is gone. They have to change at their source, in the parent theme or the plugin, before this pattern can be converted.',
+								'pattern-builder'
+						  )
+						: __(
+								'A user pattern lives in this site’s database, and a theme file can’t take a database ID with it to another site. Remove the pattern from these places first, then convert it. A parent theme’s file or a plugin’s pattern has to change at its source.',
+								'pattern-builder'
+						  ) }
 				</p>
 				<ul>
 					{ preview.blockers.map( ( place ) => (

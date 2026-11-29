@@ -105,6 +105,11 @@ body.appearance_page_pattern-builder {
 		flex: 0 0 auto;
 	}
 
+	&__notice {
+		flex: 0 0 auto;
+		margin: 0;
+	}
+
 	&__body {
 		display: flex;
 		flex: 1;

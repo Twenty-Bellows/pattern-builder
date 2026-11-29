@@ -46,9 +46,6 @@ class Pattern_Builder_Theme_Json {
 		if ( ! file_exists( $path ) ) {
 			return new WP_Error( 'pb_cloud_no_theme_json', __( 'The active theme has no theme.json — write to Site styles instead.', 'pattern-builder' ), array( 'status' => 400 ) );
 		}
-		if ( ! wp_is_writable( $path ) ) {
-			return new WP_Error( 'pb_cloud_theme_json_readonly', __( 'theme.json is not writable — write to Site styles instead.', 'pattern-builder' ), array( 'status' => 400 ) );
-		}
 
 		$config = json_decode( (string) file_get_contents( $path ), true ); // phpcs:ignore WordPressVIPMinimum.Performance.FetchingRemoteData.FileGetContentsUnknown, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local theme file.
 		if ( ! is_array( $config ) ) {
@@ -84,9 +81,13 @@ class Pattern_Builder_Theme_Json {
 				return $updated;
 			}
 		} else {
-			$written = file_put_contents( self::theme_json_path(), wp_json_encode( $config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Same direct write path Pattern_File_Store uses for theme files.
-			if ( false === $written ) {
-				return new WP_Error( 'pb_cloud_theme_json_write', __( 'theme.json could not be written.', 'pattern-builder' ), array( 'status' => 500 ) );
+			$written = Pattern_Builder_Security::safe_file_write(
+				self::theme_json_path(),
+				wp_json_encode( $config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n",
+				array( get_stylesheet_directory() )
+			);
+			if ( is_wp_error( $written ) ) {
+				return $written;
 			}
 		}
 		// Whatever just changed, the merged data every reader sees is now stale.
@@ -103,6 +104,13 @@ class Pattern_Builder_Theme_Json {
 	 * @return true|WP_Error
 	 */
 	public static function edit( $destination, $merge ) {
+		if ( 'user' !== $destination && file_exists( self::theme_json_path() ) ) {
+			$writable = Pattern_Builder_Security::guard_theme_write( self::theme_json_path() );
+			if ( is_wp_error( $writable ) ) {
+				return $writable;
+			}
+		}
+
 		$config = self::load( $destination );
 		if ( is_wp_error( $config ) ) {
 			return $config;

@@ -39,6 +39,7 @@ Docker). `npm run watch` rebuilds on change.
 | [`docs/cloud.md`](docs/cloud.md) | The patternbuilderwp.com integration. |
 | [`docs/collections.md`](docs/collections.md) | Collections. |
 | [`docs/dependencies.md`](docs/dependencies.md) | Dependency trees and attribution. |
+| [`docs/browser-tests.md`](docs/browser-tests.md) | The browser tests and the sites they run on. |
 | [`CLAUDE.md`](CLAUDE.md) | Commands, invariants and coding standards. |
 
 ## Related
