@@ -1,0 +1,27 @@
+// The settings folded away under a pattern's main ones.
+.pattern-builder-settings__advanced-toggle.components-button {
+	justify-content: space-between;
+	margin: 0 -12px 0;
+	padding: 0 12px;
+	width: calc(100% + 24px);
+}
+
+.pattern-builder-settings__advanced > div:not([hidden]) {
+	margin-top: 8px;
+}
+
+// While a pattern is being edited the plugin's panel on a block is where its overrides
+// and connections are set, so the two controls of WordPress's that do part of the same
+// job step aside. Neither has a filter to leave it out by.
+body.pattern-builder-is-editing-pattern {
+
+	.block-editor-bindings__panel,
+	.components-base-control:has(.pattern-overrides-control__allow-overrides-button) {
+		display: none;
+	}
+}
+
+.pattern-builder-settings__actions {
+	display: block;
+	margin-top: 16px;
+}

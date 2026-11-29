@@ -92,6 +92,35 @@ class Pattern_Builder_API {
 
 		register_rest_route(
 			'pattern-builder/v1',
+			'/filled-overrides',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( $this, 'get_filled_overrides' ),
+				'permission_callback' => array( $this, 'filled_overrides_permission_callback' ),
+				'args'                => array(
+					'type'  => array(
+						'description' => __( 'What the pattern is.', 'pattern-builder' ),
+						'type'        => 'string',
+						'enum'        => array( 'theme', 'user' ),
+						'required'    => true,
+					),
+					'id'    => array(
+						'description' => __( 'A theme pattern\'s namespaced name, or a user pattern\'s post ID.', 'pattern-builder' ),
+						'type'        => 'string',
+						'required'    => true,
+					),
+					'names' => array(
+						'description' => __( 'The names of the blocks that allow overrides to ask about.', 'pattern-builder' ),
+						'type'        => 'array',
+						'items'       => array( 'type' => 'string' ),
+						'required'    => true,
+					),
+				),
+			)
+		);
+
+		register_rest_route(
+			'pattern-builder/v1',
 			'/categories',
 			array(
 				'methods'             => 'POST',
@@ -283,6 +312,99 @@ class Pattern_Builder_API {
 		}
 
 		return rest_ensure_response( Pattern_Builder_References::instances( $places ) );
+	}
+
+	/**
+	 * Whether the user may ask which places fill a pattern's overrides: whoever may save the
+	 * pattern, which for a user pattern is whoever may edit that post.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return true|WP_Error
+	 */
+	public function filled_overrides_permission_callback( $request ) {
+		$allowed = 'user' === $request['type']
+			? current_user_can( 'edit_post', (int) $request['id'] )
+			: current_user_can( 'edit_theme_options' );
+
+		if ( ! $allowed ) {
+			return new WP_Error(
+				'rest_forbidden',
+				__( 'Sorry, you are not allowed to manage this pattern.', 'pattern-builder' ),
+				array( 'status' => rest_authorization_required_code() )
+			);
+		}
+
+		return true;
+	}
+
+	/**
+	 * The places that fill the named overrides of a pattern: what would go back to the
+	 * pattern's own content if a save removed or renamed them. It reads and changes nothing.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error {
+	 *     places: array[] Each place that fills one of the names: `kind`, `id`, `title`, the
+	 *                     `names` it fills, and `postType` for a post.
+	 * }
+	 */
+	public function get_filled_overrides( $request ) {
+		$is_theme = 'theme' === $request['type'];
+		$post     = $is_theme ? null : get_post( (int) $request['id'] );
+		$pattern  = $is_theme
+			? $this->store->find_theme_pattern( (string) $request['id'] )
+			: ( $post && 'wp_block' === $post->post_type ? Abstract_Pattern::from_post( $post ) : null );
+
+		if ( null === $pattern ) {
+			return new WP_Error(
+				'pattern_builder_pattern_not_found',
+				__( 'No pattern with that name or ID exists.', 'pattern-builder' ),
+				array( 'status' => 404 )
+			);
+		}
+
+		return rest_ensure_response(
+			array(
+				'places' => self::places_filling( $pattern, array_map( 'strval', (array) $request['names'] ) ),
+			)
+		);
+	}
+
+	/**
+	 * The places that fill any of the named overrides of a pattern.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern.
+	 * @param string[]         $names   Names of blocks that allow overrides.
+	 * @return array[] Each place: `kind`, `id`, `title`, `names`, and `postType` for a post.
+	 */
+	public static function places_filling( Abstract_Pattern $pattern, array $names ): array {
+		if ( ! $names ) {
+			return array();
+		}
+
+		$filled = array();
+
+		foreach ( Pattern_Builder_Usage::of( $pattern, PHP_INT_MAX )['places'] as $place ) {
+			$fills = empty( $place['fills'] ) ? array() : array_values( array_intersect( $place['fills'], $names ) );
+
+			if ( ! $fills ) {
+				continue;
+			}
+
+			$found = array(
+				'kind'  => $place['kind'],
+				'id'    => $place['id'],
+				'title' => $place['title'],
+				'names' => $fills,
+			);
+
+			if ( isset( $place['postType'] ) ) {
+				$found['postType'] = $place['postType'];
+			}
+
+			$filled[] = $found;
+		}
+
+		return $filled;
 	}
 
 	/**

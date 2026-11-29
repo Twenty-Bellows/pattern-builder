@@ -1,132 +1,225 @@
-import { PluginDocumentSettingPanel } from '@wordpress/editor';
-import { _x } from '@wordpress/i18n';
+import {
+	PluginDocumentSettingPanel,
+	store as editorStore,
+} from '@wordpress/editor';
+import { DropdownMenu, MenuGroup, MenuItem } from '@wordpress/components';
+import { moreVertical } from '@wordpress/icons';
+import { __, _x } from '@wordpress/i18n';
 import { useSelect } from '@wordpress/data';
+import { store as coreStore } from '@wordpress/core-data';
 
-import { PatternSourcePanel } from './PatternSourcePanel';
-import { PatternSyncedStatusPanel } from './PatternSyncedStatusPanel';
-import { PatternAssociationsPanel } from './PatternAssociationsPanel';
-import { PatternMetadataPanel } from './PatternMetadataPanel';
-import { BlockBindingsPanel } from './BlockBindingsPanel';
-import { PatternActionsPanel } from './PatternActionsPanel';
+import { PatternSettingsPanel } from './PatternSettingsPanel';
+import { PatternOverridesDialog } from './PatternOverridesDialog';
+import { PatternEditingMarker } from './PatternBlockSettings';
+import { usePatternActions } from './usePatternActions';
+import { usePatternConversion } from './usePatternConversion';
+import {
+	usePatternCloudState,
+	PatternCloudControls,
+} from './PatternCloudPanel';
 import {
 	PatternPhpNotice,
 	usePatternCustomPhpSaveLock,
 } from './PatternPhpNotice';
 import { useThemeWriteSaveLock } from './ThemeWriteNotice';
-/**
- * The post types whose editor gets the pattern panels: user patterns (wp_block) and Pattern
- * Builder's file-backed theme patterns (pb_pattern).
- */
-const PATTERN_POST_TYPES = [ 'wp_block', 'pb_pattern' ];
+import { PATTERN_POST_TYPES, THEME_PATTERN } from '../utils/patternSettings';
 
+/**
+ * What the editor of a pattern gets from the plugin, whichever kind of pattern it is: a
+ * user pattern (`wp_block`) or one of Pattern Builder's file-backed theme patterns
+ * (`pb_pattern`).
+ */
 export const PatternPanelAdditionsPlugin = () => {
-	const { postType, post } = useSelect( ( select ) => {
-		const _postType = select( 'core/editor' ).getCurrentPostType();
-		const postId = select( 'core/editor' ).getCurrentPostId();
-		const _post = PATTERN_POST_TYPES.includes( _postType )
-			? select( 'core' ).getEntityRecord( 'postType', _postType, postId )
-			: null;
-		return { postType: _postType, post: _post };
+	const { postType, saved, edited } = useSelect( ( select ) => {
+		const type = select( editorStore ).getCurrentPostType();
+
+		if ( ! PATTERN_POST_TYPES.includes( type ) ) {
+			return { postType: type, saved: null, edited: null };
+		}
+
+		const id = select( editorStore ).getCurrentPostId();
+		const { getEntityRecord, getEditedEntityRecord } = select( coreStore );
+		const record = getEntityRecord( 'postType', type, id );
+
+		return {
+			postType: type,
+			saved: record,
+			edited: record
+				? getEditedEntityRecord( 'postType', type, id )
+				: null,
+		};
 	}, [] );
 
-	if ( ! PATTERN_POST_TYPES.includes( postType ) ) {
+	return (
+		<>
+			<PatternEditingMarker />
+			<PatternOverridesDialog />
+			{ PATTERN_POST_TYPES.includes( postType ) && (
+				<PatternBuilderPanel
+					patternPost={ saved }
+					record={ edited }
+					postType={ postType }
+				/>
+			) }
+		</>
+	);
+};
+
+/**
+ * What can be done with the whole pattern, as one menu.
+ *
+ * @param {Object} props             Component props.
+ * @param {Object} props.patternPost The pattern's record, as last saved.
+ * @param {string} props.postType    'pb_pattern' or 'wp_block'.
+ */
+export function PatternActionsMenu( { patternPost, postType } ) {
+	const actions = usePatternActions( { patternPost, postType } );
+	const conversion = usePatternConversion( { patternPost, postType } );
+	const isBusy = !! actions.busy || conversion.isConverting;
+
+	return (
+		<>
+			<DropdownMenu
+				className="pattern-builder-settings__actions"
+				icon={ moreVertical }
+				label={ __( 'Actions', 'pattern-builder' ) }
+				text={ __( 'Actions', 'pattern-builder' ) }
+				toggleProps={ {
+					__next40pxDefaultSize: true,
+					variant: 'secondary',
+					isBusy,
+				} }
+			>
+				{ ( { onClose } ) => {
+					const run = ( action ) => () => {
+						onClose();
+						action();
+					};
+
+					return (
+						<>
+							<MenuGroup>
+								<MenuItem
+									disabled={ isBusy }
+									onClick={ run( actions.duplicate ) }
+								>
+									{ __( 'Duplicate', 'pattern-builder' ) }
+								</MenuItem>
+								<MenuItem onClick={ run( actions.exportJson ) }>
+									{ __( 'Export JSON', 'pattern-builder' ) }
+								</MenuItem>
+								<MenuItem
+									onClick={ run( actions.exportMarkup ) }
+								>
+									{ __( 'Export markup', 'pattern-builder' ) }
+								</MenuItem>
+								<MenuItem
+									disabled={ isBusy }
+									onClick={ run(
+										conversion.startConverting
+									) }
+								>
+									{ conversion.label }
+								</MenuItem>
+							</MenuGroup>
+							<MenuGroup>
+								<MenuItem
+									isDestructive
+									disabled={ isBusy }
+									onClick={ run( actions.startRemoving ) }
+								>
+									{ __( 'Delete', 'pattern-builder' ) }
+								</MenuItem>
+							</MenuGroup>
+						</>
+					);
+				} }
+			</DropdownMenu>
+			{ actions.dialog }
+			{ conversion.dialog }
+		</>
+	);
+}
+
+/**
+ * The pattern's copy on the cloud, for a site that is connected.
+ *
+ * @param {Object} props             Component props.
+ * @param {Object} props.patternPost The pattern's record, as last saved.
+ * @param {string} props.postType    'pb_pattern' or 'wp_block'.
+ */
+function PatternCloud( { patternPost, postType } ) {
+	const patternType = postType === THEME_PATTERN ? 'theme' : 'user';
+	const { state, refresh } = usePatternCloudState(
+		patternType,
+		patternPost.id,
+		patternPost.modified
+	);
+
+	if ( ! state?.connected ) {
 		return null;
 	}
 
-	return <PatternBuilderPanel patternPost={ post } postType={ postType } />;
-};
+	return (
+		<PluginDocumentSettingPanel
+			name="pattern-cloud"
+			title={ _x( 'Cloud', 'UI String', 'pattern-builder' ) }
+		>
+			<PatternCloudControls
+				state={ state }
+				onRefresh={ refresh }
+				patternType={ patternType }
+				patternId={ patternPost.id }
+				content={
+					typeof patternPost.content === 'string'
+						? patternPost.content
+						: patternPost.content?.raw || ''
+				}
+			/>
+		</PluginDocumentSettingPanel>
+	);
+}
 
-export const PatternBuilderPanel = ( { patternPost, postType } ) => {
+/**
+ * The pattern's one panel in the editor's settings sidebar: its settings, then one menu of
+ * what can be done with it. On a connected site its cloud copy has a panel below.
+ *
+ * @param {Object} props             Component props.
+ * @param {Object} props.patternPost The pattern's record, as last saved.
+ * @param {Object} props.record      The same record with the unsaved edits applied.
+ * @param {string} props.postType    'pb_pattern' or 'wp_block'.
+ */
+export const PatternBuilderPanel = ( { patternPost, record, postType } ) => {
 	// Hooks run before the early return below, so the lock is read from the pattern
 	// rather than from whether one is loaded yet.
 	const hasCustomPhp = !! patternPost?.hasCustomPhp;
 	usePatternCustomPhpSaveLock( hasCustomPhp );
-	useThemeWriteSaveLock( postType === 'pb_pattern' );
+	useThemeWriteSaveLock( postType === THEME_PATTERN );
 
-	if ( ! patternPost ) {
+	if ( ! patternPost || ! record ) {
 		return null;
 	}
-
-	const isThemePattern = postType === 'pb_pattern';
 
 	return (
 		<>
 			<PluginDocumentSettingPanel
-				name={ 'pattern-panel-additions-metadata' }
-				title={ _x(
-					'Pattern Metadata',
-					'UI String',
-					'pattern-builder'
-				) }
+				name="pattern-settings"
+				className="pattern-builder-settings-panel"
+				title={
+					postType === THEME_PATTERN
+						? _x( 'Theme Pattern', 'UI String', 'pattern-builder' )
+						: _x( 'Pattern', 'UI String', 'pattern-builder' )
+				}
 			>
 				<PatternPhpNotice hasCustomPhp={ hasCustomPhp } />
-				<PatternMetadataPanel
+				<PatternSettingsPanel record={ record } postType={ postType } />
+				<PatternActionsMenu
 					patternPost={ patternPost }
 					postType={ postType }
 				/>
 			</PluginDocumentSettingPanel>
 
-			<PluginDocumentSettingPanel
-				name={ 'pattern-panel-additions-synced-status' }
-				title={ _x(
-					'Pattern Synced Status',
-					'UI String',
-					'pattern-builder'
-				) }
-			>
-				<PatternSyncedStatusPanel
-					patternPost={ patternPost }
-					postType={ postType }
-				/>
-			</PluginDocumentSettingPanel>
-
-			<PluginDocumentSettingPanel
-				name={ 'pattern-panel-additions-source' }
-				title={ _x( 'Pattern Source', 'UI String', 'pattern-builder' ) }
-			>
-				<PatternSourcePanel
-					patternPost={ patternPost }
-					postType={ postType }
-				/>
-			</PluginDocumentSettingPanel>
-
-			{ isThemePattern && (
-				<PluginDocumentSettingPanel
-					name={ 'pattern-panel-additions-restrictions' }
-					title={ _x(
-						'Pattern Associations',
-						'UI String',
-						'pattern-builder'
-					) }
-				>
-					<PatternAssociationsPanel patternPost={ patternPost } />
-				</PluginDocumentSettingPanel>
-			) }
-
-			<PluginDocumentSettingPanel
-				name={ 'pattern-panel-additions-bindings' }
-				title={ _x(
-					'Pattern Bindings',
-					'UI String',
-					'pattern-builder'
-				) }
-			>
-				<BlockBindingsPanel />
-			</PluginDocumentSettingPanel>
-
-			<PluginDocumentSettingPanel
-				name={ 'pattern-panel-additions-actions' }
-				title={ _x(
-					'Pattern Actions',
-					'UI String',
-					'pattern-builder'
-				) }
-			>
-				<PatternActionsPanel
-					patternPost={ patternPost }
-					postType={ postType }
-				/>
-			</PluginDocumentSettingPanel>
+			<PatternCloud patternPost={ patternPost } postType={ postType } />
 		</>
 	);
 };
