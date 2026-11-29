@@ -68,12 +68,158 @@ class Pattern_Builder_Save_To_Theme {
 	const URL_ATTRIBUTES = array( 'href', 'src', 'poster', 'data', 'action', 'cite' );
 
 	/**
+	 * The request parameter the editor sends its witnesses in: each pattern the template
+	 * may hold a copy of, as the editor itself writes that pattern untouched.
+	 */
+	const WITNESSES = 'pattern_builder_witnesses';
+
+	/**
+	 * The request parameter that says when the editor read the template, in the server's
+	 * own time, as `EDITOR_FIELD` told it.
+	 */
+	const READ_AT = 'pattern_builder_read';
+
+	/**
+	 * The field of a template's REST response that tells the editor what it needs for a
+	 * save: the patterns the file references, and when it was read.
+	 */
+	const EDITOR_FIELD = 'pattern_builder_theme';
+
+	/**
+	 * The most witnesses one save is read for, and the most markup they may hold together.
+	 */
+	const MOST_WITNESSES     = 400;
+	const MOST_WITNESS_BYTES = 8388608;
+
+	/**
+	 * The witnesses of the save being answered, by pattern slug.
+	 *
+	 * @var string[]
+	 */
+	private static $witnesses = array();
+
+	/**
+	 * Whether patterns are read as their witnesses while blocks are compared, where there
+	 * is one, or as their files.
+	 *
+	 * @var bool
+	 */
+	private static $by_witness = false;
+
+	/**
+	 * When the editor read the template of the save being answered, or 0 when it did not say.
+	 *
+	 * @var int
+	 */
+	private static $read_at = 0;
+
+	/**
 	 * Hooks the interception and the switch's route.
 	 */
 	public function __construct() {
 		add_filter( 'rest_dispatch_request', array( $this, 'dispatch' ), 10, 4 );
 		add_filter( 'rest_post_dispatch', array( Pattern_Builder_Styles_To_Theme::class, 'name_the_base' ), 10, 3 );
 		add_action( 'rest_api_init', array( $this, 'register_routes' ) );
+		add_action( 'rest_api_init', array( $this, 'register_editor_field' ) );
+	}
+
+	/**
+	 * Tells the editor, with each template and template part it reads for editing, which
+	 * patterns the file references, the ones those place included, and when it was read.
+	 *
+	 * @return void
+	 */
+	public function register_editor_field() {
+		foreach ( Pattern_Builder_Template_Store::POST_TYPES as $type => $post_type ) {
+			register_rest_field(
+				$post_type,
+				self::EDITOR_FIELD,
+				array(
+					'get_callback' => static function ( $template, $field, $request ) use ( $type ) {
+						if ( 'edit' !== $request['context'] || ! self::is_enabled() || empty( $template['id'] ) ) {
+							return null;
+						}
+
+						$parts  = explode( '//', (string) $template['id'], 2 );
+						$record = 2 === count( $parts ) && get_stylesheet() === $parts[0] ? ( new Pattern_Builder_Template_Store() )->find( $type, $parts[1] ) : null;
+						if ( null === $record ) {
+							return null;
+						}
+
+						return array(
+							'references' => self::every_reference( array( self::file_content( $record ), (string) $record['content'] ) ),
+							'read'       => time(),
+						);
+					},
+					'schema'       => array(
+						'description' => __( 'What Pattern Builder’s editor script needs to save this template to the theme.', 'pattern-builder' ),
+						'type'        => array( 'object', 'null' ),
+						'context'     => array( 'edit' ),
+						'readonly'    => true,
+					),
+				)
+			);
+		}
+	}
+
+	/**
+	 * Every pattern some markup references, and every pattern those reference, each once.
+	 *
+	 * @param string[] $markups Block markup.
+	 * @return string[] Pattern slugs.
+	 */
+	private static function every_reference( $markups ) {
+		$registry = WP_Block_Patterns_Registry::get_instance();
+		$found    = array();
+		$pending  = array_values( array_unique( self::references_in( array( implode( "\n", $markups ) ) ) ) );
+
+		while ( $pending ) {
+			$slug = array_shift( $pending );
+			if ( isset( $found[ $slug ] ) || ! $registry->is_registered( $slug ) ) {
+				continue;
+			}
+
+			$found[ $slug ] = true;
+			$pattern        = $registry->get_registered( $slug );
+			$pending        = array_merge( $pending, self::references_in( array( (string) $pattern['content'] ) ) );
+		}
+
+		return array_keys( $found );
+	}
+
+	/**
+	 * Reads what the editor sent beside the template: its witnesses and when it read it.
+	 *
+	 * A witness is the editor's own writing of a pattern nobody touched. It can only ever
+	 * make blocks equal to a pattern the file already referenced or the editor marked: it
+	 * restores a reference, and is never written anywhere.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return void
+	 */
+	private static function read_editor_evidence( $request ) {
+		self::$witnesses  = array();
+		self::$by_witness = false;
+		self::$read_at    = is_numeric( $request[ self::READ_AT ] ) ? (int) $request[ self::READ_AT ] : 0;
+
+		$sent = $request[ self::WITNESSES ];
+		if ( ! is_array( $sent ) ) {
+			return;
+		}
+
+		$registry = WP_Block_Patterns_Registry::get_instance();
+		$bytes    = 0;
+		foreach ( $sent as $slug => $markup ) {
+			if ( ! is_string( $slug ) || ! is_string( $markup ) || ! $registry->is_registered( $slug ) ) {
+				continue;
+			}
+
+			$bytes += strlen( $markup );
+			if ( count( self::$witnesses ) >= self::MOST_WITNESSES || $bytes > self::MOST_WITNESS_BYTES ) {
+				break;
+			}
+			self::$witnesses[ $slug ] = $markup;
+		}
 	}
 
 	/**
@@ -286,6 +432,7 @@ class Pattern_Builder_Save_To_Theme {
 
 		$content = self::requested_content( $request );
 		$meta    = self::requested_metadata( $type, $request, $record );
+		self::read_editor_evidence( $request );
 
 		$saved = $this->write( $store, $type, $record['slug'], null === $content ? $record['content'] : $content, $meta, $record );
 		if ( is_wp_error( $saved ) ) {
@@ -324,6 +471,7 @@ class Pattern_Builder_Save_To_Theme {
 
 		$content = self::requested_content( $request );
 		$meta    = self::requested_metadata( $type, $request, null );
+		self::read_editor_evidence( $request );
 
 		$saved = $this->write( $store, $type, $unique, (string) $content, $meta, null );
 		if ( is_wp_error( $saved ) ) {
@@ -955,33 +1103,41 @@ class Pattern_Builder_Save_To_Theme {
 			$slugs = $slugs + array_intersect_key( $marked, $theme );
 		}
 
-		foreach ( $slugs as $slug => $in_baseline ) {
-			$slug = (string) $slug;
-			if ( ! $registry->is_registered( $slug ) ) {
-				continue;
+		// Against the editor's own writing of each pattern first, which knows everything the
+		// editor rewrites on load; then against the files, for whatever sent no witness.
+		foreach ( self::$witnesses ? array( true, false ) : array( false ) as $by_witness ) {
+			self::$by_witness     = $by_witness;
+			$search['candidates'] = array();
+
+			foreach ( $slugs as $slug => $in_baseline ) {
+				$slug = (string) $slug;
+				if ( ! $registry->is_registered( $slug ) ) {
+					continue;
+				}
+
+				$expanded = self::expanded( array( self::reference( $slug ) ) );
+				if ( ! $expanded ) {
+					continue;
+				}
+
+				$single     = 1 === count( $expanded );
+				$signatures = array();
+				foreach ( $expanded as $block ) {
+					$signatures[] = self::signature( $block, $single ? $slug : '' );
+				}
+
+				$search['candidates'][ $slug ] = array(
+					'signatures' => $signatures,
+					'single'     => $single,
+					'baseline'   => (bool) $in_baseline,
+				);
 			}
 
-			$expanded = self::expanded( array( self::reference( $slug ) ) );
-			if ( ! $expanded ) {
-				continue;
+			if ( $search['candidates'] ) {
+				$blocks = self::restore_in( $blocks, $search, $changed );
 			}
-
-			$single     = 1 === count( $expanded );
-			$signatures = array();
-			foreach ( $expanded as $block ) {
-				$signatures[] = self::signature( $block, $single ? $slug : '' );
-			}
-
-			$search['candidates'][ $slug ] = array(
-				'signatures' => $signatures,
-				'single'     => $single,
-				'baseline'   => (bool) $in_baseline,
-			);
 		}
-
-		if ( $search['candidates'] ) {
-			$blocks = self::restore_in( $blocks, $search, $changed );
-		}
+		self::$by_witness = false;
 
 		$restored  = $search['restored'];
 		$unclaimed = $search['queue'];
@@ -1043,18 +1199,6 @@ class Pattern_Builder_Save_To_Theme {
 		// a pattern that nests another matches whichever of the two forms the editor kept.
 		$sequence = array();
 		foreach ( $blocks as $index => $block ) {
-			if ( empty( $block['blockName'] ) ) {
-				if ( '' !== trim( (string) $block['innerHTML'] ) ) {
-					$sequence[] = array(
-						'block' => $block,
-						'index' => $index,
-						'first' => true,
-						'last'  => true,
-					);
-				}
-				continue;
-			}
-
 			$expanded = self::expanded( array( $block ) );
 			$last     = count( $expanded ) - 1;
 			foreach ( $expanded as $position => $one ) {
@@ -1073,8 +1217,7 @@ class Pattern_Builder_Save_To_Theme {
 		$known   = array();
 		$sign    = static function ( $position, $assume ) use ( &$known, $sequence ) {
 			if ( ! isset( $known[ $position ][ $assume ] ) ) {
-				$block                         = $sequence[ $position ]['block'];
-				$known[ $position ][ $assume ] = empty( $block['blockName'] ) ? 'freeform:' . md5( $block['innerHTML'] ) : self::signature( $block, $assume );
+				$known[ $position ][ $assume ] = self::signature( $sequence[ $position ]['block'], $assume );
 			}
 
 			return $known[ $position ][ $assume ];
@@ -1261,6 +1404,10 @@ class Pattern_Builder_Save_To_Theme {
 
 		foreach ( $blocks as $block ) {
 			if ( empty( $block['blockName'] ) ) {
+				// Text outside any block is content too; the blank lines between blocks are not.
+				if ( '' !== trim( (string) $block['innerHTML'] ) ) {
+					$result[] = $block;
+				}
 				continue;
 			}
 
@@ -1271,10 +1418,11 @@ class Pattern_Builder_Save_To_Theme {
 				}
 				if ( $registry->is_registered( $slug ) ) {
 					$pattern  = $registry->get_registered( $slug );
-					$markup   = trim( (string) $pattern['content'] );
+					$markup   = self::$by_witness && isset( self::$witnesses[ $slug ] ) ? self::$witnesses[ $slug ] : (string) $pattern['content'];
+					$markup   = trim( $markup );
 					$stripped = Pattern_Builder_Site_Data::strip( $markup );
 					$inner    = self::expanded( parse_blocks( is_wp_error( $stripped ) ? $markup : $stripped['content'] ), $expanding + array( $slug => true ) );
-					if ( 1 === count( $inner ) && ! isset( $inner[0]['attrs']['metadata']['patternName'] ) ) {
+					if ( 1 === count( $inner ) && ! empty( $inner[0]['blockName'] ) && ! isset( $inner[0]['attrs']['metadata']['patternName'] ) ) {
 						$inner[0]['attrs']['metadata']['patternName'] = $slug;
 					}
 					$result = array_merge( $result, $inner );
@@ -1305,6 +1453,10 @@ class Pattern_Builder_Save_To_Theme {
 	 * @return string
 	 */
 	private static function signature( $block, $assume = '' ) {
+		if ( empty( $block['blockName'] ) ) {
+			return 'freeform:' . md5( trim( (string) $block['innerHTML'] ) );
+		}
+
 		$name  = (string) $block['blockName'];
 		$inner = isset( $block['innerBlocks'] ) ? (array) $block['innerBlocks'] : array();
 		$html  = array();
@@ -1324,9 +1476,7 @@ class Pattern_Builder_Save_To_Theme {
 
 		$signatures = array();
 		foreach ( $inner as $inner_block ) {
-			if ( ! empty( $inner_block['blockName'] ) ) {
-				$signatures[] = self::signature( $inner_block );
-			}
+			$signatures[] = self::signature( $inner_block );
 		}
 
 		return md5( (string) wp_json_encode( array( $name, self::canonical_attributes( $block, $assume ), $html, $signatures ) ) );

@@ -1,6 +1,6 @@
 <?php
 /**
- * What the Agents tab is told about connecting an agent to this site.
+ * What the Agent tab is told about connecting an agent to this site.
  *
  * @package PatternBuilder
  */
