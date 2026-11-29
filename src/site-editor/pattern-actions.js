@@ -44,6 +44,42 @@ import {
 
 const NOTHING_TO_SHOW = { blockers: [], files: [], posts: [], postTotal: 0 };
 
+const explainMove = {
+	toTheme: () =>
+		__(
+			'This pattern is in use. Each of these places will be updated to point at it in the theme, and will keep any content it fills in.',
+			'pattern-builder'
+		),
+	toSite: () =>
+		__(
+			'This pattern is in use. Each of these places will be updated to point at it on the site, and will keep any content it fills in.',
+			'pattern-builder'
+		),
+};
+
+const pending = new Set();
+
+/**
+ * Runs an action for a row unless the same one is still finding out what to
+ * ask: a second click while the first waits for the server would ask twice.
+ *
+ * @param {string}   key   The action and the row.
+ * @param {Function} start Starts it; resolves once it has asked or acted.
+ * @return {Promise<void>}
+ */
+async function once( key, start ) {
+	if ( pending.has( key ) ) {
+		return;
+	}
+
+	pending.add( key );
+	try {
+		await start();
+	} finally {
+		pending.delete( key );
+	}
+}
+
 const moveFailed = () =>
 	__( 'The pattern could not be moved.', 'pattern-builder' );
 const copyFailed = () =>
@@ -111,6 +147,7 @@ export async function startMoveToSite( item ) {
 			<MoveQuestion
 				preview={ preview }
 				toTheme={ false }
+				explanation={ explainMove.toSite() }
 				title={ __( 'Move to site?', 'pattern-builder' ) }
 				confirmLabel={ __( 'Move to site', 'pattern-builder' ) }
 				onMove={ () => movePatternToSite( pattern ) }
@@ -130,7 +167,10 @@ export async function startMoveToSite( item ) {
  * @return {boolean} Whether there is anything to ask or to say.
  */
 const hasTokens = ( tokens ) =>
-	( tokens?.addable?.length ?? 0 ) + ( tokens?.unknown?.length ?? 0 ) > 0;
+	( tokens?.addable?.length ?? 0 ) +
+		( tokens?.notAddable?.length ?? 0 ) +
+		( tokens?.unknown?.length ?? 0 ) >
+	0;
 
 /**
  * Moves a site pattern into the theme, asking first when it is in use or uses
@@ -158,6 +198,7 @@ export async function startMoveToTheme( item ) {
 				preview={ preview }
 				toTheme
 				tokens={ tokens }
+				explanation={ explainMove.toTheme() }
 				title={ __( 'Move to theme?', 'pattern-builder' ) }
 				confirmLabel={ __( 'Move to theme', 'pattern-builder' ) }
 				onMove={ ( options ) => movePatternToTheme( pattern, options ) }
@@ -208,11 +249,17 @@ export async function startCopyToTheme( item ) {
 const actions = {
 	'pattern-builder-move-to-theme': {
 		isEligible: ( item ) => getPatternKind( item ) === 'site',
-		callback: ( items ) => startMoveToTheme( items[ 0 ] ),
+		callback: ( [ item ] ) =>
+			once( `move-to-theme:${ item.id }`, () =>
+				startMoveToTheme( item )
+			),
 	},
 	'pattern-builder-copy-to-theme': {
 		isEligible: ( item ) => getPatternKind( item ) === 'plugin',
-		callback: ( items ) => startCopyToTheme( items[ 0 ] ),
+		callback: ( [ item ] ) =>
+			once( `copy-to-theme:${ item.name }`, () =>
+				startCopyToTheme( item )
+			),
 	},
 	'pattern-builder-edit': {
 		icon: pencil,
@@ -265,7 +312,10 @@ const actions = {
 	},
 	'pattern-builder-move-to-site': {
 		isEligible: isThemePatternItem,
-		callback: ( items ) => startMoveToSite( items[ 0 ] ),
+		callback: ( [ item ] ) =>
+			once( `move-to-site:${ item.name }`, () =>
+				startMoveToSite( item )
+			),
 	},
 	'pattern-builder-save-to-collection': {
 		isEligible: isThemePatternItem,
@@ -275,7 +325,8 @@ const actions = {
 	},
 	'pattern-builder-delete': {
 		isEligible: isThemePatternItem,
-		callback: ( items ) => startDelete( items[ 0 ] ),
+		callback: ( [ item ] ) =>
+			once( `delete:${ item.name }`, () => startDelete( item ) ),
 	},
 };
 

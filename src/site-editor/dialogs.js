@@ -29,22 +29,40 @@ import { instancesFromError } from '../utils/patternDeletion';
 import { countTokens, notifyError } from './operations';
 
 /**
- * Shows a dialog that is not part of any screen, until it closes itself.
+ * Shows a dialog that is not part of any screen, until it closes itself or the
+ * person leaves the screen it was opened over: the Site Editor moves between
+ * its screens without loading a page, and a question about one of them has no
+ * business on the next.
  *
  * @param {Function} render Given a function that closes the dialog, returns it.
- * @return {void}
+ * @return {Function} Closes the dialog.
  */
 export function openDialog( render ) {
 	const container = document.createElement( 'div' );
 	const root = createRoot( container );
+	const openedAt = window.location.href;
+	const close = () => {
+		if ( ! container.isConnected ) {
+			return;
+		}
+		window.clearInterval( watch );
+		window.removeEventListener( 'popstate', close );
+		root.unmount();
+		container.remove();
+	};
 
 	document.body.appendChild( container );
-	root.render(
-		render( () => {
-			root.unmount();
-			container.remove();
-		} )
-	);
+	root.render( render( close ) );
+
+	// Back and Forward say so; a link inside the editor only changes the address.
+	window.addEventListener( 'popstate', close );
+	const watch = window.setInterval( () => {
+		if ( window.location.href !== openedAt ) {
+			close();
+		}
+	}, 250 );
+
+	return close;
 }
 
 /**
@@ -164,15 +182,20 @@ export function DeleteQuestion( { instances, onDelete, onClose } ) {
  * The one thing asked about what the theme lacks.
  *
  * @param {Object}   props
- * @param {Object}   props.tokens   `{ addable, unknown }`.
+ * @param {Object}   props.tokens   `{ addable, notAddable, reason, unknown }`.
  * @param {boolean}  props.checked  Whether to add what can be added.
  * @param {Function} props.onChange Given the new answer.
  * @return {?Element} The question, or nothing when the theme lacks nothing.
  */
 export function TokensQuestion( { tokens, checked, onChange } ) {
-	const { addable = [], unknown = [] } = tokens ?? {};
+	const {
+		addable = [],
+		notAddable = [],
+		reason = '',
+		unknown = [],
+	} = tokens ?? {};
 
-	if ( ! addable.length && ! unknown.length ) {
+	if ( ! addable.length && ! notAddable.length && ! unknown.length ) {
 		return null;
 	}
 
@@ -183,8 +206,10 @@ export function TokensQuestion( { tokens, checked, onChange } ) {
 					__nextHasNoMarginBottom
 					label={ sprintf(
 						/* translators: %s: what the theme lacks, e.g. "2 colors and 1 font size". */
-						__(
+						_n(
+							'This pattern uses %s your theme doesn’t have. Add it to the theme?',
 							'This pattern uses %s your theme doesn’t have. Add them to the theme?',
+							addable.length,
 							'pattern-builder'
 						),
 						countTokens( addable )
@@ -194,13 +219,26 @@ export function TokensQuestion( { tokens, checked, onChange } ) {
 					onChange={ onChange }
 				/>
 			) }
+			{ notAddable.length > 0 && (
+				<p>
+					{ sprintf(
+						/* translators: 1: what the theme lacks, e.g. "2 colors and 1 font size". 2: why it cannot be added, a sentence. */
+						__(
+							'This pattern uses %1$s your theme doesn’t have. %2$s',
+							'pattern-builder'
+						),
+						countTokens( notAddable ),
+						reason
+					) }
+				</p>
+			) }
 			{ unknown.length > 0 && (
 				<p>
 					{ sprintf(
 						/* translators: 1: what could not be found, e.g. "1 color". 2: their slugs. */
 						_n(
-							'It also uses %1$s nothing on this site defines, so it can’t be added and will show as the default: %2$s',
-							'It also uses %1$s nothing on this site defines, so they can’t be added and will show as the default: %2$s',
+							'It uses %1$s nothing on this site defines, so it can’t be added and will show as the default: %2$s',
+							'It uses %1$s nothing on this site defines, so they can’t be added and will show as the default: %2$s',
 							unknown.length,
 							'pattern-builder'
 						),
@@ -223,6 +261,7 @@ export function TokensQuestion( { tokens, checked, onChange } ) {
  * @param {Object}   [props.tokens]     What the theme lacks, when going into it.
  * @param {string}   props.title        The question.
  * @param {string}   props.confirmLabel The button that goes ahead.
+ * @param {string}   props.explanation  What happens to the places that use it.
  * @param {Function} props.onMove       Given `{ addTokens }`; resolves when done.
  * @param {Function} props.onClose      Closes the dialog.
  * @param {string}   props.failure      What to say if it fails without a reason.
@@ -234,6 +273,7 @@ export function MoveQuestion( {
 	tokens,
 	title,
 	confirmLabel,
+	explanation,
 	onMove,
 	onClose,
 	failure,
@@ -263,6 +303,7 @@ export function MoveQuestion( {
 			onCancel={ onClose }
 			title={ title }
 			confirmLabel={ confirmLabel }
+			explanation={ explanation }
 		>
 			<TokensQuestion
 				tokens={ tokens }
@@ -316,6 +357,7 @@ export function SaveToCollection( { pattern } ) {
 			patternType="theme"
 			patternId={ pattern.id }
 			content={ content }
+			uploadLabel={ __( 'Save to my collection', 'pattern-builder' ) }
 		/>
 	);
 }

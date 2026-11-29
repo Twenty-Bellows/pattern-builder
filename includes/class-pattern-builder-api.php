@@ -291,14 +291,33 @@ class Pattern_Builder_API {
 	 * is moved or copied into the theme.
 	 *
 	 * @param WP_REST_Request $request The request.
-	 * @return WP_REST_Response|WP_Error As Pattern_Builder_Cloud_Tokens::missing_from_theme() describes.
+	 * @return WP_REST_Response|WP_Error {
+	 *     addable:    array[] Presets the site defines that can be written into the theme.
+	 *     notAddable: array[] The same, when the theme cannot take them.
+	 *     reason:     string  Why it cannot, in words to show.
+	 *     unknown:    array[] References nothing on the site defines.
+	 * }
 	 */
 	public function get_theme_tokens( $request ) {
 		$content = $this->content_of_incoming_pattern( $request );
 
-		return is_wp_error( $content )
-			? $content
-			: rest_ensure_response( Pattern_Builder_Cloud_Tokens::missing_from_theme( $content ) );
+		if ( is_wp_error( $content ) ) {
+			return $content;
+		}
+
+		$missing = Pattern_Builder_Cloud_Tokens::missing_from_theme( $content );
+		$reason  = $missing['addable'] ? Pattern_Builder_Cloud_Tokens::why_theme_cannot_take_presets() : '';
+
+		// Offered and then refused would stop the pattern coming in at all, so what cannot be
+		// written is not offered.
+		return rest_ensure_response(
+			array(
+				'addable'    => $reason ? array() : $missing['addable'],
+				'notAddable' => $reason ? $missing['addable'] : array(),
+				'reason'     => $reason,
+				'unknown'    => $missing['unknown'],
+			)
+		);
 	}
 
 	/**
@@ -312,6 +331,10 @@ class Pattern_Builder_API {
 		$content = $this->content_of_incoming_pattern( $request );
 		if ( is_wp_error( $content ) ) {
 			return $content;
+		}
+
+		if ( '' !== Pattern_Builder_Cloud_Tokens::why_theme_cannot_take_presets() ) {
+			return rest_ensure_response( array( 'added' => (object) array() ) );
 		}
 
 		$added = Pattern_Builder_Cloud_Tokens::add_to_theme( Pattern_Builder_Cloud_Tokens::missing_from_theme( $content )['addable'] );
@@ -330,7 +353,7 @@ class Pattern_Builder_API {
 			$pattern = $this->store->find_plugin_pattern( (string) $request['id'] );
 			$content = $pattern ? $pattern->content : null;
 		} else {
-			$post    = get_post( (int) $request['id'] );
+			$post    = ctype_digit( (string) $request['id'] ) ? get_post( (int) $request['id'] ) : null;
 			$content = $post && 'wp_block' === $post->post_type ? $post->post_content : null;
 		}
 

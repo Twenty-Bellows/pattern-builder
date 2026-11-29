@@ -43,6 +43,8 @@ export function describePost( post ) {
  * @param {Function} props.onCancel       Called to close without converting.
  * @param {string}   [props.title]        The question, where the caller words it itself.
  * @param {string}   [props.confirmLabel] The button that goes ahead, likewise.
+ * @param {string}   [props.explanation]  What happens to the places that use the
+ *                                        pattern, likewise.
  * @param {Element}  [props.children]     Anything else to ask, above the buttons.
  */
 export function PatternConversionDialog( {
@@ -53,6 +55,7 @@ export function PatternConversionDialog( {
 	onCancel,
 	title,
 	confirmLabel,
+	explanation,
 	children,
 } ) {
 	const blocked = preview.blockers.length > 0;
@@ -121,36 +124,39 @@ export function PatternConversionDialog( {
 		>
 			{ inUse && (
 				<p>
-					{ __(
-						'This pattern is in use. Each of these places will be updated to point at the converted pattern, and will keep any content it fills in.',
-						'pattern-builder'
-					) }
+					{ explanation ??
+						__(
+							'This pattern is in use. Each of these places will be updated to point at the converted pattern, and will keep any content it fills in.',
+							'pattern-builder'
+						) }
 				</p>
 			) }
-			<ul>
-				{ preview.files.map( ( place ) => (
-					<li key={ place.file }>
-						<code>{ place.file }</code>
-					</li>
-				) ) }
-				{ preview.posts.map( ( post ) => (
-					<li key={ post.id }>{ describePost( post ) }</li>
-				) ) }
-				{ unnamed > 0 && (
-					<li>
-						{ sprintf(
-							/* translators: %d: how many more posts. */
-							_n(
-								'and %d more',
-								'and %d more',
-								unnamed,
-								'pattern-builder'
-							),
-							unnamed
-						) }
-					</li>
-				) }
-			</ul>
+			{ inUse && (
+				<ul>
+					{ preview.files.map( ( place ) => (
+						<li key={ place.file }>
+							<code>{ place.file }</code>
+						</li>
+					) ) }
+					{ preview.posts.map( ( post ) => (
+						<li key={ post.id }>{ describePost( post ) }</li>
+					) ) }
+					{ unnamed > 0 && (
+						<li>
+							{ sprintf(
+								/* translators: %d: how many more posts. */
+								_n(
+									'and %d more',
+									'and %d more',
+									unnamed,
+									'pattern-builder'
+								),
+								unnamed
+							) }
+						</li>
+					) }
+				</ul>
+			) }
 			{ children }
 			<Flex justify="flex-end">
 				<FlexItem>

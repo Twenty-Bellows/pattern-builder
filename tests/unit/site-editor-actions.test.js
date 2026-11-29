@@ -241,6 +241,15 @@ describe( 'Move to theme', () => {
 			'colors nothing defines',
 			{ addable: [], unknown: [ { type: 'color', slug: 'gone' } ] },
 		],
+		[
+			'colors a theme without a theme.json cannot take',
+			{
+				addable: [],
+				notAddable: [ { type: 'color', slug: 'brand' } ],
+				reason: 'Your theme has no theme.json, so they can’t be added.',
+				unknown: [],
+			},
+		],
 	] )( 'asks once when it uses %s', async ( _, tokens ) => {
 		operations.getConversionPreview.mockResolvedValue( nothing );
 		operations.getThemeTokens.mockResolvedValue( tokens );
@@ -272,6 +281,31 @@ describe( 'Move to theme', () => {
 
 		expect( openDialog ).toHaveBeenCalledTimes( 1 );
 		expect( lastDialog().props ).toMatchObject( { preview, tokens } );
+	} );
+} );
+
+describe( 'a second click while the first is still asking the server', () => {
+	it( 'starts nothing twice', async () => {
+		let answer;
+		operations.getInstances.mockReturnValue(
+			new Promise( ( resolve ) => {
+				answer = resolve;
+			} )
+		);
+		const { callback } = actions[ 'pattern-builder-delete' ];
+
+		const first = callback( [ rows.theme ] );
+		const second = callback( [ rows.theme ] );
+		answer( none );
+		await Promise.all( [ first, second ] );
+
+		expect( operations.getInstances ).toHaveBeenCalledTimes( 1 );
+		expect( operations.deletePattern ).toHaveBeenCalledTimes( 1 );
+
+		// And the row can be acted on again once the first has finished.
+		operations.getInstances.mockResolvedValue( none );
+		await callback( [ rows.theme ] );
+		expect( operations.getInstances ).toHaveBeenCalledTimes( 2 );
 	} );
 } );
 

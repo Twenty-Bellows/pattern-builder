@@ -5,7 +5,7 @@
  */
 
 import apiFetch from '@wordpress/api-fetch';
-import { dispatch } from '@wordpress/data';
+import { dispatch, select } from '@wordpress/data';
 
 import {
 	copyPatternToTheme,
@@ -25,7 +25,10 @@ import {
 import { syncEditorAfterConversion } from '../../src/utils/patternConversion';
 
 jest.mock( '@wordpress/api-fetch', () => jest.fn() );
-jest.mock( '@wordpress/data', () => ( { dispatch: jest.fn() } ) );
+jest.mock( '@wordpress/data', () => ( {
+	dispatch: jest.fn(),
+	select: jest.fn(),
+} ) );
 jest.mock( '@wordpress/core-data', () => ( { store: 'core' } ) );
 jest.mock( '@wordpress/notices', () => ( { store: 'core/notices' } ) );
 jest.mock( '../../src/utils/patternConversion', () => ( {
@@ -39,8 +42,19 @@ jest.mock( '../../src/utils/patternConversion', () => ( {
 const notices = {
 	createSuccessNotice: jest.fn(),
 	createErrorNotice: jest.fn(),
+	createWarningNotice: jest.fn(),
 };
-const core = { invalidateResolutionForStoreSelector: jest.fn() };
+const core = {
+	invalidateResolution: jest.fn(),
+	invalidateResolutionForStoreSelector: jest.fn(),
+};
+// The lists the editor has asked for, as the store remembers them.
+const asked = new Map( [
+	[ [ 'postType', 'wp_block', { per_page: -1 } ], {} ],
+	[ [ 'postType', 'pb_pattern' ], {} ],
+	[ [ 'postType', 'page', { per_page: 20 } ], {} ],
+	[ [ 'taxonomy', 'wp_pattern_category' ], {} ],
+] );
 const theme = {
 	id: 'acme/hero',
 	name: 'acme/hero',
@@ -53,15 +67,23 @@ beforeEach( () => {
 	dispatch.mockImplementation( ( store ) =>
 		store === 'core' ? core : notices
 	);
+	select.mockImplementation( () => ( {
+		getCachedResolvers: () => ( { getEntityRecords: asked } ),
+	} ) );
 } );
 
 const expectListRefreshed = () => {
 	expect( core.invalidateResolutionForStoreSelector ).toHaveBeenCalledWith(
 		'getBlockPatterns'
 	);
-	expect( core.invalidateResolutionForStoreSelector ).toHaveBeenCalledWith(
-		'getEntityRecords'
+	// The lists of patterns, and no other list the editor holds.
+	expect( core.invalidateResolutionForStoreSelector ).toHaveBeenCalledTimes(
+		1
 	);
+	expect( core.invalidateResolution.mock.calls ).toEqual( [
+		[ 'getEntityRecords', [ 'postType', 'wp_block', { per_page: -1 } ] ],
+		[ 'getEntityRecords', [ 'postType', 'pb_pattern' ] ],
+	] );
 };
 
 describe( 'renamePattern', () => {
@@ -318,6 +340,48 @@ describe( 'copyPatternToTheme', () => {
 			'The copy places patterns nothing on this site registers, so they render as nothing: gone/one, gone/two',
 			{ type: 'snackbar' }
 		);
+	} );
+} );
+
+describe( 'what a write into the theme could not take with it', () => {
+	it( 'is said after a move, in the words the plugin’s own screen uses', async () => {
+		apiFetch.mockResolvedValue( {
+			id: 'acme/mine',
+			source: 'theme',
+			removed: {
+				messages: [ 'A Query Loop no longer names its posts.' ],
+			},
+		} );
+
+		await movePatternToTheme( { id: 12, title: 'Mine' } );
+
+		expect( notices.createWarningNotice ).toHaveBeenCalledWith(
+			'The pattern is in the theme without what its blocks took from this site, so it can look different there. A Query Loop no longer names its posts.',
+			{ id: 'pattern-builder-removed', type: 'snackbar' }
+		);
+	} );
+
+	it( 'names the categories a copy left with the plugin', async () => {
+		apiFetch.mockResolvedValue( {
+			created: true,
+			copied: [ 'a' ],
+			categoriesLeft: [ 'shop/banners' ],
+		} );
+
+		await copyPatternToTheme( { name: 'shop/banner', title: 'Banner' } );
+
+		expect( notices.createWarningNotice ).toHaveBeenCalledWith(
+			'A theme pattern can’t be filed under these categories, which are still the plugin’s: shop/banners',
+			{ type: 'snackbar', id: 'pattern-builder-categories-left' }
+		);
+	} );
+
+	it( 'says nothing when nothing stayed behind', async () => {
+		apiFetch.mockResolvedValue( { created: true, copied: [ 'a' ] } );
+
+		await copyPatternToTheme( { name: 'shop/banner', title: 'Banner' } );
+
+		expect( notices.createWarningNotice ).not.toHaveBeenCalled();
 	} );
 } );
 

@@ -5,12 +5,13 @@
  */
 
 import apiFetch from '@wordpress/api-fetch';
-import { dispatch } from '@wordpress/data';
+import { dispatch, select } from '@wordpress/data';
 import { store as coreStore } from '@wordpress/core-data';
 import { store as noticesStore } from '@wordpress/notices';
 import { __, _n, _x, sprintf } from '@wordpress/i18n';
 import { addQueryArgs } from '@wordpress/url';
 
+import { warnOfWhatWasRemoved } from '../utils/createThemePattern';
 import { instancesPath } from '../utils/patternDeletion';
 import {
 	addressOf,
@@ -21,15 +22,33 @@ const PATTERNS = '/pattern-builder/v1/patterns';
 const snackbar = { type: 'snackbar' };
 
 /**
- * Has the list read its patterns again: the registered ones and the site's.
+ * Has the list read its patterns again: the registered ones, and the lists of
+ * site and theme patterns it has asked for. Nothing else the editor holds is
+ * re-read.
  *
  * @return {void}
  */
 export function refreshPatterns() {
-	const { invalidateResolutionForStoreSelector } = dispatch( coreStore );
+	const { invalidateResolution, invalidateResolutionForStoreSelector } =
+		dispatch( coreStore );
+	const lists = [];
+
+	// An EquivalentKeyMap: it can be walked with forEach and nothing else.
+	select( coreStore )
+		.getCachedResolvers?.()
+		?.getEntityRecords?.forEach( ( state, args ) => {
+			if (
+				args?.[ 0 ] === 'postType' &&
+				[ 'wp_block', 'pb_pattern' ].includes( args[ 1 ] )
+			) {
+				lists.push( args );
+			}
+		} );
 
 	invalidateResolutionForStoreSelector( 'getBlockPatterns' );
-	invalidateResolutionForStoreSelector( 'getEntityRecords' );
+	lists.forEach( ( args ) =>
+		invalidateResolution( 'getEntityRecords', args )
+	);
 }
 
 /**
@@ -40,6 +59,32 @@ export function refreshPatterns() {
  */
 export function notifySuccess( message ) {
 	dispatch( noticesStore ).createSuccessNotice( message, snackbar );
+}
+
+/**
+ * Says what a write into the theme could not take with it: what the server
+ * took out of the blocks because it belonged to this site, and the categories
+ * that stayed behind.
+ *
+ * @param {Object} result What the server answered.
+ * @return {void}
+ */
+export function warnOfWhatStayedBehind( result ) {
+	warnOfWhatWasRemoved( result, snackbar );
+
+	if ( ( result?.categoriesLeft ?? [] ).length ) {
+		dispatch( noticesStore ).createWarningNotice(
+			sprintf(
+				/* translators: %s: comma-separated pattern category names. */
+				__(
+					'A theme pattern can’t be filed under these categories, which are still the plugin’s: %s',
+					'pattern-builder'
+				),
+				result.categoriesLeft.join( ', ' )
+			),
+			{ ...snackbar, id: 'pattern-builder-categories-left' }
+		);
+	}
 }
 
 /**
@@ -303,6 +348,7 @@ function finishMove( from, converted, message ) {
 			  )
 			: message
 	);
+	warnOfWhatStayedBehind( converted );
 }
 
 /**
@@ -408,6 +454,8 @@ export async function copyPatternToTheme(
 				: __( 'Copied into your theme.', 'pattern-builder' )
 		);
 	}
+
+	warnOfWhatStayedBehind( created );
 
 	if ( ( created.unresolved || [] ).length ) {
 		notifyError( {
