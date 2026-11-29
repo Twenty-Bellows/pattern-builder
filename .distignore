@@ -13,6 +13,7 @@
 /.wp-env.json
 /.wp-env.override.json
 /.wp-env.override.json.example
+/artifacts
 /CLAUDE.md
 /bin
 /bootstrap.php
