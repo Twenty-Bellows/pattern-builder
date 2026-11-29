@@ -2303,8 +2303,9 @@ yes for a menu that was not modified after the `read` time the editor sends
 back; for a menu nobody built, which the editor lists in
 `pattern_builder_fallback`: the one WordPress answered with for blocks that name
 none, which on a site with a classic menu or no menu at all it makes there and
-then, after the template was read, and any the editor made itself and has not
-saved since; and for a menu that is only the list of the site's pages. So a theme that means "the site's menu" keeps meaning it,
+then, after the template was read, as long as the editor has not saved it
+since; and for a menu that is only the list of the site's pages. A menu the
+editor itself made or changed is someone's work. So a theme that means "the site's menu" keeps meaning it,
 and a menu someone built for that block in this session goes into the theme.
 When the file's Navigation blocks and the saved ones don't line up one to one,
 or the editor did not say when it read the template, nothing is known and every
@@ -2507,7 +2508,7 @@ Its `apiFetch` middleware does the rest, none of which shows:
 - it holds a template's save for the menus saved with it, and fails it when one
   of them failed;
 - it notes each menu WordPress hands over for blocks that name none, and each
-  menu saved;
+  menu the editor saves;
 - after a change to a menu is saved by itself, it saves the templates and parts
   whose own blocks show that menu, marked as such
   ([above](#nothing-of-this-sites-is-written)). This is the only save it sends

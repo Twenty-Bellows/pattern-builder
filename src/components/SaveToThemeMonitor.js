@@ -495,10 +495,10 @@ const following = new Set();
 const menusChanged = new Set();
 
 /**
- * The menus made for the editor since the page loaded and not saved since: the one
- * WordPress answers with for Navigation blocks that name none, which it makes of a classic
- * menu or of the site's pages when there is no menu yet, and any the editor made itself.
- * A menu being made is nobody building a menu.
+ * The menus WordPress handed the editor for Navigation blocks that name none, and that
+ * the editor has not saved since. On a site with a classic menu, or with no menu at all,
+ * WordPress makes that menu when it is first asked, which is after the template was read
+ * and is nobody building a menu.
  *
  * @type {Set<number>}
  */
@@ -662,13 +662,17 @@ export function installSaveToThemeMonitor() {
 			const made = ! menuOfRequest( options );
 
 			return next( options ).then( ( body ) => {
-				if ( body?.id && made ) {
-					menusMade.add( body.id );
-				} else if ( body?.id ) {
+				if ( body?.id ) {
+					// Made or changed, a menu saved from the editor is someone's work.
 					menusMade.delete( body.id );
 					menusChanged.add( body.id );
 
-					if ( canSaveToTheme( window.patternBuilderSettings ) ) {
+					// A menu just made is named by its block, which is a change to the
+					// template for its own Save to carry.
+					if (
+						! made &&
+						canSaveToTheme( window.patternBuilderSettings )
+					) {
 						menusJustSaved.set( body.id, sent );
 						followMenus();
 					}

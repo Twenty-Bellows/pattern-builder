@@ -113,10 +113,9 @@ class Pattern_Builder_Save_To_Theme {
 	const FOLLOWS_MENU = 'pattern_builder_follows_menu';
 
 	/**
-	 * The request parameter that lists the menus nobody built: the one WordPress gave the
-	 * editor for Navigation blocks that name none, and each one the editor made in its
-	 * session and has not saved since, which is how a block turns a classic menu into a
-	 * block menu the moment it is shown.
+	 * The request parameter that lists the menus nobody built: the ones WordPress gave the
+	 * editor for Navigation blocks that name none, which it makes of a classic menu or of
+	 * the site's pages the moment it is asked, and that the editor has not saved since.
 	 */
 	const FALLBACK_MENU = 'pattern_builder_fallback';
 
