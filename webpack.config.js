@@ -1,10 +1,15 @@
 const defaultConfig = require( '@wordpress/scripts/config/webpack.config' );
 const { CleanWebpackPlugin } = require( 'clean-webpack-plugin' );
-const DependencyExtractionWebpackPlugin = require( '@wordpress/dependency-extraction-webpack-plugin' );
-const ScriptModuleExternalsPlugin = require( './scripts/script-module-externals-plugin' );
+const scriptModuleExternalsPlugin = require( './scripts/script-module-externals-plugin' );
 
 // `--experimental-modules` makes the default an array: classic scripts, then script modules.
 const [ scriptConfig, moduleConfig ] = defaultConfig;
+
+const isDependencyExtraction = ( plugin ) =>
+	plugin.constructor.name === 'DependencyExtractionWebpackPlugin';
+const ScriptModuleExternalsPlugin = scriptModuleExternalsPlugin(
+	moduleConfig.plugins.find( isDependencyExtraction ).constructor
+);
 
 module.exports = [
 	{
@@ -33,8 +38,7 @@ module.exports = [
 		},
 		plugins: [
 			...moduleConfig.plugins.filter(
-				( plugin ) =>
-					! ( plugin instanceof DependencyExtractionWebpackPlugin )
+				( plugin ) => ! isDependencyExtraction( plugin )
 			),
 			new ScriptModuleExternalsPlugin(),
 		],

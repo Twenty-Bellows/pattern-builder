@@ -71,6 +71,74 @@ did not check would break `core/post-content` in the page editor. `withoutPost()
 removes only what is there, so this stops mattering by itself if core ever adds
 the post type to that list.
 
+## The Site Editor's Patterns list
+
+On WordPress 7.2 the plugin adds to the Site Editor's own Patterns list rather
+than only standing beside it. 7.2 lets a plugin register *entity actions* and
+*entity fields* for the list: a PHP definition holding what can be serialized
+(`id`, `label`, …), and a script module whose default export maps each id to
+the parts that are JavaScript (`callback`, `isEligible`, `icon`, `render`, …).
+The editor script imports that module on demand through the page's import map.
+
+**One class, one check.** `Pattern_Builder_Site_Editor` owns everything that
+touches those APIs. `Pattern_Builder_Site_Editor::is_available()` is true when
+`wp_register_entity_actions()` and `wp_update_entity_fields()` both exist, and
+when it is false the constructor hooks nothing: no module is registered, no
+action, and no response is changed. `window.patternBuilderSettings.siteEditor`
+carries the same answer to the classic bundles.
+
+**Where things register.** Script modules on `init`, from the constants in
+`Pattern_Builder_Site_Editor::MODULES` and each module's built `.asset.php`,
+with `wp_set_script_module_translations()` pointing them at the plugin's text
+domain. Actions on `wp_entity_actions_api_init`, the only time
+`wp_register_entity_actions()` accepts them, for `postType` / `wp_block` — the
+entity the Patterns list reads for user patterns and registered patterns alike.
+The hook runs at priority -1, ahead of core's own registrations at 0, because
+the menu lists actions in registration order and Edit leads it. A definition
+points at its module by id, `Pattern_Builder_Site_Editor::ACTIONS_MODULE`, and
+is skipped by the editor if that module gives it no `callback`.
+
+**How a module reaches the data stores.** Through `window.wp`, exactly as
+core's own `@wordpress/core-actions/*` modules do. WordPress ships
+`@wordpress/data`, `core-data`, `notices`, `i18n`, `components` and the rest
+only as classic scripts; a module that bundled its own copy would get a second
+registry with nothing in it. `scripts/script-module-externals-plugin.js` turns
+each such import into a read of its global at build time, so `select( coreStore )`
+in a module is the editor's own store and a notice it dispatches appears in the
+editor's own snackbar list. Nothing loads those classic scripts on the module's
+behalf — `wp_register_script_module()` has no way to say so — which is safe
+because the module is only ever imported by `wp-editor`: a module may use any
+package that script depends on, and a test holds every module's asset file to
+that. Translations arrive the same way, as locale data WordPress prints for
+each module and hands to that global, so `__()` from `@wordpress/i18n` works in a module with no further
+wiring.
+
+**What a module is told.** `script_module_data_{id}` is answered with the same
+settings for every module — the editor's admin URL, the REST namespace, the
+stylesheet — and `getSettings()` in `src/site-editor/settings.js` reads them.
+
+**Which rows are theme patterns.** The list shows every registered pattern as
+an item of type `pattern`, whoever registered it, and the item carries no
+source. So `mark_theme_patterns()` adds `pattern_builder_source: theme` to the
+entries of `/wp/v2/block-patterns/patterns` that are files in the theme; core
+copies every property of an entry onto its row, camel-cased, and
+`isThemePatternItem()` reads it there. The mark travels with the row, so a row
+that appears after the page loaded is judged like any other.
+
+**The `--synced-instance` mapping.** A synced theme pattern is not listed under
+its own slug: `Editor_Support` hides it from the inserter and adds a companion
+entry, named with `Synced_Patterns::INSERTER_SUFFIX`, whose content is a
+reference to it — and that companion is the row. `getPatternSlug()` in
+`src/site-editor/pattern-item.js` takes the suffix back off, and
+`getThemePattern()` returns the pattern in the shape the rest of the plugin
+passes around. Every action and field goes through those two rather than
+reading `item.name`.
+
+The one action so far is **Edit**, offered on theme pattern rows only, which
+opens the pattern through `navigateToPattern()` — the same edit mode every
+other surface uses. Core's own Edit is not offered on those rows, so a row has
+exactly one.
+
 ## Pattern bindings
 
 A block's value can come from three places: the pattern file, whoever places
@@ -896,6 +964,7 @@ map*, then deletes the rows and the old capabilities.
 | `Pattern_Builder_API` | `POST /pattern-builder/v1/process-theme` (bulk localize / import images), `GET /pattern-builder/v1/conversion`, what converting a pattern would touch, and `GET /pattern-builder/v1/instances`, where a pattern is placed. |
 | `Pattern_Builder_Admin` | Appearance → Pattern Builder: the browse grid and the edit-mode boot. |
 | `Pattern_Builder_Editor` | Enqueues the management bundle on block-editor screens. |
+| `Pattern_Builder_Site_Editor` | WordPress 7.2's entity actions and fields for the Site Editor's Patterns list, and the script modules behind them. See [above](#the-site-editors-patterns-list). |
 | `Pattern_Builder_Preview` | Whole-page renders, the lab-theme swap, and the grid's tiles. |
 | `Pattern_Builder_Assets` / `Pattern_Builder_Fonts` | The images and typefaces a pattern can point at. |
 | `Pattern_Builder_Theme_Json` | One load/save/edit door over the two places a theme.json-shaped config lives. |
@@ -915,7 +984,7 @@ Cloud classes and abilities have their own documents.
 
 ### JavaScript (`src/`)
 
-Three webpack bundles:
+Three classic webpack bundles:
 
 - **`PatternBuilder_EditorTools`** — every block-editor screen: the sidebar,
   the document panels for `pb_pattern` and `wp_block` (Source with conversion,
@@ -928,7 +997,25 @@ Three webpack bundles:
   post.php and rewrites the address bar; a string id would 404 there), and a
   `MainDashboardButton` fill whose Back button returns to the `back` URL.
 
-Supporting modules: `src/admin/` (App, PatternBrowser, editor-boot),
+One script module, built by the second of the two configurations
+`webpack.config.js` exports (`--experimental-modules` is what makes there be
+two):
+
+- **`site-editor/pattern-actions`** — registered as
+  `@pattern-builder/pattern-actions`: the JavaScript half of the actions on the
+  Site Editor's Patterns list. See [above](#the-site-editors-patterns-list).
+
+A module entry is a line in that configuration's `entry` and a line in
+`Pattern_Builder_Site_Editor::MODULES`. The module configuration waits for the
+classic one, because the classic build empties the build directory before it emits and
+would otherwise take the modules with it. It swaps the stock dependency
+extraction for `scripts/script-module-externals-plugin.js`, since
+`@wordpress/scripts` refuses a classic WordPress package in a module build
+outright; the asset file it writes has the shape of core's own module asset
+files — classic handles under `dependencies`, script modules under
+`module_dependencies`, and a `version`.
+
+Supporting modules: `src/site-editor/` (`pattern-item`, `settings`), `src/admin/` (App, PatternBrowser, editor-boot),
 `src/cloud/` (see [`cloud.md`](cloud.md)), `src/components/`, `src/objects/`,
 `src/utils/` (`tileKey`, `patternTree`, `blockValidity`, `patternExport`,
 `telemetry`, `bindings`, `patternConversion`, `repointBlocks`,

@@ -24,7 +24,7 @@ is right.
 
 | Document | Covers |
 |---|---|
-| [`docs/architecture.md`](docs/architecture.md) | The shape of the plugin: the rowless `pb_pattern` entity, the file store, editing surfaces, the browse grid and its tiles, previews and lab themes, the vendored runtime, the webpack bundles, the 1.x migration. |
+| [`docs/architecture.md`](docs/architecture.md) | The shape of the plugin: the rowless `pb_pattern` entity, the file store, editing surfaces, the browse grid and its tiles, the Site Editor's Patterns list on WordPress 7.2, previews and lab themes, the vendored runtime, the webpack bundles and script modules, the 1.x migration. |
 | [`docs/abilities.md`](docs/abilities.md) | The agent interface: the 33 abilities, how annotations pick the HTTP method, the markup checks, templates and template parts, the validator, the authoring guides, media and fonts. |
 | [`docs/cloud.md`](docs/cloud.md) | patternbuilderwp.com: connecting, the proxy, the `pbp/1` porter, what travels with a pattern, `Safe_Css`, accounts and telemetry. |
 | [`docs/collections.md`](docs/collections.md) | Collections as the plugin sees them. |
@@ -151,6 +151,11 @@ The things that bite. Each is expanded in the document beside it.
   cloud name, which the service resolves to a page and links; `plugin:` names a
   registered pattern and is kept out of the package.
   ([dependencies](docs/dependencies.md))
+- **Everything that uses WordPress 7.2's entity actions and fields lives in
+  `Pattern_Builder_Site_Editor`**, behind `is_available()`. Below 7.2 it hooks
+  nothing. A script module reaches WordPress's packages through `window.wp`,
+  never through a bundled copy, which would be a second set of data stores.
+  ([architecture](docs/architecture.md#the-site-editors-patterns-list))
 - **Block validity is decided in the browser and nowhere else.** `save()` is
   JavaScript; no server can re-run it. ([architecture](docs/architecture.md))
 - **Ability annotations select the HTTP method** — `readonly` is GET,
