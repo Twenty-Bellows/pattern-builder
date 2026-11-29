@@ -7,6 +7,8 @@
 
 namespace TwentyBellows\PatternBuilder;
 
+use WP_Error;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -16,6 +18,41 @@ if ( ! defined( 'ABSPATH' ) ) {
  * byte that stands for a value that did not change is left where it is.
  */
 class Pattern_Builder_Json_Text {
+	/**
+	 * The keys of theme.json whose value is a list. Under any other key an empty value is
+	 * written as an object, which is what every other part of theme.json is.
+	 */
+	const LIST_KEYS = array(
+		'palette',
+		'gradients',
+		'duotone',
+		'colors',
+		'fontSizes',
+		'fontFamilies',
+		'fontFace',
+		'src',
+		'textShadowPresets',
+		'spacingSizes',
+		'units',
+		'presets',
+		'aspectRatios',
+		'dimensionSizes',
+		'radiusSizes',
+		'customTemplates',
+		'templateParts',
+		'postTypes',
+		'blockTypes',
+		'patterns',
+	);
+
+	/**
+	 * Whether the last `update()` wrote the document out whole because its careful result
+	 * did not read back as the data. It never should; a caller that sees it says so.
+	 *
+	 * @var bool
+	 */
+	public static $reformatted = false;
+
 	/**
 	 * The document's text.
 	 *
@@ -59,26 +96,44 @@ class Pattern_Builder_Json_Text {
 	 *
 	 * A value that is the same is not written. A changed scalar is replaced where it stands,
 	 * a new member or item is put in beside its siblings in their own layout, and a removed
-	 * one goes with its comma. Text that is not JSON, or a result that does not read back as
-	 * the data, is answered with the data written out whole in the document's own style.
+	 * one goes with its comma. Text that is not JSON is refused, never repaired: a file
+	 * someone left half-edited is theirs to finish.
 	 *
 	 * @param string $text The document as it is.
 	 * @param mixed  $data What it should hold, as `json_decode( …, true )` would return it.
-	 * @return string The document's new text.
+	 * @return string|WP_Error The document's new text; `pattern_builder_json_invalid` for
+	 * text that is not JSON, `pattern_builder_json_unwritable` for data JSON cannot say.
 	 */
 	public static function update( $text, $data ) {
+		self::$reformatted = false;
+
 		$text     = (string) $text;
 		$document = new self( $text );
 		$root     = $document->parse();
 
-		if ( null !== $root ) {
-			$document->lay( $root, $data );
-			$result = $document->spliced();
-
-			if ( self::same( json_decode( self::without_bom( $result ), true ), $data ) ) {
-				return $result;
-			}
+		if ( null === $root ) {
+			return new WP_Error(
+				'pattern_builder_json_invalid',
+				__( 'The file is not valid JSON, so nothing was written to it. Correct it by hand first: a trailing comma, a comment or an unclosed bracket is enough for WordPress to ignore the whole file.', 'pattern-builder' ),
+				array( 'status' => 500 )
+			);
 		}
+		if ( false === wp_json_encode( $data ) ) {
+			return new WP_Error(
+				'pattern_builder_json_unwritable',
+				__( 'The data holds a value JSON cannot say, so nothing was written.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$document->lay( $root, $data );
+		$result = $document->spliced();
+
+		if ( self::same( json_decode( self::without_bom( $result ), true ), $data ) ) {
+			return $result;
+		}
+
+		self::$reformatted = true;
 
 		return self::encode( $data, $text );
 	}
@@ -86,9 +141,9 @@ class Pattern_Builder_Json_Text {
 	/**
 	 * Data written out whole.
 	 *
-	 * @param mixed  $data  The data.
-	 * @param string $like  A document whose style to write in; tabs and Unix newlines without
-	 *                      one.
+	 * @param mixed  $data The data.
+	 * @param string $like A document whose style to write in; tabs and Unix newlines without
+	 *                     one.
 	 * @return string JSON, ending in a newline unless the document it is like does not.
 	 */
 	public static function encode( $data, $like = '' ) {
@@ -149,9 +204,11 @@ class Pattern_Builder_Json_Text {
 	 * @param array       $style  What `style_of()` returned.
 	 * @param string|null $indent The indentation of the line the value starts on, or null to
 	 *                            write it on one line.
+	 * @param string|null $key    The key the value is written under, or null for an item of
+	 *                            a list: it says what an empty value is.
 	 * @return string
 	 */
-	private static function write( $value, $style, $indent ) {
+	private static function write( $value, $style, $indent, $key = '' ) {
 		if ( ! is_array( $value ) ) {
 			if ( is_object( $value ) ) {
 				$value = (array) $value;
@@ -165,15 +222,15 @@ class Pattern_Builder_Json_Text {
 			}
 		}
 		if ( ! $value ) {
-			return '[]';
+			return null === $key || in_array( (string) $key, self::LIST_KEYS, true ) ? '[]' : '{}';
 		}
 
 		$is_list = array_is_list( $value );
 		$inner   = null === $indent ? null : $indent . $style['unit'];
 		$parts   = array();
-		foreach ( $value as $key => $item ) {
-			$written = self::write( $item, $style, $inner );
-			$parts[] = $is_list ? $written : wp_json_encode( (string) $key, $style['flags'] ) . $style['colon'] . $written;
+		foreach ( $value as $name => $item ) {
+			$written = self::write( $item, $style, $inner, $is_list ? null : (string) $name );
+			$parts[] = $is_list ? $written : wp_json_encode( (string) $name, $style['flags'] ) . $style['colon'] . $written;
 		}
 
 		$open  = $is_list ? '[' : '{';
@@ -335,18 +392,19 @@ class Pattern_Builder_Json_Text {
 	/**
 	 * Lays a value over a node, recording what has to change.
 	 *
-	 * @param array $node A node.
-	 * @param mixed $data The value it should hold.
+	 * @param array       $node A node.
+	 * @param mixed       $data The value it should hold.
+	 * @param string|null $key  The key the node is under, or null for an item of a list.
 	 * @return void
 	 */
-	private function lay( $node, $data ) {
+	private function lay( $node, $data, $key = '' ) {
 		if ( is_object( $data ) ) {
 			$data = (array) $data;
 		}
 
 		if ( 'scalar' === $node['type'] || ! is_array( $data ) ) {
 			if ( ! self::same( $this->decoded( $node ), $data ) ) {
-				$this->replace( $node, $data );
+				$this->replace( $node, $data, $key );
 			}
 
 			return;
@@ -356,7 +414,7 @@ class Pattern_Builder_Json_Text {
 			if ( array_is_list( $data ) ) {
 				$this->lay_list( $node, $data );
 			} else {
-				$this->replace( $node, $data );
+				$this->replace( $node, $data, $key );
 			}
 
 			return;
@@ -365,7 +423,7 @@ class Pattern_Builder_Json_Text {
 		// PHP reads {"0": …} as a list, so only an object that was one can be laid over by one.
 		$was = $this->decoded( $node );
 		if ( $data && array_is_list( $data ) && ! ( $was && array_is_list( $was ) ) ) {
-			$this->replace( $node, $data );
+			$this->replace( $node, $data, $key );
 
 			return;
 		}
@@ -401,23 +459,26 @@ class Pattern_Builder_Json_Text {
 				continue;
 			}
 
-			$this->lay( $child['value'], $wanted[ $child['key'] ] );
+			$this->lay( $child['value'], $wanted[ $child['key'] ], $child['key'] );
 			$anchor = $index;
 		}
 
 		$added = array();
 		foreach ( $wanted as $key => $value ) {
 			if ( ! isset( $last[ $key ] ) ) {
-				$added[] = array( $key, $value );
+				$added[] = array( $anchor, (string) $key, $value );
 			}
 		}
 
-		$this->change_children( $node, $removed, $added, $anchor );
+		$this->change_children( $node, $removed, $added );
 	}
 
 	/**
-	 * Lays items over an array: what the two share at either end stays, the items between
-	 * are laid over one another in order, and the rest is removed or put in.
+	 * Lays items over an array. Items that each carry a `slug`, as every preset of
+	 * theme.json does, are matched by it, so one that changed is rewritten where it stands
+	 * whatever was removed or put in around it. Any other list keeps the items its two ends
+	 * still share, lays the ones between over one another in order, and removes or puts in
+	 * the rest.
 	 *
 	 * @param array $node An array's node.
 	 * @param array $data The items it should hold.
@@ -432,6 +493,10 @@ class Pattern_Builder_Json_Text {
 			$values[] = $this->decoded( $child['value'] );
 		}
 
+		if ( $this->lay_by_slug( $node, $values, $data ) ) {
+			return;
+		}
+
 		$prefix = 0;
 		while ( $prefix < $had && $prefix < $has && self::same( $values[ $prefix ], $data[ $prefix ] ) ) {
 			++$prefix;
@@ -443,7 +508,7 @@ class Pattern_Builder_Json_Text {
 
 		$paired = min( $had, $has ) - $prefix - $suffix;
 		for ( $index = $prefix; $index < $prefix + $paired; $index++ ) {
-			$this->lay( $children[ $index ]['value'], $data[ $index ] );
+			$this->lay( $children[ $index ]['value'], $data[ $index ], null );
 		}
 
 		$removed = array();
@@ -452,10 +517,71 @@ class Pattern_Builder_Json_Text {
 		}
 		$added = array();
 		for ( $index = $prefix + $paired; $index < $has - $suffix; $index++ ) {
-			$added[] = array( null, $data[ $index ] );
+			$added[] = array( $prefix + $paired - 1, null, $data[ $index ] );
 		}
 
-		$this->change_children( $node, $removed, $added, $prefix + $paired - 1 );
+		$this->change_children( $node, $removed, $added );
+	}
+
+	/**
+	 * Lays a list of items that each have a slug of their own over another such list, when
+	 * the items both lists have are in the same order.
+	 *
+	 * @param array $node   An array's node.
+	 * @param array $values What each of its items decodes to.
+	 * @param array $data   The items it should hold.
+	 * @return bool Whether the lists were of that kind, and so are done.
+	 */
+	private function lay_by_slug( $node, $values, $data ) {
+		$old = self::slugs( $values );
+		$new = self::slugs( $data );
+		if ( null === $old || null === $new || ! $old || ! $new ) {
+			return false;
+		}
+		if ( array_values( array_intersect( $old, $new ) ) !== array_values( array_intersect( $new, $old ) ) ) {
+			return false;
+		}
+
+		$place   = array_flip( $old );
+		$removed = array();
+		foreach ( $old as $index => $slug ) {
+			if ( ! in_array( $slug, $new, true ) ) {
+				$removed[ $index ] = true;
+			}
+		}
+
+		$added  = array();
+		$anchor = -1;
+		foreach ( $new as $index => $slug ) {
+			if ( isset( $place[ $slug ] ) ) {
+				$anchor = $place[ $slug ];
+				$this->lay( $node['children'][ $anchor ]['value'], $data[ $index ], null );
+			} else {
+				$added[] = array( $anchor, null, $data[ $index ] );
+			}
+		}
+
+		$this->change_children( $node, $removed, $added );
+
+		return true;
+	}
+
+	/**
+	 * The slug of each item of a list, when every item is an object with a slug no other has.
+	 *
+	 * @param array $items A list.
+	 * @return string[]|null
+	 */
+	private static function slugs( $items ) {
+		$slugs = array();
+		foreach ( $items as $item ) {
+			if ( ! is_array( $item ) || ! isset( $item['slug'] ) || ! is_string( $item['slug'] ) || in_array( $item['slug'], $slugs, true ) ) {
+				return null;
+			}
+			$slugs[] = $item['slug'];
+		}
+
+		return $slugs;
 	}
 
 	/**
@@ -463,12 +589,12 @@ class Pattern_Builder_Json_Text {
 	 *
 	 * @param array   $node    The container's node.
 	 * @param bool[]  $removed The indexes of the children to remove, as keys.
-	 * @param array[] $added   The children to add, each { key or null, value }.
-	 * @param int     $anchor  The index of the surviving child the new ones follow, or -1 to
-	 *                         put them first.
+	 * @param array[] $added   The children to add, each { anchor, key or null, value }: the
+	 *                         anchor is the index of the surviving child it follows, or -1
+	 *                         to stand before the first.
 	 * @return void
 	 */
-	private function change_children( $node, $removed, $added, $anchor ) {
+	private function change_children( $node, $removed, $added ) {
 		if ( ! $removed && ! $added ) {
 			return;
 		}
@@ -500,40 +626,46 @@ class Pattern_Builder_Json_Text {
 			}
 		}
 
-		if ( ! $added ) {
-			return;
-		}
-
-		if ( $anchor < 0 ) {
-			$first = 0;
-			while ( isset( $removed[ $first ] ) ) {
-				++$first;
-			}
-			$gap  = substr( $this->text, $inside, $children[0]['start'] - $inside );
-			$text = '';
-			foreach ( $added as $child ) {
-				$text .= $this->child_text( $child, $gap ) . ',' . $gap;
-			}
-			$this->splice( $children[ $first ]['start'], $children[ $first ]['start'], $text );
-
-			return;
-		}
-
-		// The new children are set out as the one they follow is: what stands before it, less its comma.
-		$before = 0 === $anchor ? $inside : $children[ $anchor - 1 ]['value']['end'];
-		$gap    = ltrim( substr( $this->text, $before, $children[ $anchor ]['start'] - $before ), ',' );
-		$text   = '';
+		$groups = array();
 		foreach ( $added as $child ) {
-			$text .= ',' . $gap . $this->child_text( $child, $gap );
+			$groups[ $child[0] ][] = $child;
 		}
-		$this->splice( $children[ $anchor ]['value']['end'], $children[ $anchor ]['value']['end'], $text );
+
+		foreach ( $groups as $anchor => $group ) {
+			if ( $anchor < 0 ) {
+				$first = 0;
+				while ( isset( $removed[ $first ] ) ) {
+					++$first;
+				}
+				$gap  = substr( $this->text, $inside, $children[0]['start'] - $inside );
+				$text = '';
+				foreach ( $group as $child ) {
+					$text .= $this->child_text( $child, $gap ) . ',' . $gap;
+				}
+				$this->splice( $children[ $first ]['start'], $children[ $first ]['start'], $text );
+				continue;
+			}
+
+			// The new children are set out as the one they follow is: what stands between it
+			// and the one before, on either side of the comma.
+			$before = 0 === $anchor ? $inside : $children[ $anchor - 1 ]['value']['end'];
+			$gap    = substr( $this->text, $before, $children[ $anchor ]['start'] - $before );
+			$comma  = 0 === $anchor ? false : strpos( $gap, ',' );
+			$lead   = false === $comma ? '' : substr( $gap, 0, $comma );
+			$gap    = false === $comma ? $gap : substr( $gap, $comma + 1 );
+			$text   = '';
+			foreach ( $group as $child ) {
+				$text .= $lead . ',' . $gap . $this->child_text( $child, $gap );
+			}
+			$this->splice( $children[ $anchor ]['value']['end'], $children[ $anchor ]['value']['end'], $text );
+		}
 	}
 
 	/**
 	 * Gives a container whose children are all going new ones, or none.
 	 *
 	 * @param array   $node  The container's node.
-	 * @param array[] $added The children to add, each { key or null, value }.
+	 * @param array[] $added The children to add, each { anchor, key or null, value }.
 	 * @return void
 	 */
 	private function fill( $node, $added ) {
@@ -570,30 +702,31 @@ class Pattern_Builder_Json_Text {
 	/**
 	 * A new child as text.
 	 *
-	 * @param array  $child { key or null, value }.
+	 * @param array  $child { anchor, key or null, value }.
 	 * @param string $gap   The whitespace that will stand before it.
 	 * @return string
 	 */
 	private function child_text( $child, $gap ) {
 		$newline = strrpos( $gap, "\n" );
 		$indent  = false === $newline ? null : substr( $gap, $newline + 1 );
-		$text    = self::write( $child[1], $this->style, $indent );
+		$text    = self::write( $child[2], $this->style, $indent, $child[1] );
 
-		return null === $child[0] ? $text : wp_json_encode( (string) $child[0], $this->style['flags'] ) . $this->style['colon'] . $text;
+		return null === $child[1] ? $text : wp_json_encode( (string) $child[1], $this->style['flags'] ) . $this->style['colon'] . $text;
 	}
 
 	/**
 	 * Replaces a node's text with a value.
 	 *
-	 * @param array $node A node.
-	 * @param mixed $data The value.
+	 * @param array       $node A node.
+	 * @param mixed       $data The value.
+	 * @param string|null $key  The key the node is under, or null for an item of a list.
 	 * @return void
 	 */
-	private function replace( $node, $data ) {
+	private function replace( $node, $data, $key = '' ) {
 		$this->splice(
 			$node['start'],
 			$node['end'],
-			self::write( $data, $this->style, $this->style['multiline'] ? $this->indent_at( $node['start'] ) : null )
+			self::write( $data, $this->style, $this->style['multiline'] ? $this->indent_at( $node['start'] ) : null, $key )
 		);
 	}
 
