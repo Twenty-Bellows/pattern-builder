@@ -517,6 +517,76 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * The name a new theme pattern takes from its title: the title as a slug, in the active
+	 * theme's namespace, numbered when the theme already uses it.
+	 *
+	 * @param string $title The title a person typed.
+	 * @return string A namespaced name nothing in the theme has.
+	 */
+	public function available_theme_name( $title ) {
+		$slug = sanitize_title_with_dashes( remove_accents( (string) $title ), '', 'save' );
+		// A title in a script with no Latin form comes back as percent-encoded octets.
+		$slug = false !== strpos( $slug, '%' ) ? '' : trim( $slug, '-' );
+		$name = get_stylesheet() . '/' . ( '' === $slug ? 'pattern' : $slug );
+
+		return $this->theme_name_is_taken( $name ) ? $this->unused_theme_name( $name ) : $name;
+	}
+
+	/**
+	 * Creates a theme pattern from a title and some blocks, as "Create theme pattern" does.
+	 *
+	 * The title is what a person typed and the name is made from it, so it can't collide
+	 * with a pattern the theme has. The blocks are written as every theme pattern is:
+	 * images move into the theme, links to this site's own pages become calls, and what
+	 * names a row of this site's database is removed.
+	 *
+	 * @param string $title The pattern's title.
+	 * @param string $content Block markup, or '' for a pattern to be filled in the editor.
+	 * @param bool   $synced Whether the pattern is synced.
+	 * @param array  $options Optional settings passed to update_theme_pattern().
+	 * @return array|WP_Error {
+	 *     @type Abstract_Pattern $pattern The pattern as written.
+	 *     @type array[]          $removed What was removed from the blocks, as
+	 *                                     Pattern_Builder_Site_Data::strip() reports it.
+	 * }
+	 */
+	public function create_theme_pattern( $title, $content = '', $synced = true, $options = array() ) {
+		$title = trim( (string) $title );
+
+		if ( '' === $title ) {
+			return new WP_Error(
+				'pattern_builder_missing_title',
+				__( 'A pattern needs a title.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$removed = array();
+		$saved   = $this->update_theme_pattern(
+			new Abstract_Pattern(
+				array(
+					'title'   => $title,
+					'name'    => $this->available_theme_name( $title ),
+					'content' => (string) $content,
+					'synced'  => (bool) $synced,
+					'source'  => 'theme',
+				)
+			),
+			$options,
+			$removed
+		);
+
+		if ( is_wp_error( $saved ) ) {
+			return $saved;
+		}
+
+		return array(
+			'pattern' => $saved,
+			'removed' => $removed,
+		);
+	}
+
+	/**
 	 * Whether a new theme pattern cannot take a name: a pattern has it, or the file it would
 	 * be written to is another pattern's.
 	 *
@@ -866,9 +936,13 @@ class Pattern_File_Store {
 	 * @param array            $options Optional settings: 'localize' (bool),
 	 * 'import_images' (bool), 'title_only' (bool) to change the `Title:` header's line and
 	 * no other byte of the file.
+	 * @param array|null       $removed Set to what was removed from the markup because it
+	 * named a row of this site's database, as Pattern_Builder_Site_Data::strip() reports it.
 	 * @return Abstract_Pattern|WP_Error The pattern as re-read from disk, or an error.
 	 */
-	public function update_theme_pattern( Abstract_Pattern $pattern, $options = array() ) {
+	public function update_theme_pattern( Abstract_Pattern $pattern, $options = array(), &$removed = null ) {
+		$removed = array();
+
 		if ( ! current_user_can( 'edit_theme_options' ) ) {
 			return new WP_Error(
 				'insufficient_permissions',
@@ -898,6 +972,17 @@ class Pattern_File_Store {
 		if ( is_wp_error( $writable ) ) {
 			return $writable;
 		}
+		$portable = $this->refuse_new_site_pattern_references( $pattern );
+		if ( is_wp_error( $portable ) ) {
+			return $portable;
+		}
+
+		// Before anything writes a PHP call into the markup, and before the import, so an
+		// image arrives in the theme already without the attachment it was.
+		$stripped         = Pattern_Builder_Site_Data::strip( $pattern->content );
+		$pattern->content = $stripped['content'];
+		$removed          = $stripped['removed'];
+
 		// Before the import, which would otherwise download the theme's own files and copy them.
 		$pattern = $this->restore_theme_file_links( $pattern );
 		if ( ! isset( $options['import_images'] ) || true === $options['import_images'] ) {
@@ -968,9 +1053,11 @@ class Pattern_File_Store {
 	 * @param array            $options Optional settings passed to update_theme_pattern().
 	 * @param array|null       $repointed Set to what was rewritten, as
 	 * Pattern_Builder_References::repoint_everywhere() reports it.
+	 * @param array|null       $removed Set to what the write removed, as
+	 * update_theme_pattern() reports it.
 	 * @return Abstract_Pattern|WP_Error The new theme pattern, or an error.
 	 */
-	public function convert_user_pattern_to_theme( $post, Abstract_Pattern $pattern, $options = array(), &$repointed = null ) {
+	public function convert_user_pattern_to_theme( $post, Abstract_Pattern $pattern, $options = array(), &$repointed = null, &$removed = null ) {
 		if ( ! current_user_can( 'edit_theme_options' ) ) {
 			return new WP_Error(
 				'insufficient_permissions',
@@ -999,7 +1086,7 @@ class Pattern_File_Store {
 			return $writable;
 		}
 
-		$saved = $this->update_theme_pattern( $pattern, $options );
+		$saved = $this->update_theme_pattern( $pattern, $options, $removed );
 
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
@@ -1448,6 +1535,60 @@ class Pattern_File_Store {
 			'pattern_file_has_custom_php',
 			__( 'This pattern’s file contains PHP, so Pattern Builder will not write it. Saving from here would replace that code with the output of a single run. Edit the file in the theme instead.', 'pattern-builder' ),
 			array( 'status' => 409 )
+		);
+	}
+
+	/**
+	 * Refuses a write that would put a reference to a site pattern into the theme.
+	 *
+	 * A `core/block` names a post of this site's by its ID, which no other site has, and
+	 * removing the ID would leave a block that shows nothing. One the file already holds is
+	 * let through, so a pattern written before this check, or by hand, can still be saved.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern about to be written.
+	 * @return true|WP_Error `pattern_builder_site_pattern_in_theme`, naming each pattern.
+	 */
+	private function refuse_new_site_pattern_references( Abstract_Pattern $pattern ) {
+		$references = Pattern_Builder_Site_Data::site_pattern_references( $pattern->content );
+		if ( ! $references ) {
+			return true;
+		}
+
+		$path = $this->get_pattern_filepath( $pattern );
+		if ( ! is_wp_error( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file, read as text.
+			$references = array_diff( $references, Pattern_Builder_Site_Data::site_pattern_references( (string) file_get_contents( $path ) ) );
+		}
+
+		if ( ! $references ) {
+			return true;
+		}
+
+		$names = array();
+		foreach ( $references as $id ) {
+			$post    = get_post( $id );
+			$names[] = $post && 'wp_block' === $post->post_type && '' !== trim( $post->post_title )
+				? '“' . $post->post_title . '”'
+				/* translators: %d: a post ID. */
+				: sprintf( __( 'pattern %d', 'pattern-builder' ), $id );
+		}
+
+		return new WP_Error(
+			'pattern_builder_site_pattern_in_theme',
+			sprintf(
+				/* translators: %s: the patterns, by title, comma separated. */
+				_n(
+					'These blocks include %s, a pattern kept in this site’s database. A theme file can’t carry it to another site, so nothing was saved. Move that pattern to the theme first, or detach it here.',
+					'These blocks include %s, patterns kept in this site’s database. A theme file can’t carry them to another site, so nothing was saved. Move those patterns to the theme first, or detach them here.',
+					count( $names ),
+					'pattern-builder'
+				),
+				implode( ', ', $names )
+			),
+			array(
+				'status'       => 400,
+				'sitePatterns' => array_values( $references ),
+			)
 		);
 	}
 

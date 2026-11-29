@@ -267,7 +267,10 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 
 		$pattern = $this->apply_request_to_pattern( $pattern, $request );
 
-		if ( false === strpos( $pattern->name, '/' ) ) {
+		if ( ! $from_post && ( ! is_string( $request['name'] ) || '' === $request['name'] ) ) {
+			// A title is what was typed: the name comes from it, numbered if the theme has it.
+			$pattern->name = $this->store->available_theme_name( $pattern->title );
+		} elseif ( false === strpos( $pattern->name, '/' ) ) {
 			$pattern->name = get_stylesheet() . '/' . $pattern->name;
 		}
 
@@ -284,18 +287,25 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 		}
 
 		$repointed = null;
+		$removed   = array();
 
 		if ( $from_post ) {
-			$saved = $this->store->convert_user_pattern_to_theme( $from_post, $pattern, $this->get_save_options( $request ), $repointed );
+			$saved = $this->store->convert_user_pattern_to_theme( $from_post, $pattern, $this->get_save_options( $request ), $repointed, $removed );
 		} else {
-			$saved = $this->store->update_theme_pattern( $pattern, $this->get_save_options( $request ) );
+			$saved = $this->store->update_theme_pattern( $pattern, $this->get_save_options( $request ), $removed );
 		}
 
 		if ( is_wp_error( $saved ) ) {
 			return $this->as_rest_error( $saved );
 		}
 
-		$response = rest_ensure_response( $this->with_repointed( $this->prepare_pattern_for_response( $saved, $request ), $repointed ) );
+		$data            = $this->with_repointed( $this->prepare_pattern_for_response( $saved, $request ), $repointed );
+		$data['removed'] = array(
+			'attributes' => $removed,
+			'messages'   => Pattern_Builder_Site_Data::messages( $removed ),
+		);
+
+		$response = rest_ensure_response( $data );
 		$response->set_status( 201 );
 
 		return $response;
