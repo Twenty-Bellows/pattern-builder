@@ -17,6 +17,7 @@ import { store as noticesStore } from '@wordpress/notices';
 import { addQueryArgs } from '@wordpress/url';
 
 import {
+	BASE_HEADER,
 	STYLES_ENTITY,
 	TEMPLATE_POST_TYPES,
 	VARIATION_HEADER,
@@ -30,6 +31,7 @@ import {
 	isTemplateSaveRequest,
 	refusalMessage,
 	savedToThemeMessage,
+	siteSaveNotesOf,
 	themeSaveOf,
 	wentToThemeOnly,
 } from '../utils/saveToTheme';
@@ -87,6 +89,15 @@ let chosenVariation;
  * The styles last looked at, so each state of them is looked at once.
  */
 let stylesSeen;
+
+/**
+ * What the theme's styles the editor holds were read from, as the server names it: with
+ * the page, and again whenever they are read again here. A save of styles sends it back,
+ * and is refused when the theme's files have changed since.
+ *
+ * @type {string|undefined}
+ */
+let stylesBase;
 
 /**
  * Notes which style variation the person chose, while there are unsaved styles.
@@ -345,10 +356,12 @@ export async function refreshThemeStyles() {
 	const base = `/wp/v2/global-styles/themes/${ stylesheet }`;
 
 	try {
-		const [ styles, variations ] = await Promise.all( [
-			apiFetch( { path: addQueryArgs( base, query ) } ),
+		const [ answer, variations ] = await Promise.all( [
+			apiFetch( { path: addQueryArgs( base, query ), parse: false } ),
 			apiFetch( { path: addQueryArgs( `${ base }/variations`, query ) } ),
 		] );
+		const styles = await answer.json();
+		stylesBase = answer.headers.get( BASE_HEADER ) ?? stylesBase;
 		const actions = dispatch( coreStore );
 
 		actions.__experimentalReceiveThemeBaseGlobalStyles?.(
@@ -417,6 +430,7 @@ export function installSaveToThemeMonitor() {
 		return;
 	}
 	installed = true;
+	stylesBase = window.patternBuilderSettings?.saveToTheme?.stylesBase;
 
 	apiFetch.use( ( options, next ) => {
 		// With the switch off this is WordPress's own editor, and nothing here takes part.
@@ -425,22 +439,28 @@ export function installSaveToThemeMonitor() {
 		}
 
 		if ( isStylesSaveRequest( options ) ) {
-			if (
-				chosenVariation !== undefined &&
-				canSaveToTheme( window.patternBuilderSettings )
-			) {
-				options = {
-					...options,
-					headers: {
-						...options.headers,
-						[ VARIATION_HEADER ]:
-							encodeURIComponent( chosenVariation ),
-					},
-				};
+			if ( canSaveToTheme( window.patternBuilderSettings ) ) {
+				const headers = { ...options.headers };
+				if ( stylesBase ) {
+					headers[ BASE_HEADER ] = stylesBase;
+				}
+				if ( chosenVariation !== undefined ) {
+					headers[ VARIATION_HEADER ] =
+						encodeURIComponent( chosenVariation );
+				}
+				options = { ...options, headers };
 			}
 
 			return next( options ).then( async ( body ) => {
 				const save = themeSaveOf( body );
+				const stayed = siteSaveNotesOf( body );
+				if ( stayed.length ) {
+					// Nothing went to the theme, and the person is owed the reason.
+					dispatch( noticesStore ).createWarningNotice(
+						stayed.join( ' ' ),
+						{ id: NOTES_NOTICE }
+					);
+				}
 				if ( save ) {
 					// Before the editor has the answer: it empties the site's styles, and
 					// the theme's have to hold them by then.

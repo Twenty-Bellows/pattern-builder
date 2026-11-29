@@ -145,6 +145,24 @@ export function isStylesSaveRequest( options ) {
 export const VARIATION_HEADER = 'X-Pattern-Builder-Style-Variation';
 
 /**
+ * The header that says what the theme's styles were read from: the server gives it with
+ * the theme's styles, and a save of styles sends it back.
+ */
+export const BASE_HEADER = 'X-Pattern-Builder-Styles-Base';
+
+/**
+ * What a response says of a save of styles that wrote no file of the theme's.
+ *
+ * @param {*} response The parsed body of a REST response.
+ * @return {string[]} What a person should know: why the styles stayed on the site.
+ */
+export function siteSaveNotesOf( response ) {
+	const save = response?.[ THEME_SAVE_FIELD ];
+
+	return save && ! save.path && Array.isArray( save.notes ) ? save.notes : [];
+}
+
+/**
  * Whether two values of a set of styles are the same, as the editor's own test of the
  * chosen variation has it, but for CSS: the editor joins a variation's CSS to the site's
  * when the variation is chosen, so the two never match there.

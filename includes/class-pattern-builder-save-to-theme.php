@@ -72,6 +72,7 @@ class Pattern_Builder_Save_To_Theme {
 	 */
 	public function __construct() {
 		add_filter( 'rest_dispatch_request', array( $this, 'dispatch' ), 10, 4 );
+		add_filter( 'rest_post_dispatch', array( Pattern_Builder_Styles_To_Theme::class, 'name_the_base' ), 10, 3 );
 		add_action( 'rest_api_init', array( $this, 'register_routes' ) );
 	}
 
@@ -147,13 +148,15 @@ class Pattern_Builder_Save_To_Theme {
 	/**
 	 * What the editor is told about the switch.
 	 *
-	 * @return array { enabled: bool, heldBack: bool }
+	 * @return array { enabled: bool, heldBack: bool, stylesBase: string }
 	 */
 	public static function client_state() {
 		return array(
-			'enabled'  => self::is_enabled() && wp_is_block_theme(),
+			'enabled'    => self::is_enabled() && wp_is_block_theme(),
 			// The default would be on here, and is not, because the theme cannot be written.
-			'heldBack' => ! is_multisite() && self::is_held_back() && ! self::is_enabled(),
+			'heldBack'   => ! is_multisite() && self::is_held_back() && ! self::is_enabled(),
+			// What the theme's styles are read from as this is printed, for a save of styles to send back.
+			'stylesBase' => Pattern_Builder_Styles_To_Theme::base_token(),
 		);
 	}
 
