@@ -863,8 +863,9 @@ class Pattern_Builder_Styles_To_Theme {
 					$start = $inherited[ $key ]['value']['theme'];
 					$seen  = $start;
 
-					// Core hands a variation an empty list where it has none, which is not a list emptied by someone.
-					if ( isset( $origins['theme'] ) && array() === $origins['theme'] && 'fontFamilies' !== end( $path ) ) {
+					// An empty list core itself made of the variation, as it does of a spacing scale with no
+					// steps, comes back as it went out: nobody emptied it.
+					if ( isset( $origins['theme'], $handed[ $key ]['value']['theme'] ) && array() === $origins['theme'] && array() === $handed[ $key ]['value']['theme'] ) {
 						unset( $origins['theme'] );
 					}
 				}
@@ -1035,7 +1036,9 @@ class Pattern_Builder_Styles_To_Theme {
 			$careful = $careful_before;
 			$unsaid  = array_slice( $declined, $declined_before );
 			// Fonts (piece 13): `! $as_theme`, since a list of fonts that is the theme's own is not one to keep.
-			if ( isset( $origins['theme'] ) && is_array( $origins['theme'] ) && ! $variation && ! $as_theme && ( $unsaid || null !== $stood_list ) && ! _wp_array_get( $kept, array_merge( $path, array( 'theme' ) ), null ) ) {
+			// And a variation's save keeps a list it declined to take presets from, as its note says: what
+			// is kept is laid over the variation whole.
+			if ( isset( $origins['theme'] ) && is_array( $origins['theme'] ) && ! $as_theme && ( $unsaid || ( ! $variation && null !== $stood_list ) ) && ! _wp_array_get( $kept, array_merge( $path, array( 'theme' ) ), null ) ) {
 				// With the presets this save made the theme's, which the site's list would otherwise hide.
 				$stays = $origins['theme'];
 				foreach ( $moved as $entry ) {

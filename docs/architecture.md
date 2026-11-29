@@ -2567,9 +2567,15 @@ theme's, and a list written into its file must hold them. Where the variation
 has no list at a path, the list a save changes is `theme.json`'s (the parent's
 and the child's together), which is also what the editor was handed: a color
 the person adds is written after the theme's colors, one they change is written
-with the rest as `theme.json` has them, and a list that came back unchanged is
-not written at all. An empty list in that place says nothing: core hands a
-variation one where it has none.
+with the rest as `theme.json` has them, a list that came back unchanged is
+not written at all, and a list that came back empty empties the variation's.
+The one empty list that says nothing is one core made of the variation itself,
+as it makes of a spacing scale with no steps: it comes back as it went out.
+
+A save that may take nothing out of a file (Save to theme of everything, or a
+client that names no base) keeps a variation's presets as it keeps the theme's,
+and the list as it was sent stays in the site's styles, where the note says it
+does.
 
 **What is removed** is what the save shows removed: there before, absent from
 the request. A preset the list no longer has goes from the file's list, and a

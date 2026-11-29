@@ -1660,6 +1660,193 @@ JSON;
 		$this->assertStringContainsString( '--wp--preset--color--contrast: #111111', wp_get_global_stylesheet() );
 	}
 
+	/**
+	 * A theme with a palette its styles use, and two style variations: Plain, with no
+	 * palette, and Mixed, with one of its own.
+	 *
+	 * @return void
+	 */
+	private function plain_and_mixed() {
+		$theme = json_decode( self::THEME_JSON, true );
+		$theme['settings']['color']['palette'][]      = array(
+			'slug'  => 'contrast',
+			'color' => '#111111',
+			'name'  => 'Contrast',
+		);
+		$theme['settings']['spacing']['spacingSizes'] = array(
+			array(
+				'slug' => '20',
+				'size' => '0.5rem',
+				'name' => 'Small',
+			),
+		);
+		$theme['styles']['color']['text']             = 'var(--wp--preset--color--contrast)';
+		file_put_contents( $this->theme_dir . '/theme.json', wp_json_encode( $theme, JSON_PRETTY_PRINT ) );
+
+		mkdir( $this->theme_dir . '/styles', 0777, true );
+		$variations = array(
+			'plain' => array(
+				'version' => 3,
+				'title'   => 'Plain',
+				'styles'  => array(
+					'color'      => array( 'background' => '#fafafa' ),
+					'typography' => array( 'lineHeight' => '1.5' ),
+				),
+			),
+			'mixed' => array(
+				'version'  => 3,
+				'title'    => 'Mixed',
+				'settings' => array(
+					'color' => array(
+						'palette' => array(
+							array(
+								'slug'  => 'base',
+								'color' => '#000000',
+								'name'  => 'Base',
+							),
+							array(
+								'slug'  => 'accent',
+								'color' => '#ff0000',
+								'name'  => 'Accent',
+							),
+						),
+					),
+				),
+				'styles'   => array(
+					'color'      => array( 'background' => '#000000' ),
+					'typography' => array( 'lineHeight' => '1.6' ),
+				),
+			),
+			'tight' => array(
+				'version'  => 3,
+				'title'    => 'Tight',
+				'settings' => array( 'spacing' => array( 'spacingScale' => array( 'steps' => 0 ) ) ),
+				'styles'   => array(
+					'color'      => array( 'background' => '#eeeeee' ),
+					'typography' => array( 'lineHeight' => '1.2' ),
+				),
+			),
+		);
+		foreach ( $variations as $name => $data ) {
+			file_put_contents( $this->theme_dir . '/styles/' . $name . '.json', wp_json_encode( $data, JSON_PRETTY_PRINT ) );
+		}
+		Pattern_Builder_Theme_Json::forget();
+	}
+
+	/**
+	 * Makes a style variation the site's styles, as WordPress stores one that was picked,
+	 * before the switch came on.
+	 *
+	 * @param string $title The variation's title.
+	 * @return array { settings, styles } as the editor holds them.
+	 */
+	private function pick( $title ) {
+		Pattern_Builder_Theme_Json::forget();
+		foreach ( WP_Theme_JSON_Resolver::get_style_variations() as $variation ) {
+			if ( $title === $variation['title'] ) {
+				$picked = array(
+					'settings' => isset( $variation['settings'] ) ? $variation['settings'] : array(),
+					'styles'   => isset( $variation['styles'] ) ? $variation['styles'] : array(),
+				);
+
+				Pattern_Builder_Save_To_Theme::set_enabled( false );
+				$this->assertSame( 200, $this->save_all( $picked['settings'], $picked['styles'] )->get_status() );
+				Pattern_Builder_Save_To_Theme::set_enabled( true );
+				Pattern_Builder_Theme_Json::forget();
+
+				return $picked;
+			}
+		}
+
+		$this->fail( 'The theme has no style variation titled ' . $title . '.' );
+	}
+
+	/**
+	 * The palette the site resolves to, as slugs of the theme's origin.
+	 *
+	 * @return string[]
+	 */
+	private function palette_in_force() {
+		Pattern_Builder_Theme_Json::forget();
+
+		return wp_list_pluck( wp_get_global_settings( array( 'color', 'palette', 'theme' ) ), 'slug' );
+	}
+
+	/**
+	 * Saves that may take nothing out of a file, and the variation they are made with: one
+	 * with no palette of its own, and one with its own.
+	 *
+	 * @return array[]
+	 */
+	public function data_saves_that_take_nothing_out() {
+		return array(
+			'Save to theme of everything, no palette of its own' => array( 'Plain', 'all' ),
+			'a client that names no base, no palette of its own' => array( 'Plain', 'additive' ),
+			'Save to theme of everything, a palette of its own'  => array( 'Mixed', 'all' ),
+			'a client that names no base, a palette of its own'  => array( 'Mixed', 'additive' ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_saves_that_take_nothing_out
+	 *
+	 * @param string $title The variation in use.
+	 * @param string $how   The kind of save.
+	 */
+	public function test_a_color_a_careful_save_declines_to_take_out_of_a_variation_is_off_on_the_site_as_its_note_says( $title, $how ) {
+		$this->plain_and_mixed();
+		$picked = $this->pick( $title );
+		$file   = 'styles/' . strtolower( $title ) . '.json';
+		$before = $this->file( $file );
+		$theme  = $this->file();
+
+		// The last color of the list the variation shows is removed.
+		Pattern_Builder_Theme_Json::forget();
+		$list = isset( $picked['settings']['color']['palette']['theme'] ) ? $picked['settings']['color']['palette']['theme'] : WP_Theme_JSON_Resolver::get_merged_data( 'theme' )->get_settings()['color']['palette']['theme'];
+		$gone = array_pop( $list );
+		$picked['settings']['color']['palette']['theme'] = $list;
+
+		$this->as_the_editor = 'additive' !== $how;
+		$response            = $this->save_all( $picked['settings'], $picked['styles'], 'additive' === $how ? null : $title, 'all' === $how );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( $before, $this->file( $file ) );
+		$this->assertSame( $theme, $this->file() );
+
+		// The note says the site's styles keep the list, and they do.
+		$notes = implode( ' ', $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] );
+		$this->assertStringContainsString( 'settings.color.palette: ' . $gone['slug'], $notes );
+		$this->assertStringContainsString( 'site’s styles keep the list', $notes );
+		$this->assertSame( $list, $this->kept()['settings']['color']['palette']['theme'] );
+		$this->assertSame( wp_list_pluck( $list, 'slug' ), $this->palette_in_force() );
+	}
+
+	public function test_a_palette_a_variation_shows_from_the_theme_can_be_emptied() {
+		$this->plain_and_mixed();
+		$picked = $this->pick( 'Plain' );
+		$picked['settings']['color']['palette']['theme'] = array();
+
+		$this->assertSame( 200, $this->save_all( $picked['settings'], $picked['styles'], 'Plain' )->get_status() );
+
+		$this->assertSame( array(), json_decode( $this->file( 'styles/plain.json' ), true )['settings']['color']['palette'] );
+		$this->assertSame( array(), $this->palette_in_force() );
+	}
+
+	public function test_an_empty_list_core_made_of_a_variation_comes_back_without_emptying_the_themes() {
+		$this->plain_and_mixed();
+		$picked = $this->pick( 'Tight' );
+		$before = $this->file( 'styles/tight.json' );
+		// Core hands a variation whose spacing scale has no steps an empty list of sizes.
+		$this->assertSame( array(), $picked['settings']['spacing']['spacingSizes']['theme'] );
+
+		$picked['styles']['typography']['lineHeight'] = '1.3';
+		$this->assertSame( 200, $this->save_all( $picked['settings'], $picked['styles'], 'Tight' )->get_status() );
+
+		$written = json_decode( $this->file( 'styles/tight.json' ), true );
+		$this->assertSame( '1.3', $written['styles']['typography']['lineHeight'] );
+		$this->assertSame( json_decode( $before, true )['settings'], $written['settings'] );
+	}
+
 	public function test_a_theme_font_turned_off_and_on_again_leaves_no_copy_of_the_themes_list_on_the_site() {
 		file_put_contents( $this->theme_dir . '/theme.json', self::THEME_JSON_WITH_TWO );
 		$handed = $this->handed();
