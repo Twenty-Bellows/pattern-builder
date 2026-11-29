@@ -1,20 +1,23 @@
 const path = require( 'path' );
 const { test, expect } = require( '../support' );
 
-const PHOTO = path.resolve(
-	__dirname,
-	'../fixtures/create-theme-pattern-photo.png'
-);
+const fixture = ( name ) =>
+	path.resolve( __dirname, '../fixtures/create-theme-pattern-' + name );
+const PHOTO = fixture( 'photo.png' );
+const CLIP = fixture( 'clip.mp4' );
+const GUIDE = fixture( 'guide.pdf' );
 
 /**
  * A page holding one group to make a pattern of: a heading, a paragraph that links to
- * another page of the site, and an image from the media library.
+ * another page of the site, and an image, a video and a download from the media library.
  *
  * @param {import('@wordpress/e2e-test-utils-playwright').RequestUtils} requestUtils Authenticated REST client.
  * @return {Promise<Object>} The page, the page it links to, and the image.
  */
 async function aPageWithASection( requestUtils ) {
 	const media = await requestUtils.uploadMedia( PHOTO );
+	const clip = await requestUtils.uploadMedia( CLIP );
+	const guide = await requestUtils.uploadMedia( GUIDE );
 	const about = await requestUtils.createPage( {
 		title: 'About',
 		status: 'publish',
@@ -39,7 +42,15 @@ async function aPageWithASection( requestUtils ) {
 
 <!-- wp:image {"id":${ media.id },"sizeSlug":"full","linkDestination":"none"} -->
 <figure class="wp-block-image size-full"><img src="${ media.source_url }" alt="A gradient" class="wp-image-${ media.id }"/></figure>
-<!-- /wp:image --></div>
+<!-- /wp:image -->
+
+<!-- wp:video {"id":${ clip.id }} -->
+<figure class="wp-block-video"><video controls src="${ clip.source_url }"></video></figure>
+<!-- /wp:video -->
+
+<!-- wp:file {"id":${ guide.id },"href":"${ guide.source_url }"} -->
+<div class="wp-block-file"><a id="wp-block-file--media-guide" href="${ guide.source_url }">The guide</a><a href="${ guide.source_url }" class="wp-block-file__button wp-element-button" download aria-describedby="wp-block-file--media-guide">Download</a></div>
+<!-- /wp:file --></div>
 <!-- /wp:group -->`,
 	} );
 
@@ -63,6 +74,9 @@ async function whatAVisitorReads( page, url ) {
 			( link ) => link.href
 		),
 		images: content.querySelectorAll( 'img' ).length,
+		media: Array.from(
+			content.querySelectorAll( 'img, video, audio, a[download]' )
+		).map( ( element ) => element.src || element.href ),
 		broken: Array.from( content.querySelectorAll( 'img' ) ).filter(
 			( image ) => ! image.complete || image.naturalWidth === 0
 		).length,
@@ -161,8 +175,18 @@ test.describe( 'Create theme pattern', () => {
 		expect( file ).toContain(
 			"<?php echo esc_url( get_theme_file_uri( 'assets/images/create-theme-pattern-photo.png' ) ); ?>"
 		);
-		expect( await site.themeFiles() ).toContain(
-			'assets/images/create-theme-pattern-photo.png'
+		expect( file ).toContain(
+			'<video controls src="<?php echo esc_url( get_theme_file_uri( \'assets/media/create-theme-pattern-clip.mp4\' ) ); ?>">'
+		);
+		expect( file ).toContain(
+			'{"href":"<?php echo esc_url( get_theme_file_uri( \'assets/media/create-theme-pattern-guide.pdf\' ) ); ?>"}'
+		);
+		expect( await site.themeFiles() ).toEqual(
+			expect.arrayContaining( [
+				'assets/images/create-theme-pattern-photo.png',
+				'assets/media/create-theme-pattern-clip.mp4',
+				'assets/media/create-theme-pattern-guide.pdf',
+			] )
 		);
 
 		// The page: an instance where the blocks were, and nothing the editor calls invalid.
@@ -205,7 +229,13 @@ test.describe( 'Create theme pattern', () => {
 		expect( after.text ).toBe( before.text );
 		expect( after.images ).toBe( before.images );
 		expect( after.broken ).toBe( 0 );
-		expect( after.links ).toEqual( [ about.link ] );
+		expect( after.links ).toHaveLength( before.links.length );
+		expect( after.links ).toContain( about.link );
+		// The same files, from the theme now: nothing is left in the media library's care.
+		expect( after.media ).toHaveLength( before.media.length );
+		for ( const address of after.media ) {
+			expect( address ).toContain( '/themes/simple-theme/assets/' );
+		}
 
 		// Opened again, the editor reads the file and the page as they were written.
 		await admin.editPost( landing.id );
@@ -608,6 +638,43 @@ test.describe( 'Create theme pattern', () => {
 		expect( file ).toContain( '<!-- wp:post-title /-->' );
 		expect( file ).toContain( '<!-- wp:post-content /-->' );
 		expect( await site.debugLog() ).toBe( '' );
+	} );
+} );
+
+test.describe( 'Saving a theme pattern', () => {
+	test( 'says what the save removed when the pattern can show something else', async ( {
+		page,
+		patternBuilder,
+		requestUtils,
+		site,
+	} ) => {
+		const menu = await requestUtils.createNavigationMenu( {
+			title: 'Main menu',
+			content:
+				'<!-- wp:navigation-link {"label":"Elsewhere","url":"https://wordpress.org","kind":"custom"} /-->',
+		} );
+
+		await patternBuilder.edit( 'simple-theme/theme-unsynced-pattern' );
+		await page.evaluate( ( ref ) => {
+			window.wp.data
+				.dispatch( 'core/block-editor' )
+				.insertBlocks(
+					window.wp.blocks.createBlock( 'core/navigation', { ref } )
+				);
+		}, menu.id );
+		await patternBuilder.save();
+
+		await expect(
+			page
+				.getByText( 'The pattern is in the theme without' )
+				.filter( { visible: true } )
+				.first()
+		).toContainText(
+			'A Navigation block named one of this site’s menus by its database ID.'
+		);
+		expect(
+			await site.themeFile( 'patterns/theme_unsynced_pattern.php' )
+		).toContain( '<!-- wp:navigation /-->' );
 	} );
 } );
 
