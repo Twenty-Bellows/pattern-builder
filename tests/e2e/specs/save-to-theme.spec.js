@@ -478,8 +478,16 @@ test.describe( 'Saving several things at once in the Site Editor', () => {
 			name: 'core/paragraph',
 			attributes: { content: 'Added to the page template' },
 		} );
-		await page.evaluate( ( header ) => {
+		await page.evaluate( async ( header ) => {
 			const { editEntityRecord } = window.wp.data.dispatch( 'core' );
+
+			// An edit of a record the editor does not hold yet is lost when it arrives.
+			await window.wp.data
+				.resolveSelect( 'core' )
+				.getEntityRecord( 'postType', 'wp_template_part', header );
+			await window.wp.data
+				.resolveSelect( 'core' )
+				.getEntityRecord( 'root', 'site' );
 
 			editEntityRecord( 'postType', 'wp_template_part', header, {
 				content:
