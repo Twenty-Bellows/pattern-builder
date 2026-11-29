@@ -31,7 +31,6 @@ import { navigateToPattern } from '../utils/patternNavigation';
 import { BlockTypePicker } from './BlockTypePicker';
 import {
 	PATTERN_KIND_GROUPS,
-	DESIGN,
 	STORAGE_FIELD,
 	POST_TYPES_FIELD,
 	BLOCK_TYPES_FIELD,
@@ -465,23 +464,3 @@ export function PatternCreateForm( { kind, onCreated, layout = 'columns' } ) {
 		</div>
 	);
 }
-
-/**
- * Creates a pattern from one of a few kinds, both panes at once.
- *
- * @param {Object}   props           Component props.
- * @param {Function} props.onCreated Called with the created pattern.
- */
-export const PatternCreatePanel = ( { onCreated } ) => {
-	const [ kindKey, setKindKey ] = useState( DESIGN );
-
-	return (
-		<div className="pattern-builder-create">
-			<PatternKindList selectedKind={ kindKey } onSelect={ setKindKey } />
-			<PatternCreateForm
-				kind={ getPatternKind( kindKey ) }
-				onCreated={ onCreated }
-			/>
-		</div>
-	);
-};

@@ -7,6 +7,7 @@ import { registerPlugin } from '@wordpress/plugins';
  * Internal dependencies
  */
 import { EditorSidePanel } from './components/EditorSidePanel';
+import { CreateThemePatternMenu } from './components/CreateThemePatternMenuItem';
 import { PatternPanelAdditionsPlugin } from './components/PatternPanelAdditions';
 import { PatternSaveMonitor } from './utils/patternSaveMonitor';
 import { registerEditPatternToolbarButton } from './components/EditPatternToolbarButton';
@@ -17,6 +18,10 @@ registerPatternPostContent();
 
 registerPlugin( 'pattern-builder-editor-side-panel', {
 	render: EditorSidePanel,
+} );
+
+registerPlugin( 'pattern-builder-create-theme-pattern', {
+	render: CreateThemePatternMenu,
 } );
 
 registerPlugin( 'pattern-builder-pattern-panel-additions', {
