@@ -5,6 +5,7 @@
  */
 
 import actions, {
+	exportPluginPattern,
 	startCopyToTheme,
 	startDelete,
 	startMoveToSite,
@@ -13,9 +14,13 @@ import actions, {
 import coreActions from '../../src/site-editor/core-pattern-actions';
 import * as operations from '../../src/site-editor/operations';
 import { openDialog } from '../../src/site-editor/dialogs';
+import { downloadPatternJson } from '../../src/utils/patternExport';
 
 jest.mock( '@wordpress/core-data', () => ( { store: 'core' } ) );
 jest.mock( '../../src/utils/patternConversion', () => ( {} ) );
+jest.mock( '../../src/utils/patternExport', () => ( {
+	downloadPatternJson: jest.fn(),
+} ) );
 jest.mock( '../../src/site-editor/operations', () => ( {
 	...jest.requireActual( '../../src/site-editor/operations' ),
 	copyPatternToTheme: jest.fn(),
@@ -99,6 +104,7 @@ describe( 'which rows an action is offered on', () => {
 		[ 'pattern-builder-delete', [ 'theme' ] ],
 		[ 'pattern-builder-move-to-theme', [ 'site' ] ],
 		[ 'pattern-builder-copy-to-theme', [ 'plugin' ] ],
+		[ 'pattern-builder-export', [ 'plugin' ] ],
 	] )( '%s', ( id, expected ) => {
 		expect( offeredOn( id ) ).toEqual( expected );
 	} );
@@ -109,6 +115,35 @@ describe( 'which rows an action is offered on', () => {
 				'function'
 			);
 		} );
+	} );
+} );
+
+describe( 'Export as JSON, on a plugin’s row', () => {
+	it( 'hands over the pattern as the row carries it, under its bare slug', () => {
+		exportPluginPattern( {
+			...rows.plugin,
+			description: 'A banner.',
+			categories: [ 'banner' ],
+			keywords: [ 'sale' ],
+			viewportWidth: 1200,
+			content: '<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->',
+		} );
+
+		expect( downloadPatternJson ).toHaveBeenCalledWith( {
+			title: 'Banner',
+			slug: 'banner',
+			description: 'A banner.',
+			categories: [ 'banner' ],
+			keywords: [ 'sale' ],
+			viewportWidth: 1200,
+			content: '<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->',
+		} );
+	} );
+
+	it( 'is what the menu item runs', () => {
+		actions[ 'pattern-builder-export' ].callback( [ rows.plugin ] );
+
+		expect( downloadPatternJson ).toHaveBeenCalledTimes( 1 );
 	} );
 } );
 

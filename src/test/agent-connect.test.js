@@ -55,7 +55,9 @@ describe( 'connectMessage', () => {
 		expect( message ).toContain(
 			"for this folder only, in Claude Code's own settings, not in the project"
 		);
-		expect( message ).toContain( 'revoking it on the Agents tab' );
+		expect( message ).toContain(
+			'revoking it in Pattern Builder on my site'
+		);
 	} );
 
 	it( 'leaves the site name out when there is none', () => {

@@ -2784,7 +2784,7 @@ class Pattern_Builder_Abilities {
 				'pb_pattern_is_read_only',
 				sprintf(
 					/* translators: %s: pattern identifier. */
-					__( '%s is registered by a plugin, which owns it: it lives in the block pattern registry, with no file or row here to write. Copy it from the Plugin tab in Appearance → Pattern Builder — that brings it, and the patterns it places, into the theme as patterns of your own — and update that copy instead.', 'pattern-builder' ),
+					__( '%s is registered by a plugin, which owns it: it lives in the block pattern registry, with no file or row here to write. Use Copy to theme on it — that brings it, and the patterns it places, into the theme as patterns of your own — and update that copy instead.', 'pattern-builder' ),
 					(string) $existing->name
 				),
 				array( 'status' => 409 )

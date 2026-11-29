@@ -110,6 +110,11 @@ body.appearance_page_pattern-builder {
 		margin: 0;
 	}
 
+	&__pointer {
+		margin: 0 0 16px;
+		color: #757575;
+	}
+
 	&__body {
 		display: flex;
 		flex: 1;

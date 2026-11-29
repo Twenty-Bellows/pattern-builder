@@ -210,7 +210,7 @@ class Pattern_Builder_Cloud_Porter {
 				$from_plugin === $missing
 					? sprintf(
 						/* translators: %s: comma-separated list of pattern names. */
-						__( 'This pattern uses patterns a plugin registers, which cannot travel with it: %s. Copy this pattern from the Plugin tab instead — that brings the patterns it uses into your theme, where they can be uploaded.', 'pattern-builder' ),
+						__( 'This pattern uses patterns a plugin registers, which cannot travel with it: %s. Use Copy to theme on the plugin’s pattern instead — that brings the patterns it uses into your theme, where they can be uploaded.', 'pattern-builder' ),
 						implode( ', ', $missing )
 					)
 					: sprintf(

@@ -131,6 +131,18 @@ class Site {
 	}
 
 	/**
+	 * Connects the test user to a stand-in for patternbuilderwp.com that the
+	 * site answers for itself: an account with an empty Personal collection.
+	 * It lasts until the next reset, and nothing leaves the site.
+	 */
+	async connectCloudAccount() {
+		await this.requestUtils.rest( {
+			method: 'POST',
+			path: `${ HELPER }/cloud-account`,
+		} );
+	}
+
+	/**
 	 * Reads a file of the active theme, as it is on the site's disk now.
 	 *
 	 * @param {string} path Path inside the theme, such as `patterns/hero.php`.

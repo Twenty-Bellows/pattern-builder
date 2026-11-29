@@ -168,6 +168,7 @@ test.describe( 'The Actions menu in the Site Editor’s Patterns list', () => {
 		] );
 		expect( await menuOf( 'Plugin Banner' ) ).toEqual( [
 			'Copy to theme',
+			'Export as JSON',
 		] );
 		expect( await menuOf( 'A site pattern' ) ).toEqual( [
 			'Move to theme',

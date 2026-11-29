@@ -1,5 +1,11 @@
 import { __, _x } from '@wordpress/i18n';
-import { useState, useEffect, useMemo, useCallback } from '@wordpress/element';
+import {
+	useState,
+	useEffect,
+	useMemo,
+	useCallback,
+	createInterpolateElement,
+} from '@wordpress/element';
 import {
 	Button,
 	Notice,
@@ -32,66 +38,39 @@ import {
 	CLOUD_DIRECTORY,
 } from '../cloud/CloudBrowser';
 import { AgentsTab } from './AgentsTab';
+import {
+	browseTabs,
+	initialTab,
+	THEME,
+	USER,
+	PLUGIN,
+	UPLOADED,
+	COMMUNITY,
+	AGENTS,
+} from './tabs';
 
 const ALL = 'all';
 const UNCATEGORIZED = 'uncategorized';
-
-/**
- * The five collections a pattern can come from.
- */
-const THEME = 'theme';
-const USER = 'user';
-const PLUGIN = 'plugin';
-const UPLOADED = 'uploaded';
-const COMMUNITY = 'community';
-
-const COLLECTIONS = [
-	{ key: THEME, label: __( 'Theme', 'pattern-builder' ) },
-	{ key: USER, label: __( 'User', 'pattern-builder' ) },
-	{ key: PLUGIN, label: __( 'Plugin', 'pattern-builder' ) },
-	{ key: UPLOADED, label: __( 'Uploaded', 'pattern-builder' ) },
-	{ key: COMMUNITY, label: __( 'Directory', 'pattern-builder' ) },
-];
+const NOT_IN_INSERTER = 'pattern-builder-not-in-inserter';
 
 const CLOUD_COLLECTIONS = [ UPLOADED, COMMUNITY ];
 
 /**
- * The tab after the collections, which is about connecting an agent rather than a library.
- */
-const AGENTS = 'agents';
-
-const TABS = [
-	...COLLECTIONS,
-	{ key: AGENTS, label: __( 'Agents', 'pattern-builder' ) },
-];
-
-/**
- * The tab to open on: the one the URL's `tab` names, so a page that reloads itself (the
- * Agents tab, after installing the adapter) comes back to it, or Theme.
- *
- * @return {string} A tab key.
- */
-function initialTab() {
-	const requested = getQueryArg( window.location.href, 'tab' );
-
-	return TABS.some( ( item ) => item.key === requested ) ? requested : THEME;
-}
-
-/**
- * The tabs: which library the grid is showing, or the Agents tab.
+ * The tabs: which library the grid is showing, or the tab that connects an agent.
  *
  * @param {Object}   props          Component props.
+ * @param {Array}    props.tabs     The tabs, from `browseTabs()`.
  * @param {string}   props.active   Active tab key.
  * @param {Function} props.onSelect Called with a tab key.
  */
-function CollectionTabs( { active, onSelect } ) {
+function CollectionTabs( { tabs, active, onSelect } ) {
 	return (
 		<div
 			className="pattern-builder-browser__tabs"
 			role="tablist"
 			aria-label={ __( 'Pattern Builder sections', 'pattern-builder' ) }
 		>
-			{ TABS.map( ( item ) => (
+			{ tabs.map( ( item ) => (
 				<button
 					key={ item.key }
 					type="button"
@@ -149,17 +128,20 @@ function CategoryRail( { categories, active, onSelect } ) {
 }
 
 /**
- * The browse screen: a header with the five collection tabs and the Agents tab, a category
+ * The browse screen: a header with the tabs `browseTabs()` gives this WordPress, a category
  * rail scoped to the active tab (none on Directory, whose landing is its collections, or on
- * Agents), a grid, and a details sidebar that is always present — read-only on Plugin, whose
- * patterns belong to a plugin.
+ * the agent tab), a grid, and a details sidebar that is always present — read-only on Plugin,
+ * whose patterns belong to a plugin.
  *
- * @param {Object}   props                Component props.
- * @param {Function} props.onEdit         Called with the pattern to open its editor.
- * @param {Object}   props.editorSettings Block editor settings, for the details panels.
- * @param {string}   props.tileBase       Where the site draws the grid's tiles.
- * @param {string}   props.designVersion  What every tile's render depends on.
- * @param {Object}   props.agents         What connecting an agent to this site needs.
+ * @param {Object}   props                       Component props.
+ * @param {Function} props.onEdit                Called with the pattern to open its editor.
+ * @param {Object}   props.editorSettings        Block editor settings, for the details panels.
+ * @param {string}   props.tileBase              Where the site draws the grid's tiles.
+ * @param {string}   props.designVersion         What every tile's render depends on.
+ * @param {Object}   props.agents                What connecting an agent to this site needs.
+ * @param {string}   props.siteEditorPatternsUrl The Site Editor's Patterns list, where Pattern
+ *                                               Builder is in it; empty anywhere else.
+ * @param {boolean}  props.connected             Whether this user is connected to the cloud.
  */
 export function PatternBrowser( {
 	onEdit,
@@ -167,13 +149,25 @@ export function PatternBrowser( {
 	tileBase,
 	designVersion,
 	agents,
+	siteEditorPatternsUrl = '',
+	connected = false,
 } ) {
+	const tabs = useMemo(
+		() => browseTabs( !! siteEditorPatternsUrl ),
+		[ siteEditorPatternsUrl ]
+	);
 	const [ patterns, setPatterns ] = useState( null );
 	// Null until the Plugin tab is first opened: a pattern plugin can register hundreds, and
 	// the other tabs never want them.
 	const [ pluginPatterns, setPluginPatterns ] = useState( null );
 	const [ search, setSearch ] = useState( '' );
-	const [ collection, setCollection ] = useState( initialTab );
+	const [ collection, setCollection ] = useState( () =>
+		initialTab( {
+			tabs,
+			requested: getQueryArg( window.location.href, 'tab' ),
+			connected,
+		} )
+	);
 	const [ category, setCategory ] = useState( ALL );
 	const [ cloudCollections, setCloudCollections ] = useState( [] );
 	const [ selectedId, setSelectedId ] = useState( null );
@@ -276,6 +270,9 @@ export function PatternBrowser( {
 
 		const counts = {};
 		let uncategorized = 0;
+		const notInInserter = collectionPatterns.filter(
+			( pattern ) => pattern.inserter === false
+		).length;
 
 		collectionPatterns.forEach( ( pattern ) => {
 			const slugs = pattern.categories || [];
@@ -312,6 +309,14 @@ export function PatternBrowser( {
 			} );
 		}
 
+		if ( notInInserter > 0 ) {
+			rail.push( {
+				slug: NOT_IN_INSERTER,
+				label: __( 'Not shown in the inserter', 'pattern-builder' ),
+				count: notInInserter,
+			} );
+		}
+
 		return rail;
 	}, [
 		isCloud,
@@ -327,13 +332,18 @@ export function PatternBrowser( {
 		return collectionPatterns.filter( ( pattern ) => {
 			const slugs = pattern.categories || [];
 
+			if ( category === NOT_IN_INSERTER && pattern.inserter !== false ) {
+				return false;
+			}
+
 			if ( category === UNCATEGORIZED && slugs.length > 0 ) {
 				return false;
 			}
 
 			if (
-				category !== ALL &&
-				category !== UNCATEGORIZED &&
+				! [ ALL, UNCATEGORIZED, NOT_IN_INSERTER ].includes(
+					category
+				) &&
 				! slugs.includes( category )
 			) {
 				return false;
@@ -397,6 +407,7 @@ export function PatternBrowser( {
 					</div>
 
 					<CollectionTabs
+						tabs={ tabs }
 						active={ collection }
 						onSelect={ selectCollection }
 					/>
@@ -474,6 +485,28 @@ export function PatternBrowser( {
 						<>
 							<main className="pattern-builder-browser__main">
 								{ isLoadingPlugins && <Spinner /> }
+
+								{ siteEditorPatternsUrl &&
+									collection === THEME && (
+										<p className="pattern-builder-browser__pointer">
+											{ createInterpolateElement(
+												__(
+													'Every theme pattern is here, including those not shown in the inserter. <a>Manage all patterns</a> in the Site Editor.',
+													'pattern-builder'
+												),
+												{
+													a: (
+														// eslint-disable-next-line jsx-a11y/anchor-has-content
+														<a
+															href={
+																siteEditorPatternsUrl
+															}
+														/>
+													),
+												}
+											) }
+										</p>
+									) }
 
 								{ ! isLoadingPlugins &&
 									filteredPatterns.length === 0 && (
