@@ -161,8 +161,16 @@ The things that bite. Each is expanded in the document beside it.
 - **A save to the theme writes over a pattern only if it made it.** A pattern
   made of a template's media is named `template-media-…` and its header names
   the template; it is written over for that template alone, while nothing else
-  places it. Anything else gets a new pattern, and blocks that lost their
-  reference to a pattern holding media are refused rather than copied out.
+  places it. Anything else gets a new pattern; a pattern someone wrote is never
+  written over, and an untouched one stays the reference it was.
+  ([architecture](docs/architecture.md#nothing-of-this-sites-is-written))
+- **A template shows a picture by way of a pattern.** A template file cannot
+  load a file from the theme, so a save never writes this site's address for a
+  picture and never refuses one that can be moved: the block that shows it
+  becomes a pattern made for the template, written through
+  `update_theme_pattern()`, and the template references it. The Site Editor's
+  Save and the agent's `create-template` and `update-template` do this by the
+  same code. The one picture that refuses a save is one that is not on disk.
   ([architecture](docs/architecture.md#nothing-of-this-sites-is-written))
 - **The vendored runtime must stay logic-identical** to
   [synced-patterns-for-themes](https://github.com/Twenty-Bellows/synced-patterns-for-themes):

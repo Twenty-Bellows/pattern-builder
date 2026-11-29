@@ -1868,16 +1868,19 @@ out, and what every theme save writes back through `restore_theme_file_links()`.
 That step runs before the import and turns each URL of a file in the active
 theme or its parent back into the call, so the theme's own files are never
 fetched or copied on a save. Both read the same places: a `src`, an `href`, a
-`poster` or an `object`'s `data` in the markup, and a block's `url`, `src`,
-`href`, `poster` or `image` attribute.
+`poster` or an `object`'s `data` in the markup, a `url(…)` in a style written
+into the markup, which is how a fixed or repeated cover names its picture, and a
+block's `url`, `src`, `href`, `poster` or `image` attribute.
 
 The import moves what a pattern shows into the theme. An image from anywhere on
 this site goes to `assets/images`, as it always did. A video, an audio file, a
 download or anything else the media library holds goes to `assets/media`
 (`Pattern_Builder_Assets::THEME_MEDIA_DIR`), when it comes out of the uploads
 folder and is a type WordPress accepts; a poster is an image and goes with the
-images. Each file is fetched once however often the markup names it, through
-the guard like every theme write. It keeps its name, unless a different file is
+images. Each file is brought in once however often the markup names it, through
+the guard like every theme write. A file of the media library that is on this
+server's disk is copied from there; only one that is not, as with media kept on
+another host, is fetched over HTTP, since a site cannot always reach itself. It keeps its name, unless a different file is
 already in the theme under that name: then it takes the name with a number
 (`hero-2.jpg`), so the theme's own picture, or another pattern's, is never
 written over; a file that is byte for byte the one already there is not copied
@@ -2264,10 +2267,11 @@ what the editor sent, and those captures
 what the server's own tests save.
 
 A pattern with no witness whose markup the editor rewrites in a way that is not
-in the table reads as changed. It is written inline, with the note, unless it
-holds media: then the save is refused, naming the pattern, because writing it
-out would copy the pattern and its files into new ones for a difference nobody
-may have made (see [below](#nothing-of-this-sites-is-written)).
+in the table reads as changed, and is treated as any changed copy is: written
+inline with the note, or, where it holds media, as a pattern of the template's
+own (see [below](#nothing-of-this-sites-is-written)). The pattern it came from
+is never changed either way. The editor always sends its witnesses, so this is
+a client that is not the editor.
 
 ### Nothing of this site's is written
 
@@ -2386,15 +2390,37 @@ that holds one, or one of the HTML attributes that do (`href`, `src`, `poster`,
 text is never read, and neither are the attributes that hold words
 (`TEXT_ATTRIBUTES`: a `label`, a `title`, an `alt`, a `caption` and the like).
 
-**A block that holds a file of the site becomes a pattern.** A cover or an
-image in a header is the commonest thing a template holds that a file cannot:
-its address is in the media library. `media_as_patterns()` gives the block to
-`update_theme_pattern()` as a pattern of its own, which moves the file into the
-theme and writes the call that finds it there, as it does for any theme
-pattern, and the template gets the reference. A background image on a group
-counts, a block that holds media inside a block that holds media moves with it,
-and a file in the theme's own folder is handled the same way, since the pattern
-write turns it back into a call. The response says what was moved.
+**A template that shows a picture shows it by way of a pattern.** A template
+file is plain HTML and cannot say where the theme is; a pattern file is PHP and
+can. So a block that shows a file of this site's media library is never written
+into a template with the site's address, and the save is not refused for it:
+`media_as_patterns()` gives the block to `update_theme_pattern()` as a pattern
+of its own, which copies the file into the theme's `assets` and writes the call
+that loads it from there, as it does for any theme pattern, and the template
+gets the reference. Attachment IDs and `wp-image-N` go, as in every pattern.
+
+What counts is where the picture is named, not which block names it: an Image, a
+Cover, a Media & Text, a Video or its `poster`, an Audio, a File; a background
+image on a Group, a Column or any other block
+(`style.background.backgroundImage.url`); and a `url(…)` in a style in the
+block's own HTML, with or without an attribute that names the same file. The
+unit that moves is the block that shows the picture, with everything inside it:
+a Cover goes with its inner blocks, a Group with a background goes with what it
+holds. A block that only *contains* such a block stays in the template, around
+the reference. A file already in the theme's own folder is handled the same
+way without being copied again, since the pattern write turns its address back
+into the call. An untouched pattern that holds pictures is not part of this at
+all: it stays the reference it was ([above](#references-are-restored)). The
+response says what was moved.
+
+Three things are done to an address on the way. Media is found however it is
+addressed (the site's host, the other scheme, no scheme, a path from the root)
+and is written in full before the move, because the pattern write moves a file
+it is given with this site's own scheme and host (`with_media_absolute()`). A
+query after a file's name is dropped: `hero.jpg?v=2` is `hero.jpg`. And the
+other sizes of a picture, listed from this site in a `srcset`, are left out
+with a note, along with `sizes` when none is left: a theme carries the one file
+its block shows and has no generated sizes to list.
 
 **Such a pattern is marked as made here, and only a marked one is ever written
 over.** It is unsynced, kept out of the inserter and titled after the template
@@ -2414,26 +2440,31 @@ pattern, numbered when the name is taken. So a hidden pattern someone wrote and
 titled "Header …" is never touched, a pattern another template has come to
 place is left for it, and two parts with one title each get their own.
 
-**A lost reference does not become new files.** Blocks that were a pattern's,
-hold its media, and no longer read as the pattern would be copied out, files
-and all, and the difference may be the editor's own. So the save is refused,
-naming the pattern, when there is no witness to say the difference is a change:
-for a block the editor marked with the pattern, and for an unmarked block that
-holds a file the lost pattern holds. With a witness, the difference is someone's
-change, and a marked copy moves as one piece, named after the pattern it was
-("Header Hero"); where the editor did not mark it, on 6.8 and for a pattern of
-several blocks, each media block moves by itself.
+**A copy of a pattern that holds a picture moves whole.** Blocks that came from
+a pattern and were changed in the template are saved, never refused. With no
+picture in them they are written as blocks. With one, they are written as a
+pattern of the template's own, named after the pattern they were ("Header
+Hero"), and the note says so and that the pattern itself was not changed. The
+copy moves as one piece, so a picture is never split from the group it came in,
+and that is the same on every WordPress although the editors differ: 7.2 marks
+the one block of a one-block pattern and `media_by_copy()` goes by the mark;
+6.8 marks nothing, and nothing marks a pattern of several blocks, so
+`media_by_lost_pattern()` goes by place. For each pattern the file referenced
+and lost, each of its top-level blocks that holds media says by which block
+names the media is reached, and a saved block from which media is reached the
+same way is that block's copy; one that shows the same file is taken first,
+then one that only has the shape, which is the copy whose picture was changed.
+For a pattern of several blocks the unit is the top-level block of the pattern
+that holds the picture, and the pattern's other blocks are written as blocks.
 
-**Media is addressed in full before it is moved, and the pattern is read back.**
-Media is found however it is addressed: with the site's host, under the other
-scheme, without a scheme, or as a path from the root. The pattern write moves a
-file it is given with this site's own scheme and host, so
-`with_media_absolute()` rewrites every such address in the block that way
-first. After the write the pattern file is read, and if any of the files'
-paths is still in it, the file did not move: the save is refused, naming the
-block and saying what does move, and everything written for it is undone. That
-is what happens to a file named only in a `srcset` or a `style`, which the
-pattern write does not move, and to one that is missing.
+**The pattern is read back, and one thing still refuses.** After the write the
+pattern file is read, and if any of the files' paths is still in it the file
+did not move: the save is refused and everything written for it is undone, so
+nothing that stayed on the site is ever written out silently. With the store
+moving a picture wherever a block can name one, what is left is a file that is
+not on this site's disk, and the refusal says exactly that
+(`unmoved_file_problem()`); a file of another theme, or of a kind the media
+library does not accept, is refused in the same way with its own words.
 
 *Refused, naming it, because it can't be said without the site and can't be
 moved:*
@@ -2443,10 +2474,9 @@ moved:*
   pattern and says to move it to the theme first;
 - a file under the content, includes or admin folders that is in neither the
   media library nor a theme, such as a plugin's asset;
-- media the pattern write could not fetch or could not place, or left in the
-  pattern's file. The pattern begun for it is removed, with whatever it brought
-  into the theme;
-- blocks of a pattern that holds media, when nothing shows anyone changed them.
+- media that is not on this site's disk to move, or that the theme could not
+  take. The pattern begun for it is removed, with whatever it brought into the
+  theme.
 
 And two refusals that are about the file rather than the site, both
 [above](#save-goes-to-the-theme): a save over a file that changed since the
