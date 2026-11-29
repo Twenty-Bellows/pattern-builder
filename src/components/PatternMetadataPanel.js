@@ -13,6 +13,8 @@ import {
 import { useState } from '@wordpress/element';
 import { dispatch } from '@wordpress/data';
 
+import { PatternCategoriesControl } from './PatternCategoriesControl';
+
 /**
  * Edits a pattern's name, slug, and descriptive metadata.
  *
@@ -123,21 +125,36 @@ export const PatternMetadataPanel = ( {
 				</Text>
 			</VStack>
 			<VStack spacing={ 0 }>
-				<FormTokenField
-					__experimentalShowHowTo={ false }
-					label={ __( 'Categories', 'pattern-builder' ) }
-					value={ categories }
-					tokenizeOnBlur
-					onChange={ ( value ) => {
-						setCategories( value );
-						stageEdit( { categories: value } );
-					} }
-				/>
+				{ isThemePattern ? (
+					<PatternCategoriesControl
+						value={ categories }
+						onChange={ ( value ) => {
+							setCategories( value );
+							stageEdit( { categories: value } );
+						} }
+					/>
+				) : (
+					<FormTokenField
+						__experimentalShowHowTo={ false }
+						label={ __( 'Categories', 'pattern-builder' ) }
+						value={ categories }
+						tokenizeOnBlur
+						onChange={ ( value ) => {
+							setCategories( value );
+							stageEdit( { categories: value } );
+						} }
+					/>
+				) }
 				<Text variant="muted">
-					{ __(
-						'Pattern categories group patterns in the inserter.',
-						'pattern-builder'
-					) }
+					{ isThemePattern
+						? __(
+								'Pattern categories group patterns in the inserter. Type a new name to add a category to the theme.',
+								'pattern-builder'
+						  )
+						: __(
+								'Pattern categories group patterns in the inserter.',
+								'pattern-builder'
+						  ) }
 				</Text>
 			</VStack>
 			<VStack spacing={ 0 }>

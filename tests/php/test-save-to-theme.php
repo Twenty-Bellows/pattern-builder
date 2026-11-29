@@ -816,20 +816,27 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 
 		$this->assertSame( '<!-- wp:navigation /-->', $portable['content'] );
 		$this->assertCount( 1, $portable['notes'] );
-		$this->assertStringContainsString( '“Footer links”', $portable['notes'][0] );
+		$this->assertStringContainsString( 'Navigation block named one of this site’s menus', $portable['notes'][0] );
 	}
 
-	public function test_a_list_chosen_by_this_site_s_rows_refuses_the_save() {
-		$refused = Pattern_Builder_Save_To_Theme::without_site_data(
+	/**
+	 * Removing a filter changes what a list shows, so the person is told, as they are when
+	 * a theme pattern is written.
+	 */
+	public function test_a_list_chosen_by_this_site_s_rows_loses_the_filter_and_says_so() {
+		$portable = Pattern_Builder_Save_To_Theme::without_site_data(
 			'<!-- wp:query {"queryId":1,"query":{"perPage":3,"postType":"post","inherit":false,"author":"4"}} -->' . "\n" . '<div class="wp-block-query"></div>' . "\n" . '<!-- /wp:query -->' . "\n\n"
 			. '<!-- wp:latest-posts {"categories":[{"id":3}]} /-->'
 		);
 
-		$this->assertWPError( $refused );
-		$this->assertSame( 'pattern_builder_site_data', $refused->get_error_code() );
-		$this->assertCount( 2, $refused->get_error_data()['problems'] );
-		$this->assertStringContainsString( 'author', $refused->get_error_message() );
-		$this->assertStringContainsString( 'core/latest-posts', $refused->get_error_message() );
+		$this->assertSame(
+			'<!-- wp:query {"queryId":1,"query":{"perPage":3,"postType":"post","inherit":false}} -->' . "\n" . '<div class="wp-block-query"></div>' . "\n" . '<!-- /wp:query -->' . "\n\n"
+			. '<!-- wp:latest-posts /-->',
+			$portable['content']
+		);
+		$this->assertCount( 2, $portable['notes'] );
+		$this->assertStringContainsString( 'Query Loop', $portable['notes'][0] );
+		$this->assertStringContainsString( 'Latest Posts', $portable['notes'][1] );
 	}
 
 	public function test_a_query_that_names_no_row_is_written_as_it_is() {

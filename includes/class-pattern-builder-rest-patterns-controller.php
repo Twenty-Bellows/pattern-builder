@@ -267,7 +267,10 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 
 		$pattern = $this->apply_request_to_pattern( $pattern, $request );
 
-		if ( false === strpos( $pattern->name, '/' ) ) {
+		if ( ! $from_post && ( ! is_string( $request['name'] ) || '' === $request['name'] ) ) {
+			// A title is what was typed: the name comes from it, numbered if the theme has it.
+			$pattern->name = $this->store->available_theme_name( $pattern->title );
+		} elseif ( false === strpos( $pattern->name, '/' ) ) {
 			$pattern->name = get_stylesheet() . '/' . $pattern->name;
 		}
 
@@ -284,18 +287,22 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 		}
 
 		$repointed = null;
+		$removed   = array();
 
 		if ( $from_post ) {
-			$saved = $this->store->convert_user_pattern_to_theme( $from_post, $pattern, $this->get_save_options( $request ), $repointed );
+			$saved = $this->store->convert_user_pattern_to_theme( $from_post, $pattern, $this->get_save_options( $request ), $repointed, $removed );
 		} else {
-			$saved = $this->store->update_theme_pattern( $pattern, $this->get_save_options( $request ) );
+			$saved = $this->store->update_theme_pattern( $pattern, $this->get_save_options( $request ), $removed );
 		}
 
 		if ( is_wp_error( $saved ) ) {
 			return $this->as_rest_error( $saved );
 		}
 
-		$response = rest_ensure_response( $this->with_repointed( $this->prepare_pattern_for_response( $saved, $request ), $repointed ) );
+		$data            = $this->with_repointed( $this->prepare_pattern_for_response( $saved, $request ), $repointed );
+		$data['removed'] = Pattern_Builder_Site_Data::report( $removed );
+
+		$response = rest_ensure_response( $data );
 		$response->set_status( 201 );
 
 		return $response;
@@ -351,7 +358,13 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 			return rest_ensure_response( $this->with_repointed( $this->prepare_pattern_for_response( $converted, $request ), $repointed ) );
 		}
 
-		$saved = $this->store->update_theme_pattern( $pattern, $options );
+		if ( $renamed ) {
+			// Under a new name the pattern holds what its file held under the old one.
+			$options['carried_site_patterns'] = $this->store->site_patterns_held_by( $original );
+		}
+
+		$removed = array();
+		$saved   = $this->store->update_theme_pattern( $pattern, $options, $removed );
 
 		if ( is_wp_error( $saved ) ) {
 			return $this->as_rest_error( $saved );
@@ -365,7 +378,10 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 			}
 		}
 
-		return rest_ensure_response( $this->prepare_pattern_for_response( $saved, $request ) );
+		$data            = $this->prepare_pattern_for_response( $saved, $request );
+		$data['removed'] = Pattern_Builder_Site_Data::report( $removed );
+
+		return rest_ensure_response( $data );
 	}
 
 	/**
@@ -429,13 +445,17 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 			$title = $title['raw'];
 		}
 
-		$copy = $this->store->duplicate_pattern( $pattern, is_string( $title ) ? $title : '' );
+		$removed = array();
+		$copy    = $this->store->duplicate_pattern( $pattern, is_string( $title ) ? $title : '', $removed );
 
 		if ( is_wp_error( $copy ) ) {
 			return $this->as_rest_error( $copy );
 		}
 
-		$response = rest_ensure_response( $this->prepare_pattern_for_response( $copy, $request ) );
+		$data            = $this->prepare_pattern_for_response( $copy, $request );
+		$data['removed'] = Pattern_Builder_Site_Data::report( $removed );
+
+		$response = rest_ensure_response( $data );
 		$response->set_status( 201 );
 
 		return $response;
@@ -496,10 +516,12 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 			return $this->as_rest_error( $copied );
 		}
 
-		$data               = $this->prepare_pattern_for_response( $copied['pattern'], $request );
-		$data['created']    = $copied['created'];
-		$data['copied']     = $copied['copied'];
-		$data['unresolved'] = $copied['unresolved'];
+		$data                   = $this->prepare_pattern_for_response( $copied['pattern'], $request );
+		$data['created']        = $copied['created'];
+		$data['copied']         = $copied['copied'];
+		$data['unresolved']     = $copied['unresolved'];
+		$data['categoriesLeft'] = $copied['categoriesLeft'];
+		$data['removed']        = Pattern_Builder_Site_Data::report( $copied['removed'] );
 
 		$response = rest_ensure_response( $data );
 		$response->set_status( $copied['created'] ? 201 : 200 );

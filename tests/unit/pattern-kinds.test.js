@@ -1,5 +1,5 @@
 /**
- * The kinds the Create Pattern modal offers: what each one fixes, what it still asks for,
+ * The kinds the editor sidebar's Create Pattern offers: what each one fixes, what it still asks for,
  * and the request it turns into.
  */
 

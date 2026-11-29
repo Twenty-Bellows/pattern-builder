@@ -343,12 +343,12 @@ class Test_Cloud_Collections extends WP_UnitTestCase {
 		$terms = wp_get_object_terms( $result['id'], 'wp_pattern_category', array( 'fields' => 'slugs' ) );
 		$this->assertContains( 'pbwp-2-starter-sections', $terms );
 		$this->assertContains( 'banner', $terms );
-		$this->assertSame( array( 'pbwp-2-starter-sections' => 'Starter Sections' ), Pattern_Builder_Cloud::collection_categories() );
-		Pattern_Builder_Cloud::register_collection_categories();
-		$registered = WP_Block_Pattern_Categories_Registry::get_instance()->get_registered( 'pbwp-2-starter-sections' );
-		$this->assertSame( 'Starter Sections', $registered['label'] );
+		// A user pattern's category is its term, which carries the collection's title: nothing
+		// is remembered or registered for it.
 		$term = get_term_by( 'slug', 'pbwp-2-starter-sections', 'wp_pattern_category' );
 		$this->assertSame( 'Starter Sections', $term->name );
+		$this->assertSame( array(), Pattern_Builder_Cloud::collection_categories() );
+		$this->assertFalse( WP_Block_Pattern_Categories_Registry::get_instance()->is_registered( 'pbwp-2-starter-sections' ) );
 		$this->assertSame( 'studio/starter-sections/bold-hero', get_post_meta( $result['id'], Pattern_File_Store::META_CLOUD, true ) );
 	}
 

@@ -234,7 +234,7 @@ class Pattern_Builder_Template_Store {
 			$meta = $this->with_customization_metadata( $post_type, $slug, $meta, $customization );
 		}
 
-		$written = Pattern_Builder_Security::safe_file_write( $path, $content, $this->own_folders() );
+		$written = Pattern_Builder_Security::safe_file_replace( $path, $content, $this->own_folders() );
 		if ( is_wp_error( $written ) ) {
 			return $written;
 		}

@@ -25,7 +25,7 @@ is right.
 
 | Document | Covers |
 |---|---|
-| [`docs/architecture.md`](docs/architecture.md) | The shape of the plugin: the rowless `pb_pattern` entity, the file store, editing surfaces, the browse grid and its tiles, the Site Editor's Patterns list on WordPress 7.2, previews and lab themes, the vendored runtime, the webpack bundles and script modules, the 1.x migration. |
+| [`docs/architecture.md`](docs/architecture.md) | The shape of the plugin: the rowless `pb_pattern` entity, the file store, creating a theme pattern, what a theme write removes, editing surfaces, the browse grid and its tiles, the Site Editor's Patterns list on WordPress 7.2, previews and lab themes, the vendored runtime, the webpack bundles and script modules, the 1.x migration. |
 | [`docs/abilities.md`](docs/abilities.md) | The agent interface: the 33 abilities, how annotations pick the HTTP method, the markup checks, templates and template parts, the validator, the authoring guides, media and fonts. |
 | [`docs/cloud.md`](docs/cloud.md) | patternbuilderwp.com: connecting, the proxy, the `pbp/1` porter, what travels with a pattern, `Safe_Css`, accounts and telemetry. |
 | [`docs/collections.md`](docs/collections.md) | Collections as the plugin sees them. |
@@ -189,6 +189,33 @@ The things that bite. Each is expanded in the document beside it.
   lifts it. A rename, which changes one header line of a file as text, is held
   to the same end by comparing the file's tokens before and after.
   ([architecture](docs/architecture.md))
+- **A write of a theme pattern's markup removes what names a row of this
+  site's database, and says what still points at this site.** An attachment, a
+  menu, a term, an author or a post named by its ID means nothing in the theme
+  anywhere else, so `update_theme_pattern()` removes each core block's through
+  `Pattern_Builder_Site_Data`, and takes with it the class that block's `save()`
+  wrote because of it, since markup `save()` would not write opens as an invalid
+  block. Only the block that named the row is edited: the same characters in
+  someone's words, code or another plugin's block are theirs. A `core/block`
+  can't be removed without leaving nothing, so a write that adds one is refused.
+  Media moves into the theme; an address that could not is left and reported,
+  never dropped. `tests/php/fixtures/site-data-cases.json` is read by both
+  suites: change what is removed and the JavaScript one says whether the editor
+  still accepts it.
+  ([architecture](docs/architecture.md#what-a-theme-write-removes))
+- **A save never writes less than it was given.** Every step of one rewrites
+  the whole markup, and a pattern match that gives up on a long document
+  answers with nothing. No pattern in the stripper holds a whole block comment,
+  and `update_theme_pattern()` refuses markup a step has lost.
+  ([architecture](docs/architecture.md#what-a-theme-write-removes))
+- **Outside pattern files, the only PHP Pattern Builder writes into a theme is
+  `inc/pattern-categories.php` and the one line in `functions.php` that loads
+  it.** WordPress has no way to declare a pattern category without PHP. The
+  file is generated from names and labels alone, every value an escaped
+  string, and a copy changed by hand is reported and left alone. The line is
+  fixed text; nothing from a request reaches `functions.php`, and a
+  `functions.php` the line can't be placed in with certainty isn't touched.
+  ([architecture](docs/architecture.md#pattern-categories))
 - **A plugin pattern is read-only, and nothing is written back to one.** It
   lives in the block pattern registry and nowhere else, so the Plugin tab offers
   a copy rather than an edit — which is also the only way one reaches the cloud,

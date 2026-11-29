@@ -2,7 +2,7 @@ import { __, _x } from '@wordpress/i18n';
 import { useState, useEffect, useMemo, useCallback } from '@wordpress/element';
 import {
 	Button,
-	Modal,
+	Notice,
 	SearchControl,
 	SnackbarList,
 	Spinner,
@@ -19,10 +19,12 @@ import { tileUrls } from '../utils/tileKey';
 import { PatternCard } from '../components/PatternCard';
 import { PatternDetailsPanel } from '../components/PatternDetailsPanel';
 import { PluginPatternDetailsPanel } from '../components/PluginPatternDetailsPanel';
-import { PatternCreatePanel } from '../components/PatternCreatePanel';
+import { CreateThemePatternModal } from '../components/CreateThemePatternModal';
+import { DESIGN, SYNCED_DESIGN } from '../components/patternKinds';
 import { PatternBuilderLogo } from '../assets/icons';
 import { TelemetryPrompt } from '../components/TelemetryPrompt';
 import { ThemeWriteNotice } from '../components/ThemeWriteNotice';
+import { unloadedCategoriesNotice } from '../utils/themeCategories';
 import { shouldAskForTelemetry, track } from '../utils/telemetry';
 import {
 	CloudBrowser,
@@ -209,6 +211,10 @@ export function PatternBrowser( {
 		( select ) => select( coreStore ).getBlockPatternCategories(),
 		[]
 	);
+	const userCategories = useSelect(
+		( select ) => select( coreStore ).getUserPatternCategories(),
+		[]
+	);
 	// Over both lists at once: a pattern in either can place one from the other, and its tile
 	// has to be redrawn when what it places changes.
 	const tiles = useMemo(
@@ -261,9 +267,12 @@ export function PatternBrowser( {
 			];
 		}
 
+		// A user pattern's category is a term, which carries its own name.
 		const labelFor = ( slug ) =>
-			( registeredCategories || [] ).find( ( c ) => c.name === slug )
-				?.label || slug;
+			[
+				...( registeredCategories || [] ),
+				...( userCategories || [] ),
+			].find( ( c ) => c.name === slug )?.label || slug;
 
 		const counts = {};
 		let uncategorized = 0;
@@ -309,6 +318,7 @@ export function PatternBrowser( {
 		cloudCollections,
 		collectionPatterns,
 		registeredCategories,
+		userCategories,
 	] );
 
 	const filteredPatterns = useMemo( () => {
@@ -409,12 +419,21 @@ export function PatternBrowser( {
 							icon={ addTemplate }
 							onClick={ () => setIsCreateOpen( true ) }
 						>
-							{ __( 'Create Pattern', 'pattern-builder' ) }
+							{ __( 'Add Theme Pattern', 'pattern-builder' ) }
 						</Button>
 					</div>
 				</header>
 
 				<ThemeWriteNotice className="pattern-builder-browser__notice" />
+				{ unloadedCategoriesNotice() && (
+					<Notice
+						className="pattern-builder-browser__notice"
+						status="warning"
+						isDismissible={ false }
+					>
+						{ unloadedCategoriesNotice() }
+					</Notice>
+				) }
 
 				<div className="pattern-builder-browser__body">
 					{ collection !== COMMUNITY && ! isAgents && (
@@ -504,22 +523,17 @@ export function PatternBrowser( {
 				</div>
 
 				{ isCreateOpen && (
-					<Modal
-						title={ __( 'Create Pattern', 'pattern-builder' ) }
-						onRequestClose={ () => setIsCreateOpen( false ) }
-						className="pattern-builder-browser__create-modal"
-					>
-						<PatternCreatePanel
-							onCreated={ ( created ) => {
-								track( 'pattern_created', {
-									kind: created?.kind || '',
-									source: created?.source || '',
-								} );
-								setIsCreateOpen( false );
-								refresh();
-							} }
-						/>
-					</Modal>
+					<CreateThemePatternModal
+						onClose={ () => setIsCreateOpen( false ) }
+						onCreated={ ( created ) => {
+							track( 'pattern_created', {
+								kind: created.synced ? SYNCED_DESIGN : DESIGN,
+								source: 'theme',
+							} );
+							// The dialog stays, busy, until the editor has replaced the page.
+							onEdit( { id: created.id, source: 'theme' } );
+						} }
+					/>
 				) }
 
 				{ askTelemetry && (

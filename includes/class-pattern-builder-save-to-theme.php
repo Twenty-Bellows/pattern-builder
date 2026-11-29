@@ -56,32 +56,6 @@ class Pattern_Builder_Save_To_Theme {
 	const PATTERN_METADATA = array( 'patternName', 'name', 'description', 'categories' );
 
 	/**
-	 * Attributes that name a row of this site's database and change nothing a visitor sees,
-	 * by block.
-	 */
-	const IDENTITY_ATTRIBUTES = array(
-		'core/image'              => array( 'id' ),
-		'core/cover'              => array( 'id' ),
-		'core/media-text'         => array( 'mediaId' ),
-		'core/video'              => array( 'id' ),
-		'core/audio'              => array( 'id' ),
-		'core/file'               => array( 'id' ),
-		'core/gallery'            => array( 'ids' ),
-		'core/navigation-link'    => array( 'id' ),
-		'core/navigation-submenu' => array( 'id' ),
-	);
-
-	/**
-	 * Attributes that choose what a block shows by a database ID, by block. Taking one out
-	 * would change the page, so a template that holds one is refused.
-	 */
-	const SELECTING_ATTRIBUTES = array(
-		'core/latest-posts' => array( 'categories', 'selectedAuthor' ),
-		'core/avatar'       => array( 'userId' ),
-		'core/page-list'    => array( 'parentPageID' ),
-	);
-
-	/**
 	 * Hooks the interception and the switch's route.
 	 */
 	public function __construct() {
@@ -1051,22 +1025,52 @@ class Pattern_Builder_Save_To_Theme {
 	 * Markup with nothing in it that belongs to this site, or the refusal that names what
 	 * could not be taken out.
 	 *
-	 * Stands in for the one implementation shared with every theme pattern write, and is to
-	 * be replaced by it: nothing else in this class knows what is site-specific.
-	 *
-	 * What only names a row is dropped: an attachment's ID, a menu's, a linked page's. A link
-	 * to this site becomes a path. What cannot be said without the site is refused, since a
-	 * template file is plain HTML: a synced pattern stored on the site, a file in the media
-	 * library or the theme's folder, a list filtered by this site's categories or authors.
+	 * What names a row of the database is `Pattern_Builder_Site_Data`'s to remove, as it is
+	 * for every theme pattern write. What is a template's own is here: a template file is
+	 * plain HTML, with no PHP to reach the site or the theme's folder. So a link to this
+	 * site becomes a path, and what cannot be said without the site is refused: a synced
+	 * pattern stored on the site, a file in the media library or in the theme's folder.
 	 *
 	 * @param string $content Block markup.
 	 * @return array|WP_Error { content, notes }, or `pattern_builder_site_data`.
 	 */
 	public static function without_site_data( $content ) {
+		$content  = (string) $content;
 		$problems = array();
-		$notes    = array();
-		$changed  = false;
-		$blocks   = self::portable_blocks( parse_blocks( (string) $content ), $problems, $notes, $changed );
+
+		foreach ( Pattern_Builder_Site_Data::site_pattern_references( $content ) as $id ) {
+			$post       = get_post( $id );
+			$problems[] = sprintf(
+				/* translators: %s: the synced pattern's title, in quotes. */
+				__( 'It places the synced pattern %s, which is stored on this site. Move that pattern to the theme in Pattern Builder first, and the template will reference it by name.', 'pattern-builder' ),
+				'“' . ( $post && '' !== $post->post_title ? $post->post_title : '#' . $id ) . '”'
+			);
+		}
+
+		// The editor gives a Navigation block the site's menu as soon as it shows one, and
+		// without the ID the block shows that same menu: only another one is worth saying.
+		$default_menu = self::default_navigation();
+		$chose_a_menu = false;
+		foreach ( self::every_block( parse_blocks( $content ) ) as $block ) {
+			if ( 'core/navigation' === $block['blockName'] && ! empty( $block['attrs']['ref'] ) && (int) $block['attrs']['ref'] !== $default_menu ) {
+				$chose_a_menu = true;
+			}
+		}
+
+		$stripped = Pattern_Builder_Site_Data::strip( $content );
+		if ( is_wp_error( $stripped ) ) {
+			return $stripped;
+		}
+
+		$removed = array_filter(
+			$stripped['removed'],
+			static function ( $entry ) use ( $chose_a_menu ) {
+				return $chose_a_menu || 'core/navigation' !== $entry['block'];
+			}
+		);
+
+		$changed = false;
+		$blocks  = self::without_site_addresses( parse_blocks( $stripped['content'] ), $problems, $changed );
 
 		if ( $problems ) {
 			$problems = array_values( array_unique( $problems ) );
@@ -1086,98 +1090,39 @@ class Pattern_Builder_Save_To_Theme {
 		}
 
 		return array(
-			'content' => $changed ? serialize_blocks( $blocks ) : (string) $content,
-			'notes'   => $notes,
+			'content' => $changed ? serialize_blocks( $blocks ) : $stripped['content'],
+			'notes'   => Pattern_Builder_Site_Data::messages( $removed ),
 		);
 	}
 
 	/**
-	 * One list of blocks, and every list below it, with this site's data taken out.
+	 * One list of blocks, and every list below it, with each address on this site made a
+	 * path, or reported when it is a file here.
 	 *
 	 * @param array[]  $blocks   Parsed blocks.
 	 * @param string[] $problems Collects what could not be taken out.
-	 * @param string[] $notes    Collects what a person should know was taken out.
 	 * @param bool     $changed  Set true when anything was.
 	 * @param string   $pattern  The pattern these blocks were inlined from, when a block
 	 *                           above them is marked with one.
 	 * @return array[] The blocks.
 	 */
-	private static function portable_blocks( $blocks, &$problems, &$notes, &$changed, $pattern = '' ) {
+	private static function without_site_addresses( $blocks, &$problems, &$changed, $pattern = '' ) {
 		foreach ( $blocks as $index => $block ) {
 			$name  = empty( $block['blockName'] ) ? 'core/freeform' : (string) $block['blockName'];
 			$attrs = isset( $block['attrs'] ) && is_array( $block['attrs'] ) ? $block['attrs'] : array();
 			$from  = isset( $attrs['metadata']['patternName'] ) && is_string( $attrs['metadata']['patternName'] ) ? $attrs['metadata']['patternName'] : $pattern;
 			$where = array( $name, $from );
 
-			if ( 'core/block' === $name && ! empty( $attrs['ref'] ) ) {
-				$post       = get_post( (int) $attrs['ref'] );
-				$problems[] = sprintf(
-					/* translators: %s: the synced pattern's title, in quotes. */
-					__( 'It places the synced pattern %s, which is stored on this site. Move that pattern to the theme in Pattern Builder first, and the template will reference it by name.', 'pattern-builder' ),
-					'“' . ( $post && '' !== $post->post_title ? $post->post_title : '#' . (int) $attrs['ref'] ) . '”'
-				);
-				continue;
-			}
-
-			if ( 'core/navigation' === $name && ! empty( $attrs['ref'] ) ) {
-				if ( self::default_navigation() !== (int) $attrs['ref'] ) {
-					$menu    = get_post( (int) $attrs['ref'] );
-					$notes[] = sprintf(
-						/* translators: %s: the menu's title, in quotes. */
-						__( 'The Navigation block showed the menu %s, which is stored on this site. The file names no menu, so the block shows the site’s most recent one.', 'pattern-builder' ),
-						'“' . ( $menu && '' !== $menu->post_title ? $menu->post_title : '#' . (int) $attrs['ref'] ) . '”'
-					);
-				}
-				unset( $attrs['ref'] );
-				$changed = true;
-			}
-
-			if ( isset( self::IDENTITY_ATTRIBUTES[ $name ] ) ) {
-				foreach ( self::IDENTITY_ATTRIBUTES[ $name ] as $key ) {
-					if ( array_key_exists( $key, $attrs ) ) {
-						unset( $attrs[ $key ] );
-						$changed = true;
-					}
-				}
-			}
-
-			if ( isset( self::SELECTING_ATTRIBUTES[ $name ] ) ) {
-				foreach ( self::SELECTING_ATTRIBUTES[ $name ] as $key ) {
-					if ( ! empty( $attrs[ $key ] ) ) {
-						$problems[] = sprintf(
-							/* translators: 1: block name, 2: attribute name. */
-							__( 'A %1$s block chooses what it shows by %2$s, which names rows of this site’s database. Clear that setting and save again.', 'pattern-builder' ),
-							$name,
-							$key
-						);
-					}
-				}
-			}
-
-			if ( 'core/query' === $name ) {
-				$query = isset( $attrs['query'] ) && is_array( $attrs['query'] ) ? $attrs['query'] : array();
-				foreach ( Pattern_Builder_Template_Checks::QUERY_ID_FILTERS as $filter ) {
-					if ( empty( $query['inherit'] ) && ! empty( $query[ $filter ] ) ) {
-						$problems[] = sprintf(
-							/* translators: %s: the filter's name. */
-							__( 'A Query Loop filters by %s, which names this site’s categories, authors or posts. Clear the filter and save again.', 'pattern-builder' ),
-							$filter
-						);
-					}
-				}
-			}
-
-			$attrs = self::portable_value( $attrs, $where, $problems, $changed );
+			$block['attrs'] = self::portable_value( $attrs, $where, $problems, $changed );
 			foreach ( $block['innerContent'] as $position => $chunk ) {
 				if ( is_string( $chunk ) ) {
-					$block['innerContent'][ $position ] = self::portable_html( $chunk, $where, $problems, $changed );
+					$block['innerContent'][ $position ] = self::portable_text( $chunk, $where, $problems, $changed );
 				}
 			}
 			$block['innerHTML'] = implode( '', array_filter( $block['innerContent'], 'is_string' ) );
-			$block['attrs']     = $attrs;
 
 			if ( ! empty( $block['innerBlocks'] ) ) {
-				$block['innerBlocks'] = self::portable_blocks( $block['innerBlocks'], $problems, $notes, $changed, $from );
+				$block['innerBlocks'] = self::without_site_addresses( $block['innerBlocks'], $problems, $changed, $from );
 			}
 
 			$blocks[ $index ] = $block;
@@ -1227,26 +1172,6 @@ class Pattern_Builder_Save_To_Theme {
 		}
 
 		return is_string( $value ) ? self::portable_text( $value, $where, $problems, $changed ) : $value;
-	}
-
-	/**
-	 * A block's HTML with this site's address taken out, and the classes and attributes that
-	 * name an attachment by its ID.
-	 *
-	 * @param string   $html     A piece of a block's HTML.
-	 * @param array    $where    The block's name and the pattern it was inlined from, for a
-	 *                           refusal.
-	 * @param string[] $problems Collects what could not be taken out.
-	 * @param bool     $changed  Set true when anything was.
-	 * @return string
-	 */
-	private static function portable_html( $html, $where, &$problems, &$changed ) {
-		$clean = (string) preg_replace( array( '/\s*\bwp-image-\d+\b/', '/\s+class="\s*"/', '/\s+data-id="\d+"/' ), '', $html );
-		if ( $clean !== $html ) {
-			$changed = true;
-		}
-
-		return self::portable_text( $clean, $where, $problems, $changed );
 	}
 
 	/**
