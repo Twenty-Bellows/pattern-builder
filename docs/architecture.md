@@ -19,7 +19,10 @@ rowless `pb_pattern` type whose controller serves theme patterns at
 `/pattern-builder/v1/patterns/{theme}/{name}`, reading and writing the pattern
 files. The type is `show_in_rest`, so the block editor auto-creates a matching
 client-side entity from `/wp/v2/types`; undo, dirty tracking and the save flow
-come from core's entity layer.
+come from core's entity layer. It gives up `autosave`, which supporting the
+editor would otherwise imply: there is no row to autosave into, and the editor
+asks a type that supports it for its autosaves, at a route that cannot exist
+for a file.
 
 **"A synced pattern needs a post to reference."** Not since the companion
 plugin: `core/pattern` gets a `content` attribute and `pattern/overrides`
@@ -70,6 +73,91 @@ describing what the block will show. The narrowing is not optional —
 did not check would break `core/post-content` in the page editor. `withoutPost()`
 removes only what is there, so this stops mattering by itself if core ever adds
 the post type to that list.
+
+## The Site Editor's Patterns list
+
+On WordPress 7.2 the plugin adds to the Site Editor's own Patterns list rather
+than only standing beside it. 7.2 lets a plugin register *entity actions* and
+*entity fields* for the list: a PHP definition holding what can be serialized
+(`id`, `label`, …), and a script module whose default export maps each id to
+the parts that are JavaScript (`callback`, `isEligible`, `icon`, `render`, …).
+The editor script imports that module on demand through the page's import map.
+
+**One class, one check.** `Pattern_Builder_Site_Editor` owns everything that
+touches those APIs. `Pattern_Builder_Site_Editor::is_available()` is true when
+`wp_register_entity_actions()` and `wp_update_entity_fields()` both exist, and
+when it is false the constructor hooks nothing: no module is registered, no
+action, and no response is changed.
+
+**Where things register.** Script modules on `init`, from the constants in
+`Pattern_Builder_Site_Editor::MODULES` and each module's built `.asset.php`,
+with `wp_set_script_module_translations()` pointing them at the plugin's text
+domain. Actions on `wp_entity_actions_api_init`, the only time
+`wp_register_entity_actions()` accepts them, for `postType` / `wp_block` — the
+entity the Patterns list reads for user patterns and registered patterns alike.
+The hook runs at the default priority, as core's documentation asks, which is
+after core has registered its own actions at priority 0 — so the same callback
+can unregister or replace one of core's. A definition points at its module by
+id, `Pattern_Builder_Site_Editor::ACTIONS_MODULE`, and is skipped by the editor
+if that module gives it no `callback`.
+
+**What decides the order of a row's menu.** Not the priority of the hook alone:
+the menu lists the actions marked `isPrimary` first and the rest after them,
+each group in registration order. Edit is primary, which is what puts it at
+the top of a theme pattern's menu ahead of core's Duplicate, and what makes it
+the action a table or list layout shows on the row itself. Core's own primary
+actions are not offered on a registered pattern, so nothing comes before it.
+An action that has to lead without being primary would need a callback at a
+negative priority, where core's actions do not exist yet to be unregistered.
+
+**How a module reaches the data stores.** Through `window.wp`, exactly as
+core's own `@wordpress/core-actions/*` modules do. WordPress ships
+`@wordpress/data`, `core-data`, `notices`, `i18n`, `components` and the rest
+only as classic scripts; a module that bundled its own copy would get a second
+registry with nothing in it. `scripts/script-module-externals-plugin.js` turns
+each such import into a read of its global at build time, so `select( coreStore )`
+in a module is the editor's own store and a notice it dispatches appears in the
+editor's own snackbar list. It asks the stock plugin for a script module first
+and for the classic global whenever that yields nothing, and it fails the build
+if a file of a classic package is bundled all the same. Nothing loads those classic scripts on the module's
+behalf — `wp_register_script_module()` has no way to say so — which is safe
+because the module is only ever imported by `wp-editor`: a module may use any
+package that script depends on, and a test holds every module's asset file to
+that. Translations arrive the same way, as locale data WordPress prints for
+each module and hands to that global, so `__()` from `@wordpress/i18n` works in a module with no further
+wiring.
+
+**What a module is told.** `script_module_data_{id}` is answered with the same
+settings for every module — the editor's admin URL, the REST namespace, the
+stylesheet — and `getSettings()` in `src/site-editor/settings.js` reads them.
+WordPress asks that filter only for a module in the page's import map, so the
+settings are printed where the editor script is and nowhere else. A module
+reads nothing a classic bundle leaves on `window`: whether one is enqueued
+beside it is not something it can count on.
+
+**Which rows are theme patterns.** The list shows every registered pattern as
+an item of type `pattern`, whoever registered it, and the item carries no
+source. So `mark_theme_patterns()` adds `pattern_builder_source: theme` to the
+entries of `/wp/v2/block-patterns/patterns` that are files in the theme — found
+by `Pattern_File_Store::get_theme_pattern_slugs()`, which reads headers and
+runs no pattern file, since this happens on every load of an editor; core
+copies every property of an entry onto its row, camel-cased, and
+`isThemePatternItem()` reads it there. The mark travels with the row, so a row
+that appears after the page loaded is judged like any other.
+
+**The `--synced-instance` mapping.** A synced theme pattern is not listed under
+its own slug: `Editor_Support` hides it from the inserter and adds a companion
+entry, named with `Synced_Patterns::INSERTER_SUFFIX`, whose content is a
+reference to it — and that companion is the row. `getPatternSlug()` in
+`src/site-editor/pattern-item.js` takes the suffix back off, and
+`getThemePattern()` returns the pattern in the shape the rest of the plugin
+passes around. Every action and field goes through those two rather than
+reading `item.name`.
+
+The one action so far is **Edit**, offered on theme pattern rows only, which
+opens the pattern at the address `getAdminEditorUrl()` builds — the same edit
+mode every other surface uses. Core's own Edit is not offered on those rows, so a row has
+exactly one.
 
 ## Pattern bindings
 
@@ -412,8 +500,8 @@ site renders.
 
 ## Writing to the theme
 
-Three things are true of every file Pattern Builder writes, deletes or rewrites,
-and one guard holds all three: `Pattern_Builder_Security::guard_theme_write()`.
+Four things are true of every file Pattern Builder writes, deletes or rewrites,
+and one guard holds all four: `Pattern_Builder_Security::guard_theme_write()`.
 
 **The file is the active theme's.** Under a child theme the parent's files are
 read (a child lists, renders and references the parent's patterns, templates
@@ -433,8 +521,11 @@ something of the parent's follows from that:
   pattern's own only when its `Slug:` says so, which `get_pattern_filepath()`
   checks for every caller that names a pattern without carrying its file.
 - *Renaming a parent's pattern* (a new title) writes the parent's file into the
-  active theme with the one line changed. *Duplicating* one writes the copy
-  into the active theme, as it does for any pattern.
+  active theme with the one line changed, unless that file is a program, which
+  is refused as any other edit of one is: copying it would put its PHP into the
+  active theme unchecked, and move the folder its `__DIR__` and relative
+  includes are read from. *Duplicating* one writes the copy into the active
+  theme, as it does for any pattern.
 - *Recording a `Cloud:` reference* on a parent's pattern, which an upload does,
   is an edit like any other, so uploading a parent's pattern leaves a copy of it
   in the active theme carrying the reference.
@@ -443,8 +534,9 @@ something of the parent's follows from that:
   before anyone is asked about the places that use it, by `delete_pattern()`
   and by the instances route alike (`guard_deletion()`). Deleting the active
   theme's copy of one gives the parent's back. The REST controller gives a
-  pattern a new slug by writing the new name and deleting the old, so doing
-  that to a parent's pattern leaves the parent's in place beside the new one.
+  pattern a new slug by writing the new name and deleting the old, so a new
+  slug for a parent's pattern is refused too, before anything is written
+  (`guard_slug_change()`), rather than leaving both behind a success.
 - *Converting a parent's pattern to a user pattern* is refused for the same
   reason, since a conversion ends by deleting the file.
 - *A reference in a parent's file* can't be rewritten, so it stops a conversion
@@ -461,26 +553,37 @@ with the context `pattern_builder_theme_write`, which honours
 nearest folder that does, and the folder as well when the file is to be
 removed. The refusal, `pattern_builder_theme_not_writable`, names the place.
 
+**WordPress can write files at all.** Every write goes through
+`WP_Filesystem()`, and on a host where WordPress picks a method other than the
+direct one and has no connection details for it, that fails however the
+folders are owned. The guard sets the filesystem up and answers
+`pattern_builder_filesystem_unavailable` when it can't.
+
 `safe_file_write()`, `safe_file_delete()` and `safe_file_move()` are the only
 functions that touch a theme file or make a theme folder, and each asks the
-guard itself, so no caller can go around it. A path in neither theme (a temporary file, the uploads
-folder) isn't the guard's business and passes. An operation of several steps
+guard itself, so no caller can go around it. A path in neither theme (a
+temporary file, the uploads folder) isn't the guard's business and passes. An operation of several steps
 also asks before its first, so it can't stop half-way for a reason that was
 knowable at the start: a save before it imports the pattern's images, a
 conversion before it writes the file or creates the post, a plugin copy before
 the first of its files, a new category before either of its two files, a font before it fetches a face, a template before a
 customization is folded, a cloud install into the theme before anything is
 downloaded. A cloud install as a *user* pattern still lands where the theme
-can't be written; a style variation it carries is reported as refused.
+can't be written; a style variation it carries is reported as refused. An
+image a save could not bring into the theme because the guard refused it
+refuses the save, where one that could not be fetched is left pointing where it
+was.
 
 The same answer reaches a person before they do the work.
 `theme_write_status()` is printed into `patternBuilderSettings` as
 `themeWrite`. It asks about the `patterns` folder, or the nearest folder above
 it when the theme has none yet, since that is all a pattern save needs: a
 theme whose own folder belongs to the deploy can still keep a `patterns` folder
-that is written to. The browse page shows it as a notice, and the editor shows it
-across the top of a theme pattern and locks Save (`ThemeWriteNotice`), as it
-does for a pattern file that is a program. When a save is refused anyway,
+that is written to. When patterns can be saved and something else can't, its
+`note` names what: `theme.json`, or the folder a template, part, style, font or
+image would go into. The browse page shows the refusal or the note as a notice,
+and the editor shows the refusal across the top of a theme pattern and locks
+Save (`ThemeWriteNotice`), as it does for a pattern file that is a program. When a save is refused anyway,
 `PatternSaveMonitor` puts the server's message in place of the editor's own
 notice, which since WordPress 7.2 says only that updating failed and to try
 again. It does that for a refusal only: this plugin's own, or another 4xx that
@@ -841,12 +944,25 @@ pattern on disk is its title goes through `update_theme_pattern()` with
 byte of the file alone. A whole write would do more than rename: it re-renders
 the file, so it would flatten localized strings unless asked to localize, and
 import the images the pattern points at. It is also why a file that is a
-program can be renamed though it can't be saved, since the one line changed is
-inside the header comment and `header_value()` keeps the title there. A user
-pattern is renamed through core's route, which leaves its slug alone. An
-update that changes anything else is a whole write as before, and one that
-sends a different `name` still moves the file, as the Metadata panel offers,
-and repoints nothing.
+program can be renamed though it can't be saved.
+
+What keeps the title inside the header is a comparison of the file before and
+after, token by token (`token_get_all()`): the two must be the same program
+but for the text of one block comment, which must still be a closed block
+comment. `header_value()` alone would not do. `get_file_data()`, and so the
+rename, reads `Title:` from a `//` or `#` line as readily as from a docblock,
+and on such a line `?>` ends the PHP and whatever follows it is the file's
+output or its code; and a title sharing a line with the comment's closing would
+take the closing with it. Either way the comparison fails, the rename falls to
+the whole write, and that writes the header afresh or refuses the file as a
+program.
+
+A user pattern is renamed through core's route, which leaves its slug alone. An
+update that changes anything else is a whole write as before. One that sends a
+different `name` still moves the file, as the Metadata panel offers, and
+repoints nothing; it is asked for first (`guard_slug_change()`), because the
+old file has to be one that can be deleted and must not be a program, of which
+the new file would hold one run's output while the code was deleted.
 
 ## Names
 
@@ -1155,15 +1271,33 @@ post content and the active theme's pattern files, *while the mirror rows still
 exist as the ID→slug map*, then deletes the rows and the old capabilities.
 
 The mirror rows are the only record of what each reference should become, so
-the upgrade asks the guard ([above](#writing-to-the-theme)) about every file of
-the active theme's it would rewrite before it changes anything. If one can't be
-written it does nothing: the report carries `blocked`, the stored version stays
-where it was, a notice says so on every admin screen, and the upgrade finishes
-by itself on the first admin request after the files can be written. A parent
-theme's file is never rewritten. Each is recorded in the report's `left_files`
-with the references it holds and the slug each becomes, and named that way in
-a notice that stays until someone follows its dismiss link, so the parent can
-be corrected at its source.
+they go last, and only once every file of the active theme's that holds one has
+been written. The upgrade asks the guard ([above](#writing-to-the-theme)) about
+each such file, writes them, and holds itself back if the guard refuses one or
+a write fails after all: the report carries `blocked`, the reason, and
+`blocked_files`, each file with its references and the slug each becomes; the
+mirror rows and the stored version stay; and a notice says so on every admin
+screen, with those changes spelled out so the theme can be corrected where it
+is edited and deployed. Post content is rewritten either way, since a row needs
+no file and rewriting one twice changes nothing. A held upgrade tries again
+when an administrator opens an admin screen, no more often than every five
+minutes and never on an AJAX, cron or REST request, and stores its report again
+only when it differs.
+
+A parent theme's file is never rewritten. Each is recorded in the report's
+`left_files` with the references it holds and the slug each becomes, and named
+that way in a notice that stays until someone follows its dismiss link, so the
+parent can be corrected at its source. One whose pattern the active theme has
+its own file for is left out, since that file is the one in use.
+
+On multisite the theme's files are shared and the mirror rows are not: each
+site has its own, with its own IDs. Each site's upgrade applies its own map to
+the shared files, so a reference one site's 1.x wrote into a file is rewritten
+correctly by that site's upgrade, and wrongly if another site upgrades first
+and happens to have a mirror row of the same ID. Nothing in a file says which
+site wrote a reference, so the upgrade can't tell. A network where more than
+one site edited the same theme under 1.x should upgrade from the site that
+edited it first, or check the theme's pattern files afterwards.
 
 A site already on 2.x runs one step per version instead, keyed on
 `PATTERN_BUILDER_VERSION`. The step for 2.4 declares in the theme the collection
@@ -1188,6 +1322,7 @@ repeated: the plugin goes on registering those categories, as it did before.
 | `Pattern_Builder_Functions_File` | The one line in the theme's `functions.php` that loads that file, and where it may go. |
 | `Pattern_Builder_Admin` | Appearance → Pattern Builder: the browse grid and the edit-mode boot. |
 | `Pattern_Builder_Editor` | Enqueues the management bundle on block-editor screens. |
+| `Pattern_Builder_Site_Editor` | WordPress 7.2's entity actions and fields for the Site Editor's Patterns list, and the script modules behind them. See [above](#the-site-editors-patterns-list). |
 | `Pattern_Builder_Preview` | Whole-page renders, the lab-theme swap, and the grid's tiles. |
 | `Pattern_Builder_Assets` / `Pattern_Builder_Fonts` | The images and typefaces a pattern can point at. |
 | `Pattern_Builder_Theme_Json` | One load/save/edit door over the two places a theme.json-shaped config lives. |
@@ -1207,7 +1342,7 @@ Cloud classes and abilities have their own documents.
 
 ### JavaScript (`src/`)
 
-Three webpack bundles:
+Three classic webpack bundles:
 
 - **`PatternBuilder_EditorTools`** — every block-editor screen: the sidebar,
   the document panels for `pb_pattern` and `wp_block` (Source with conversion,
@@ -1220,11 +1355,31 @@ Three webpack bundles:
   post.php and rewrites the address bar; a string id would 404 there), and a
   `MainDashboardButton` fill whose Back button returns to the `back` URL.
 
-Supporting modules: `src/admin/` (App, PatternBrowser, editor-boot),
+One script module, built by the second of the two configurations
+`webpack.config.js` exports (`--experimental-modules` is what makes there be
+two):
+
+- **`site-editor/pattern-actions`** — registered as
+  `@pattern-builder/pattern-actions`: the JavaScript half of the actions on the
+  Site Editor's Patterns list. See [above](#the-site-editors-patterns-list).
+
+A module entry is a line in that configuration's `entry` and a line in
+`Pattern_Builder_Site_Editor::MODULES`. The module configuration waits for the
+classic one, because the classic build empties the build directory before it emits and
+would otherwise take the modules with it. It swaps the stock dependency
+extraction for `scripts/script-module-externals-plugin.js`, since
+`@wordpress/scripts` has no way to give a module a classic WordPress package;
+the asset file it writes has the shape of core's own module asset
+files — classic handles under `dependencies`, script modules under
+`module_dependencies`, and a `version`.
+
+Supporting modules: `src/site-editor/` (`pattern-item`, `settings`), `src/admin/` (App, PatternBrowser, editor-boot),
 `src/cloud/` (see [`cloud.md`](cloud.md)), `src/components/`, `src/objects/`,
 `src/utils/` (`tileKey`, `patternTree`, `blockValidity`, `patternExport`,
 `telemetry`, `bindings`, `patternConversion`, `repointBlocks`,
-`patternDeletion`, `themeCategories`), and
+`patternDeletion`, `themeCategories`, and `patternEditorUrl`, which is apart from
+`patternNavigation` so a script module can build an address without the data
+stores), and
 `src/runtime/` (vendored; keep identical to the companion's `src/`).
 
 State comes from the core data stores (`core`, `core/editor`,

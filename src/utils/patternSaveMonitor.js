@@ -19,6 +19,18 @@ import {
 const SAVE_NOTICE = 'editor-save';
 
 /**
+ * The refusals of this plugin's that a save can end in and whose codes do not say whose
+ * they are.
+ */
+const OWN_CODES = [
+	'pattern_has_custom_php',
+	'pattern_file_has_custom_php',
+	'filesystem_init_failed',
+	'file_write_failed',
+	'directory_creation_failed',
+];
+
+/**
  * What to put in place of the editor's notice for a failed save.
  *
  * The editor says only that updating failed and to try again, with the server's reason
@@ -39,9 +51,7 @@ export function saveFailureMessage( notice, error ) {
 	const code = String( error.code ?? '' );
 	const status = Number( error.data?.status ?? 0 );
 	const isOurs =
-		code.startsWith( 'pattern_builder_' ) ||
-		code === 'pattern_has_custom_php' ||
-		code === 'pattern_file_has_custom_php';
+		code.startsWith( 'pattern_builder_' ) || OWN_CODES.includes( code );
 	const isPlainRefusal =
 		status >= 400 &&
 		status < 500 &&

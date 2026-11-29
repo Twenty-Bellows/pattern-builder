@@ -899,14 +899,17 @@ class Pattern_Builder_Cloud_Porter {
 	 * @return array|WP_Error
 	 */
 	private function import_as_user_pattern( $title, $slug, $description, $categories, $synced, $content, $origin = '', $cloud = '', $labels = array() ) {
+		// wp_insert_post() takes slashed data, and block attributes are full of backslashes.
 		$post_id = wp_insert_post(
-			array(
-				'post_title'   => $title,
-				'post_name'    => $slug,
-				'post_content' => wp_slash( $content ),
-				'post_excerpt' => $description,
-				'post_type'    => 'wp_block',
-				'post_status'  => 'publish',
+			wp_slash(
+				array(
+					'post_title'   => $title,
+					'post_name'    => $slug,
+					'post_content' => $content,
+					'post_excerpt' => $description,
+					'post_type'    => 'wp_block',
+					'post_status'  => 'publish',
+				)
 			),
 			true
 		);
@@ -960,7 +963,7 @@ class Pattern_Builder_Cloud_Porter {
 			return (int) $existing->term_id;
 		}
 
-		$created = wp_insert_term( $name, 'wp_pattern_category', array( 'slug' => sanitize_title( $category ) ) );
+		$created = wp_insert_term( wp_slash( $name ), 'wp_pattern_category', array( 'slug' => sanitize_title( $category ) ) );
 		return is_wp_error( $created ) ? 0 : (int) $created['term_id'];
 	}
 

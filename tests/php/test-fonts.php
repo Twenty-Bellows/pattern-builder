@@ -349,6 +349,8 @@ class Test_Fonts extends WP_UnitTestCase {
 	 * this site's uploads rather than from Google.
 	 */
 	public function test_installing_into_global_styles_writes_the_user_preset() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$result = Pattern_Builder_Fonts::install( 'Testerly', array( '400' ), array( 'normal' ), 'user' );
 
 		$this->assertNotWPError( $result );

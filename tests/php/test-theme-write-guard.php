@@ -19,6 +19,27 @@ use TwentyBellows\PatternBuilder\Pattern_Builder_Template_Store;
 use TwentyBellows\PatternBuilder\Pattern_Builder_Theme_Json;
 use TwentyBellows\PatternBuilder\Pattern_File_Store;
 
+require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
+require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
+
+/**
+ * A filesystem that connects and then fails every write, as one does when the disk is full
+ * or the file is locked: nothing a check beforehand can see.
+ */
+class WP_Filesystem_pb_failing_writes extends WP_Filesystem_Direct { // phpcs:ignore PEAR.NamingConventions.ValidClassName.Invalid, Generic.Files.OneObjectStructurePerFile.MultipleFound -- The name WP_Filesystem() builds from the method.
+	/**
+	 * A write that fails.
+	 *
+	 * @param string    $file File.
+	 * @param string    $contents Contents.
+	 * @param int|false $mode Mode.
+	 * @return bool
+	 */
+	public function put_contents( $file, $contents, $mode = false ) {
+		return false;
+	}
+}
+
 class Test_Theme_Write_Guard extends Pattern_Test_Case {
 
 	const DISALLOWED = 'pattern_builder_file_mods_disallowed';
@@ -77,10 +98,28 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 
 		mkdir( $this->child . '/patterns' );
 		mkdir( $this->parent . '/patterns' );
+
+		// Whoever the suite runs as: WordPress picks another method for a user who does not
+		// own its files, which is a refusal of its own and has its own test.
+		add_filter( 'filesystem_method', array( $this, 'direct' ) );
+		unset( $GLOBALS['wp_filesystem'] );
+	}
+
+	/**
+	 * The `filesystem_method` filter.
+	 *
+	 * @return string
+	 */
+	public function direct() {
+		return 'direct';
 	}
 
 	public function tear_down() {
 		remove_filter( 'file_mod_allowed', array( $this, 'disallow' ), 10 );
+		remove_filter( 'filesystem_method', array( $this, 'direct' ) );
+		remove_filter( 'wp_redirect', '__return_false' );
+		unset( $GLOBALS['wp_filesystem'] );
+		delete_transient( Pattern_Builder_Migration::RETRY_TRANSIENT );
 		foreach ( $this->pointed as $hook => $callback ) {
 			remove_filter( $hook, $callback, 99 );
 		}
@@ -395,6 +434,7 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 				'allowed' => true,
 				'code'    => '',
 				'message' => '',
+				'note'    => '',
 			),
 			Security::theme_write_status()
 		);
@@ -627,27 +667,135 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 
 		$report = get_option( Pattern_Builder_Migration::REPORT_OPTION );
 		$this->assertStringContainsString( 'does not allow file changes', $report['blocked'] );
+		$this->assertSame( array( 'pb-template-test/patterns/page.php' => array( $mirror => 'pb-template-test/hero' ) ), $report['blocked_files'] );
 		$this->assertSame( '1.4.0', get_option( Pattern_Builder_Migration::VERSION_OPTION ) );
-		$this->assertNotNull( get_post( $mirror ) );
+		$this->assertNotNull( get_post( $mirror ), 'the record of what each reference becomes is kept' );
 		$this->assertSame( $before, file_get_contents( $child ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-		$this->assertSame( $reference, get_post( $page )->post_content );
+		$this->assertSame( '<!-- wp:pattern {"slug":"pb-template-test/hero"} /-->', get_post( $page )->post_content, 'a row needs no file written' );
 
-		// Said on every screen for as long as it holds.
+		// Said on every screen for as long as it holds, with what to change by hand.
 		foreach ( array( 1, 2 ) as $unused ) {
 			$notice = get_echo( array( $migration, 'render_report_notice' ) );
-			$this->assertStringContainsString( 'has not been done yet', $notice );
+			$this->assertStringContainsString( 'is not finished', $notice );
 			$this->assertStringContainsString( 'does not allow file changes', $notice );
+			$this->assertStringContainsString( 'pb-template-test/patterns/page.php', $notice );
+			$this->assertStringContainsString( esc_html( 'wp:block {"ref":' . $mirror . '} becomes wp:pattern {"slug":"pb-template-test/hero"}' ), $notice );
 		}
 
-		// And finished the next time it can be.
+		// Not tried again within minutes, whatever has changed, and nothing is stored again.
 		remove_filter( 'file_mod_allowed', array( $this, 'disallow' ), 10 );
+		$migration->maybe_migrate();
+		$this->assertSame( '1.4.0', get_option( Pattern_Builder_Migration::VERSION_OPTION ) );
+		$this->assertSame( $report, get_option( Pattern_Builder_Migration::REPORT_OPTION ) );
+
+		// Nor by the heartbeat, once it is due.
+		delete_transient( Pattern_Builder_Migration::RETRY_TRANSIENT );
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		$migration->maybe_migrate();
+		remove_filter( 'wp_doing_ajax', '__return_true' );
+		$this->assertSame( '1.4.0', get_option( Pattern_Builder_Migration::VERSION_OPTION ) );
+
+		// And finished by the next screen an administrator opens.
 		$migration->maybe_migrate();
 
 		$this->assertSame( PATTERN_BUILDER_VERSION, get_option( Pattern_Builder_Migration::VERSION_OPTION ) );
 		$this->assertNull( get_post( $mirror ) );
 		$this->assertStringContainsString( '<!-- wp:pattern {"slug":"pb-template-test/hero"} /-->', file_get_contents( $child ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-		$this->assertSame( '<!-- wp:pattern {"slug":"pb-template-test/hero"} /-->', get_post( $page )->post_content );
-		$this->assertStringNotContainsString( 'has not been done yet', get_echo( array( $migration, 'render_report_notice' ) ) );
+		$this->assertStringNotContainsString( 'is not finished', get_echo( array( $migration, 'render_report_notice' ) ) );
+	}
+
+	/**
+	 * A write can fail where the guard saw nothing wrong. The mirror posts stay until every
+	 * file has been written, and the upgrade does not call itself done.
+	 */
+	public function test_the_migration_keeps_the_mirrors_when_a_file_could_not_be_written_after_all() {
+		$mirror    = self::factory()->post->create(
+			array(
+				'post_type' => 'tbell_pattern_block',
+				'post_name' => 'pb-template-test-x-x-hero',
+			)
+		);
+		$reference = '<!-- wp:block {"ref":' . $mirror . '} /-->';
+		$child     = $this->pattern_file( $this->child, 'page.php', 'pb-template-test/page', $reference );
+		update_option( Pattern_Builder_Migration::VERSION_OPTION, '1.4.0' );
+		$migration = new Pattern_Builder_Migration();
+
+		remove_filter( 'filesystem_method', array( $this, 'direct' ) );
+		$failing = static function () {
+			return 'pb_failing_writes';
+		};
+		add_filter( 'filesystem_method', $failing );
+		unset( $GLOBALS['wp_filesystem'] );
+
+		$migration->maybe_migrate();
+
+		remove_filter( 'filesystem_method', $failing );
+
+		$report = get_option( Pattern_Builder_Migration::REPORT_OPTION );
+		$this->assertNotEmpty( $report['blocked'] );
+		$this->assertSame( array(), $report['rewritten_files'] );
+		$this->assertSame( 0, $report['deleted_mirrors'] );
+		$this->assertSame( array( 'pb-template-test/patterns/page.php' => array( $mirror => 'pb-template-test/hero' ) ), $report['blocked_files'] );
+		$this->assertNotNull( get_post( $mirror ) );
+		$this->assertSame( '1.4.0', get_option( Pattern_Builder_Migration::VERSION_OPTION ) );
+		$this->assertStringContainsString( $reference, file_get_contents( $child ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$this->assertStringContainsString( 'is not finished', get_echo( array( $migration, 'render_report_notice' ) ) );
+	}
+
+	/**
+	 * Where WordPress would need connection details to write a file and has none, every
+	 * write fails however the folders are owned, so the guard and the status say so first.
+	 */
+	public function test_a_host_wordpress_cannot_write_files_on_is_refused_up_front() {
+		remove_filter( 'filesystem_method', array( $this, 'direct' ) );
+		$ftp = static function () {
+			return 'ftpext';
+		};
+		add_filter( 'filesystem_method', $ftp );
+		unset( $GLOBALS['wp_filesystem'] );
+		$before = $this->snapshot( $this->child );
+
+		$guard  = Security::guard_theme_write( $this->child . '/patterns/new.php' );
+		$status = Security::theme_write_status();
+		$saved  = $this->store->update_theme_pattern(
+			new Abstract_Pattern(
+				array(
+					'title'   => 'New',
+					'name'    => 'pb-template-test/new',
+					'content' => '<!-- wp:paragraph --><p>New</p><!-- /wp:paragraph -->',
+				)
+			)
+		);
+		remove_filter( 'filesystem_method', $ftp );
+
+		$this->assertRefused( 'pattern_builder_filesystem_unavailable', $guard );
+		$this->assertSame( 403, $guard->get_error_data()['status'] );
+		$this->assertTrue( Security::is_guard_error( $guard ) );
+		$this->assertFalse( $status['allowed'] );
+		$this->assertSame( 'pattern_builder_filesystem_unavailable', $status['code'] );
+		$this->assertRefused( 'pattern_builder_filesystem_unavailable', $saved );
+		$this->assertSame( $before, $this->snapshot( $this->child ) );
+	}
+
+	/**
+	 * A parent's file the active theme has its own pattern for is not the one in use, so it
+	 * is not something to fix.
+	 */
+	public function test_a_parent_file_the_active_theme_overrides_is_not_left_to_be_fixed() {
+		$mirror    = self::factory()->post->create(
+			array(
+				'post_type' => 'tbell_pattern_block',
+				'post_name' => 'pb-template-test-x-x-hero',
+			)
+		);
+		$reference = '<!-- wp:block {"ref":' . $mirror . '} /-->';
+		$this->pattern_file( $this->parent, 'landing.php', 'pb-template-parent/landing', $reference );
+		$this->pattern_file( $this->parent, 'other.php', 'pb-template-parent/other', $reference );
+		$this->pattern_file( $this->child, 'landing.php', 'pb-template-parent/landing', '<!-- wp:paragraph --><p>The child’s</p><!-- /wp:paragraph -->' );
+
+		$report = ( new Pattern_Builder_Migration() )->migrate();
+
+		$this->assertSame( array( 'pb-template-parent/patterns/other.php' ), array_keys( $report['left_files'] ) );
 	}
 
 	public function test_the_migration_reports_the_files_it_could_not_rewrite() {
@@ -683,6 +831,9 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 			$this->assertStringContainsString( Pattern_Builder_Migration::DISMISS_ARG, $notice );
 		}
 
+		$this->assertStringContainsString( esc_url( admin_url( 'index.php?' . Pattern_Builder_Migration::DISMISS_ARG . '=1' ) ), $notice );
+
+		add_filter( 'wp_redirect', '__return_false' );
 		$_GET[ Pattern_Builder_Migration::DISMISS_ARG ] = '1';
 		$_REQUEST['_wpnonce']                           = wp_create_nonce( Pattern_Builder_Migration::DISMISS_ARG );
 		$migration->maybe_dismiss_left_files();
@@ -1139,22 +1290,227 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 	}
 
 	/**
-	 * The controller renames by writing the new name and deleting the old. The old is the
-	 * parent's, which stays.
+	 * A new slug is the new name written and the old file deleted. The old file is the
+	 * parent's, which cannot go, so the change is refused before anything is written rather
+	 * than leaving two patterns behind a success.
 	 */
-	public function test_giving_a_parent_themes_pattern_a_new_name_leaves_the_parents_beside_it() {
+	public function test_a_parent_themes_pattern_is_not_given_a_new_slug() {
 		$this->pattern_file( $this->parent, 'hero.php', 'pb-template-parent/hero' );
 		$parent = $this->snapshot( $this->parent );
+		$child  = $this->snapshot( $this->child );
 
 		$response = $this->dispatch( 'PUT', '/pattern-builder/v1/patterns/pb-template-parent/hero', array( 'name' => 'pb-template-test/renamed' ) );
 
-		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 403, $response->get_status() );
+		$this->assertSame( self::PARENTS, $response->get_data()['code'] );
 		$this->assertSame( $parent, $this->snapshot( $this->parent ) );
+		$this->assertSame( $child, $this->snapshot( $this->child ) );
+	}
+
+	/**
+	 * What would be written under the new name is one run's output, and what would be
+	 * deleted is the program.
+	 */
+	public function test_a_pattern_file_that_is_a_program_is_not_given_a_new_slug() {
+		$path   = $this->pattern_file( $this->child, 'hero.php', 'pb-template-test/hero', '<p><?php echo esc_html( get_bloginfo( \'name\' ) ); ?></p>' );
+		$before = $this->snapshot( $this->child );
+
+		$response = $this->dispatch( 'PUT', '/pattern-builder/v1/patterns/pb-template-test/hero', array( 'name' => 'pb-template-test/renamed' ) );
+
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'pattern_file_has_custom_php', $response->get_data()['code'] );
+		$this->assertSame( $before, $this->snapshot( $this->child ) );
+		$this->assertFileExists( $path );
+	}
+
+	public function test_a_pattern_of_the_active_themes_is_given_a_new_slug() {
+		$path = $this->pattern_file( $this->child, 'hero.php', 'pb-template-test/hero' );
+
+		$response = $this->dispatch( 'PUT', '/pattern-builder/v1/patterns/pb-template-test/hero', array( 'name' => 'pb-template-test/renamed' ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertFileDoesNotExist( $path );
 		$this->assertFileExists( $this->child . '/patterns/renamed.php' );
-		$this->assertEqualsCanonicalizing(
-			array( 'pb-template-parent/hero', 'pb-template-test/renamed' ),
-			wp_list_pluck( $this->store->get_theme_patterns(), 'name' )
+	}
+
+	/**
+	 * Renaming a parent's pattern copies its file as text, and a program is not copied: it
+	 * is refused as any other edit of one is.
+	 */
+	public function test_retitling_a_parent_themes_program_is_refused() {
+		$this->pattern_file( $this->parent, 'hero.php', 'pb-template-parent/hero', '<p><?php echo esc_html( get_bloginfo( \'name\' ) ); ?></p>' );
+		$parent = $this->snapshot( $this->parent );
+		$child  = $this->snapshot( $this->child );
+
+		$response = $this->dispatch( 'PUT', '/pattern-builder/v1/patterns/pb-template-parent/hero', array( 'title' => 'Renamed Hero' ) );
+
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'pattern_file_has_custom_php', $response->get_data()['code'] );
+		$this->assertSame( $parent, $this->snapshot( $this->parent ) );
+		$this->assertSame( $child, $this->snapshot( $this->child ) );
+	}
+
+	// ---- A rename stays inside the comment it is written into. ----
+
+	/**
+	 * A file's tokens without its comments: everything in it that is not a comment's text.
+	 *
+	 * @param string $source PHP source.
+	 * @return array
+	 */
+	private function code_of( $source ) {
+		$code = array();
+
+		foreach ( token_get_all( $source ) as $token ) {
+			if ( ! is_array( $token ) ) {
+				$code[] = $token;
+			} elseif ( ! in_array( $token[0], array( T_COMMENT, T_DOC_COMMENT, T_WHITESPACE ), true ) ) {
+				$code[] = array( token_name( $token[0] ), $token[1] );
+			}
+		}
+
+		return $code;
+	}
+
+	/**
+	 * Headers and titles that would let a title out of its comment.
+	 *
+	 * @return array[] header, title.
+	 */
+	public function data_titles_that_would_leave_their_comment() {
+		$long    = 'A hero section with a big image and a call to action button below it all';
+		$payload = "X ?><?php file_put_contents( __DIR__ . '/pwned.txt', 'x' ); ?>";
+
+		return array(
+			'a line comment header'        => array( "<?php\n// Slug: pb-template-test/hero\n// Description: $long\n// Title: Hero\n?>\n", $payload ),
+			'a hash comment header'        => array( "<?php\n# Slug: pb-template-test/hero\n# Description: $long\n# Title: Hero\n?>\n", $payload ),
+			'a line comment, plain title'  => array( "<?php\n// Slug: pb-template-test/hero\n// Title: Hero\n?>\n", 'Renamed' ),
+			'the title on a closing line'  => array( "<?php\n/**\n * Slug: pb-template-test/hero\n * Title: Hero */\n?>\n", 'Renamed' ),
+			'a docblock, closing PHP'      => array( "<?php\n/**\n * Title: Hero\n * Slug: pb-template-test/hero\n */\n?>\n", $payload ),
+			'a docblock, closing comment'  => array( "<?php\n/**\n * Title: Hero\n * Slug: pb-template-test/hero\n */\n?>\n", "X */ file_put_contents( __DIR__ . '/pwned.txt', 'x' ); /*" ),
+			'a docblock, opening PHP'      => array( "<?php\n/**\n * Title: Hero\n * Slug: pb-template-test/hero\n */\n?>\n", "X <?php file_put_contents( __DIR__ . '/pwned.txt', 'x' );" ),
+			'a block comment, closing PHP' => array( "<?php\n/*\n * Title: Hero\n * Slug: pb-template-test/hero\n */\n?>\n", $payload ),
 		);
+	}
+
+	/**
+	 * Whatever the header and whatever the title, the file afterwards is a file that parses,
+	 * runs no code a title carried, and lists.
+	 *
+	 * @dataProvider data_titles_that_would_leave_their_comment
+	 *
+	 * @param string $header The file's header.
+	 * @param string $title The title sent.
+	 */
+	public function test_a_title_never_leaves_its_comment( $header, $title ) {
+		$path = $this->child . '/patterns/hero.php';
+		file_put_contents( $path, $header . "<!-- wp:paragraph -->\n<p>Hi</p>\n<!-- /wp:paragraph -->\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		$this->store->flush_pattern_caches();
+
+		$original = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$response = $this->dispatch( 'PUT', '/pattern-builder/v1/patterns/pb-template-test/hero', array( 'title' => $title ) );
+		$written  = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+
+		$this->assertSame( $this->code_of( $original ), $this->code_of( $written ), $written );
+		$this->assertNotEmpty( token_get_all( $written, TOKEN_PARSE ), $written );
+		$listed = $this->store->find_theme_pattern( 'pb-template-test/hero' );
+		$this->assertNotNull( $listed );
+		$this->assertFileDoesNotExist( $this->child . '/patterns/pwned.txt' );
+
+		if ( 200 === $response->get_status() ) {
+			$this->assertSame( $listed->title, $response->get_data()['title']['raw'] );
+			$this->assertStringContainsString( '<p>Hi</p>', $listed->content );
+		}
+	}
+
+	public function test_a_rename_in_a_docblock_changes_that_one_line() {
+		$path   = $this->pattern_file( $this->child, 'hero.php', 'pb-template-test/hero', '<p><?php echo esc_html__( \'Hello\', \'pb-template-test\' ); ?></p>' );
+		$before = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+
+		$response = $this->dispatch( 'PUT', '/pattern-builder/v1/patterns/pb-template-test/hero', array( 'title' => 'Renamed Hero' ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( str_replace( ' * Title: Hero', ' * Title: Renamed Hero', $before ), file_get_contents( $path ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+	}
+
+	// ---- What else the theme takes, and says. ----
+
+	public function test_a_parent_whose_patterns_folder_is_a_link_elsewhere_is_still_the_parents() {
+		$root = $this->scratch_directory();
+		mkdir( $root . '/shared' );
+		rmdir( $this->parent . '/patterns' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+		symlink( $root . '/shared', $this->parent . '/patterns' );
+		$path = $this->pattern_file( $this->parent, 'hero.php', 'pb-template-parent/hero' );
+
+		$this->assertSame( 'parent', Security::theme_of( $path ) );
+		$this->assertRefused( self::PARENTS, $this->store->delete_theme_pattern( $this->store->find_theme_pattern( 'pb-template-parent/hero' ) ) );
+		$this->assertFileExists( $root . '/shared/hero.php' );
+
+		$mirror = self::factory()->post->create(
+			array(
+				'post_type' => 'tbell_pattern_block',
+				'post_name' => 'pb-template-test-x-x-thing',
+			)
+		);
+		$this->pattern_file( $this->parent, 'landing.php', 'pb-template-parent/landing', '<!-- wp:block {"ref":' . $mirror . '} /-->' );
+		$before = file_get_contents( $root . '/shared/landing.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$report = ( new Pattern_Builder_Migration() )->migrate();
+
+		$this->assertSame( array( 'pb-template-parent/patterns/landing.php' ), array_keys( $report['left_files'] ) );
+		$this->assertSame( $before, file_get_contents( $root . '/shared/landing.php' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+
+		unlink( $this->parent . '/patterns' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+		mkdir( $this->parent . '/patterns' );
+	}
+
+	/**
+	 * Patterns can be saved and something else cannot: the status says which, rather than
+	 * only that all is well.
+	 */
+	public function test_the_status_notes_what_else_cannot_be_written() {
+		file_put_contents( $this->child . '/assets', 'not a folder' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+
+		$status = Security::theme_write_status();
+
+		$this->assertTrue( $status['allowed'] );
+		$this->assertStringContainsString( 'cannot write to assets in the active theme', $status['note'] );
+	}
+
+	/**
+	 * An image the theme would not take is the theme refusing the save, not an image
+	 * quietly left pointing at the media library.
+	 */
+	public function test_a_save_whose_image_the_theme_refuses_is_refused() {
+		file_put_contents( $this->child . '/assets', 'not a folder' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		$serve = static function ( $preempt, $args ) {
+			file_put_contents( $args['filename'], 'image bytes' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+
+			return array(
+				'headers'  => array(),
+				'body'     => '',
+				'response' => array(
+					'code'    => 200,
+					'message' => 'OK',
+				),
+				'cookies'  => array(),
+				'filename' => $args['filename'],
+			);
+		};
+		add_filter( 'pre_http_request', $serve, 10, 2 );
+
+		$result = $this->store->update_theme_pattern(
+			new Abstract_Pattern(
+				array(
+					'title'   => 'Pictured',
+					'name'    => 'pb-template-test/pictured',
+					'content' => '<!-- wp:image --><figure class="wp-block-image"><img src="' . home_url( '/wp-content/uploads/photo.png' ) . '" alt=""/></figure><!-- /wp:image -->',
+				)
+			)
+		);
+		remove_filter( 'pre_http_request', $serve, 10 );
+
+		$this->assertRefused( self::UNWRITABLE, $result );
+		$this->assertFileDoesNotExist( $this->child . '/patterns/pictured.php' );
 	}
 
 	public function test_duplicating_a_parent_themes_pattern_writes_the_copy_into_the_active_theme() {

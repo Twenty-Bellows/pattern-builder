@@ -440,6 +440,16 @@ async function loadFromSite( site ) {
 	let body;
 	try {
 		const response = await fetch( list );
+		if ( response.status === 404 ) {
+			// The route is registered with the abilities, so a site without them has
+			// neither, and no get-editor-scripts answer to save either.
+			console.error(
+				`${ site } does not list its editor scripts: that takes Pattern Builder on WordPress 6.9 or later.\n\n` +
+					'Point at a WordPress install instead:\n' +
+					'  validate-pattern.mjs --wp /path/to/wordpress <file...>'
+			);
+			process.exit( 2 );
+		}
 		if ( ! response.ok ) {
 			throw new Error( `${ list } → HTTP ${ response.status }` );
 		}

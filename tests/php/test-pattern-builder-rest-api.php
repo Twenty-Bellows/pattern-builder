@@ -85,6 +85,24 @@ class Pattern_Builder_REST_API_Test extends WP_UnitTestCase {
 		return null;
 	}
 
+	/**
+	 * A theme pattern is a file, with no row to autosave into. The editor asks for a post
+	 * type's autosaves when the type supports them, and supporting the editor implies it.
+	 */
+	public function test_the_file_backed_type_offers_no_autosaves() {
+		$this->assertFalse( post_type_supports( 'pb_pattern', 'autosave' ) );
+
+		$request = new WP_REST_Request( 'GET', '/wp/v2/types/pb_pattern' );
+		$request->set_param( 'context', 'edit' );
+		$type = rest_do_request( $request );
+		$this->assertSame( 200, $type->get_status() );
+		$this->assertArrayNotHasKey( 'autosave', $type->get_data()['supports'] );
+
+		foreach ( array_keys( rest_get_server()->get_routes( 'pattern-builder/v1' ) ) as $route ) {
+			$this->assertStringNotContainsString( 'autosaves', $route );
+		}
+	}
+
 	public function test_list_returns_synced_theme_pattern() {
 		$this->copy_test_pattern( 'theme_synced_pattern.php' );
 

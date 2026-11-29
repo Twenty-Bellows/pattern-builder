@@ -54,6 +54,28 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * The slugs of the theme's patterns, read from the file headers alone: no pattern file is
+	 * run, so it costs a list what `get_theme_patterns()` costs a render.
+	 *
+	 * @return string[] Slugs, in the order `get_theme_patterns()` lists them.
+	 */
+	public function get_theme_pattern_slugs() {
+		$slugs = array();
+
+		foreach ( $this->get_pattern_directories() as $directory ) {
+			foreach ( $this->pattern_files_in( $directory ) as $pattern_file ) {
+				$slug = get_file_data( $pattern_file, array( 'slug' => 'Slug' ) )['slug'];
+
+				if ( '' !== $slug ) {
+					$slugs[ $slug ] = $slug;
+				}
+			}
+		}
+
+		return array_values( $slugs );
+	}
+
+	/**
 	 * Every pattern file under a directory, however deep.
 	 *
 	 * @param string $directory Directory to scan.
@@ -644,6 +666,12 @@ class Pattern_File_Store {
 			return null;
 		}
 
+		// A parent theme's program is not copied into the active theme: it falls to the whole
+		// write, which refuses it as it refuses any other edit of one.
+		if ( 'parent' === Pattern_Builder_Security::theme_of( $path ) && Abstract_Pattern::file_has_custom_php( $path ) ) {
+			return null;
+		}
+
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file, read as text.
 		$source = (string) file_get_contents( $path );
 		$title  = self::header_value( $pattern->title );
@@ -662,8 +690,7 @@ class Pattern_File_Store {
 			return null;
 		}
 
-		// A title cannot leave the comment it is written into; this is the check that it did not.
-		if ( Abstract_Pattern::find_custom_php( $retitled ) !== Abstract_Pattern::find_custom_php( $source ) ) {
+		if ( ! self::differs_in_one_block_comment( $source, $retitled ) ) {
 			return null;
 		}
 
@@ -678,6 +705,76 @@ class Pattern_File_Store {
 		$this->flush_pattern_caches();
 
 		return Abstract_Pattern::from_file( $path );
+	}
+
+	/**
+	 * Whether two versions of a file are the same program but for the text of one block
+	 * comment, which is a comment still. This is what keeps a title inside the comment it is
+	 * written into: on a `//` or `#` line a `?>` ends the PHP, and a title that swallowed a
+	 * comment's closing would leave it open, and neither passes.
+	 *
+	 * @param string $before The file as it was.
+	 * @param string $after The file as it would be written.
+	 * @return bool
+	 */
+	private static function differs_in_one_block_comment( $before, $after ) {
+		$was   = token_get_all( $before );
+		$is    = token_get_all( $after );
+		$count = count( $was );
+
+		if ( count( $is ) !== $count ) {
+			return false;
+		}
+
+		$changed = 0;
+
+		for ( $index = 0; $index < $count; $index++ ) {
+			$old = is_array( $was[ $index ] ) ? array( $was[ $index ][0], $was[ $index ][1] ) : $was[ $index ];
+			$new = is_array( $is[ $index ] ) ? array( $is[ $index ][0], $is[ $index ][1] ) : $is[ $index ];
+
+			if ( $old === $new ) {
+				continue;
+			}
+
+			++$changed;
+
+			foreach ( array( $old, $new ) as $token ) {
+				$is_block_comment = is_array( $token )
+					&& in_array( $token[0], array( T_DOC_COMMENT, T_COMMENT ), true )
+					&& 0 === strpos( $token[1], '/*' )
+					&& '*/' === substr( $token[1], -2 );
+
+				if ( ! $is_block_comment ) {
+					return false;
+				}
+			}
+		}
+
+		return $changed <= 1;
+	}
+
+	/**
+	 * The slug a pattern file says it has, or '' for a file that cannot be read.
+	 *
+	 * @param string $path A pattern file.
+	 * @return string
+	 */
+	private static function slug_of_file( $path ) {
+		return is_readable( $path ) ? trim( get_file_data( $path, array( 'slug' => 'Slug' ) )['slug'] ) : '';
+	}
+
+	/**
+	 * Whether a pattern could be given a new slug, which writes it under the new name and
+	 * deletes the file it had: that file has to be one that can go, and not a program, since
+	 * what would be written is one run's output and what would be deleted is the code.
+	 *
+	 * @param Abstract_Pattern $original The pattern as it is, before the change.
+	 * @return true|WP_Error
+	 */
+	public function guard_slug_change( Abstract_Pattern $original ) {
+		$deletable = $this->guard_deletion( $original );
+
+		return is_wp_error( $deletable ) ? $deletable : $this->refuse_if_file_has_custom_php( $original );
 	}
 
 	/**
@@ -819,6 +916,13 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * The guard's refusal of an image the running save tried to bring into the theme.
+	 *
+	 * @var WP_Error|null
+	 */
+	private $import_refusal = null;
+
+	/**
 	 * Updates a theme pattern by writing its PHP file.
 	 *
 	 * @param Abstract_Pattern $pattern The pattern to update.
@@ -860,7 +964,14 @@ class Pattern_File_Store {
 		// Before the import, which would otherwise download the theme's own files and copy them.
 		$pattern = $this->restore_theme_file_links( $pattern );
 		if ( ! isset( $options['import_images'] ) || true === $options['import_images'] ) {
-			$pattern = $this->import_pattern_image_assets( $pattern );
+			$this->import_refusal = null;
+			$pattern              = $this->import_pattern_image_assets( $pattern );
+
+			// An image that could not be fetched is left where it is; one the theme could not
+			// take is the theme refusing the save.
+			if ( $this->import_refusal ) {
+				return $this->import_refusal;
+			}
 		}
 		$pattern = $this->restore_home_links( $pattern );
 		if ( isset( $options['localize'] ) && true === $options['localize'] ) {
@@ -1166,7 +1277,7 @@ class Pattern_File_Store {
 			// The file the name implies is the pattern's only when it says so: another
 			// pattern, of the parent theme's or of this one's, can be kept under that name.
 			$path = $this->path_for_name( $pattern->name );
-			if ( file_exists( $path ) && trim( get_file_data( $path, array( 'slug' => 'Slug' ) )['slug'] ) === $pattern->name ) {
+			if ( file_exists( $path ) && self::slug_of_file( $path ) === $pattern->name ) {
 				return $path;
 			}
 		}
@@ -1243,7 +1354,7 @@ class Pattern_File_Store {
 		$suffix = 2;
 
 		// The name the file would take can already be another pattern's, in the active theme.
-		while ( file_exists( $path ) && trim( get_file_data( $path, array( 'slug' => 'Slug' ) )['slug'] ) !== $pattern->name ) {
+		while ( file_exists( $path ) && self::slug_of_file( $path ) !== $pattern->name ) {
 			$path = $base . '-' . $suffix . '.php';
 			++$suffix;
 		}
@@ -1862,6 +1973,9 @@ class Pattern_File_Store {
 			if ( is_wp_error( $result ) ) {
 				if ( file_exists( $download_file ) ) {
 					wp_delete_file( $download_file );
+				}
+				if ( Pattern_Builder_Security::is_guard_error( $result ) ) {
+					$this->import_refusal = $result;
 				}
 				return false;
 			}

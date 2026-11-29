@@ -309,6 +309,41 @@ class Test_Cloud_Abilities extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'name="collection"', end( $this->seen )['body'] );
 	}
 
+	/**
+	 * A post is written from slashed data, and block attributes are full of backslashes.
+	 */
+	public function test_upload_pattern_stores_markup_as_it_was_sent() {
+		$this->connect();
+		$this->mock_service(
+			function () {
+				return array(
+					'id'         => 43,
+					'title'      => 'Escaped',
+					'slug'       => 'escaped',
+					'namespace'  => 'studio/personal/escaped',
+					'collection' => array(
+						'id'       => 9,
+						'owner'    => 7,
+						'slug'     => 'personal',
+						'personal' => true,
+					),
+				);
+			}
+		);
+
+		$content = '<!-- wp:group {"metadata":{"name":"Salt \u0026 pepper"}} --><div class="wp-block-group"><!-- wp:paragraph --><p>C:\temp</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
+		$this->assertStringContainsString( chr( 92 ) . 'u0026', $content );
+
+		$result = $this->abilities->execute_upload_pattern(
+			array(
+				'title'   => 'Escaped',
+				'content' => $content,
+			)
+		);
+
+		$this->assertSame( $content, get_post( $result['local']['id'] )->post_content );
+	}
+
 	public function test_create_collection_is_always_private_and_relays_the_refusal() {
 		$this->connect();
 		$this->mock_service(
@@ -353,5 +388,66 @@ class Test_Cloud_Abilities extends WP_UnitTestCase {
 			$this->assertNotSame( 'PUT', $request['method'] );
 			$this->assertStringNotContainsString( '"visibility":"public"', (string) $request['body'] );
 		}
+	}
+
+	/**
+	 * An install into the database writes a post, from slashed data: the title and the
+	 * description as much as the markup.
+	 */
+	public function test_an_installed_user_pattern_keeps_its_backslashes() {
+		$this->connect();
+		$content = '<!-- wp:group {"metadata":{"name":"Salt and \u0022pepper\u0022"}} --><div class="wp-block-group"><!-- wp:paragraph --><p>Bold</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
+		$this->assertStringContainsString( chr( 92 ) . 'u0022', $content );
+
+		$this->mock_service(
+			function ( $path ) use ( $content ) {
+				if ( '/directory/patterns/101/download' === $path ) {
+					return array_merge(
+						$this->package( 101, 'Bold Hero' ),
+						array(
+							'title'       => 'Bold\Hero',
+							'description' => 'Kept in C:\temp.',
+							'content'     => $content,
+						)
+					);
+				}
+				if ( '/directory/patterns/101' === $path ) {
+					return array( 'id' => 101, 'title' => 'Bold\Hero', 'collection' => $this->collection() );
+				}
+				return array();
+			}
+		);
+
+		$result = $this->abilities->execute_install_cloud_pattern( array( 'id' => 101, 'destination' => 'user', 'tokens' => 'skip' ) );
+		$post   = get_post( $result['pattern']['id'] );
+
+		$this->assertSame( 'Bold\Hero', $post->post_title );
+		$this->assertSame( 'Kept in C:\temp.', $post->post_excerpt );
+		$this->assertSame( $content, $post->post_content );
+	}
+
+	/**
+	 * A collection's category is a term, and a term's name is written from slashed data.
+	 */
+	public function test_an_installed_pattern_s_category_keeps_its_backslash() {
+		$this->connect();
+		$collection = array_merge( $this->collection(), array( 'title' => 'Starter\Sections' ) );
+
+		$this->mock_service(
+			function ( $path ) use ( $collection ) {
+				if ( '/directory/patterns/101/download' === $path ) {
+					return $this->package( 101, 'Bold Hero' );
+				}
+				if ( '/directory/patterns/101' === $path ) {
+					return array( 'id' => 101, 'title' => 'Bold Hero', 'collection' => $collection );
+				}
+				return array();
+			}
+		);
+
+		$result = $this->abilities->execute_install_cloud_pattern( array( 'id' => 101, 'destination' => 'user', 'tokens' => 'skip' ) );
+		$terms  = wp_get_object_terms( $result['pattern']['id'], 'wp_pattern_category', array( 'fields' => 'names' ) );
+
+		$this->assertSame( array( 'Starter\Sections' ), $terms );
 	}
 }

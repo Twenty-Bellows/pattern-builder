@@ -264,6 +264,10 @@ class Test_Pattern_Metadata extends WP_UnitTestCase {
 	 * pattern's markup must not quietly throw away what its file already carried.
 	 */
 	public function test_an_agent_rewriting_only_the_content_keeps_the_file_s_metadata() {
+		if ( ! function_exists( 'wp_register_ability' ) ) {
+			$this->markTestSkipped( 'This WordPress has no Abilities API.' );
+		}
+
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
 		$this->given_file( 'single-qa-replay', $this->theme_authored_file() );
 

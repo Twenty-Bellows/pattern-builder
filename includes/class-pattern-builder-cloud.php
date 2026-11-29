@@ -364,7 +364,7 @@ class Pattern_Builder_Cloud {
 		}
 
 		update_user_meta( get_current_user_id(), self::META_TOKEN, $data['token'] );
-		update_user_meta( get_current_user_id(), self::META_ACCOUNT, isset( $data['account'] ) ? (array) $data['account'] : array() );
+		update_user_meta( get_current_user_id(), self::META_ACCOUNT, wp_slash( isset( $data['account'] ) ? (array) $data['account'] : array() ) );
 
 		return self::account();
 	}

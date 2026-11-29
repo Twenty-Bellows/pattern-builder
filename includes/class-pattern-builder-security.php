@@ -94,29 +94,78 @@ class Pattern_Builder_Security {
 					__( 'The web server cannot write to %s in the active theme, so Pattern Builder cannot change it. Make it writable by the user the web server runs as, or make the change in the theme’s files directly.', 'pattern-builder' ),
 					'' === $relative ? __( 'the theme’s folder', 'pattern-builder' ) : $relative
 				),
-				array( 'status' => 403 )
+				array(
+					'status' => 403,
+					'place'  => $relative,
+				)
 			);
 		}
 
-		return true;
+		return self::guard_filesystem();
+	}
+
+	/**
+	 * Whether WordPress can write files here at all. On a host where its filesystem method is
+	 * not the direct one and no connection details are configured, every write fails however
+	 * the folders are owned.
+	 *
+	 * @return true|WP_Error
+	 */
+	private static function guard_filesystem() {
+		global $wp_filesystem;
+
+		// Set up once by an earlier write of this request, which is the answer.
+		if ( $wp_filesystem instanceof \WP_Filesystem_Direct ) {
+			return true;
+		}
+
+		if ( ! is_wp_error( self::init_filesystem() ) ) {
+			return true;
+		}
+
+		return new WP_Error(
+			'pattern_builder_filesystem_unavailable',
+			__( 'WordPress cannot write files on this host without connection details it has not been given, so Pattern Builder cannot change the theme’s files. If the web server owns the theme’s files, define FS_METHOD as "direct" in wp-config.php; otherwise make the change on a site that can write them, such as a local or staging copy, and deploy the theme from there.', 'pattern-builder' ),
+			array( 'status' => 403 )
+		);
 	}
 
 	/**
 	 * Whether Pattern Builder can write to the active theme at all, for a screen to say so
 	 * before anyone does the work.
 	 *
-	 * @return array { allowed: bool, code: string, message: string } The last two are empty
-	 * when writing is allowed.
+	 * @return array { allowed: bool, code: string, message: string, note: string } Whether
+	 * a pattern can be saved, with the code and message of the refusal when it cannot; and,
+	 * when it can, a note naming what else in the theme cannot be written.
 	 */
 	public static function theme_write_status() {
 		// The folder a pattern is saved into, or the nearest one above it that exists: a theme
 		// whose own folder is the deploy's can still keep a patterns folder that is written to.
-		$guard = self::guard_theme_write( get_stylesheet_directory() . '/patterns' );
+		$guard  = self::guard_theme_write( get_stylesheet_directory() . '/patterns' );
+		$closed = array();
+
+		if ( ! is_wp_error( $guard ) ) {
+			foreach ( array( 'theme.json', 'templates', 'parts', 'styles', 'assets/images', 'assets/fonts' ) as $place ) {
+				$refused = self::guard_theme_write( get_stylesheet_directory() . '/' . $place );
+
+				if ( is_wp_error( $refused ) && 'pattern_builder_theme_not_writable' === $refused->get_error_code() ) {
+					$data     = $refused->get_error_data();
+					$closed[] = '' === $data['place'] ? __( 'the theme’s folder', 'pattern-builder' ) : $data['place'];
+				}
+			}
+		}
 
 		return array(
 			'allowed' => ! is_wp_error( $guard ),
 			'code'    => is_wp_error( $guard ) ? $guard->get_error_code() : '',
 			'message' => is_wp_error( $guard ) ? $guard->get_error_message() : '',
+			'note'    => $closed
+				? sprintf(
+					/* translators: %s: files and folders in the active theme, comma separated. */
+					__( 'Patterns can be saved, but the web server cannot write to %s in the active theme, so the templates, template parts, styles, fonts or images that belong there cannot be written.', 'pattern-builder' ),
+					implode( ', ', array_unique( $closed ) )
+				)
+				: '',
 		);
 	}
 
@@ -132,6 +181,7 @@ class Pattern_Builder_Security {
 			array(
 				'pattern_builder_file_mods_disallowed',
 				'pattern_builder_theme_not_writable',
+				'pattern_builder_filesystem_unavailable',
 				'pattern_builder_parent_theme_read_only',
 			),
 			true
@@ -156,13 +206,17 @@ class Pattern_Builder_Security {
 			return 'parent';
 		}
 
-		// A folder of the active theme's that links somewhere outside both themes is still
-		// the theme's to the site, and still the host's to refuse.
-		if ( false === strpos( $lexical, '/../' ) && self::is_within( $lexical, wp_normalize_path( get_stylesheet_directory() ) ) ) {
+		// A folder of a theme's that links somewhere outside both themes is still that
+		// theme's to the site: the host's to refuse in the active one, read-only in the parent.
+		if ( false !== strpos( $lexical, '/../' ) ) {
+			return '';
+		}
+
+		if ( self::is_within( $lexical, wp_normalize_path( get_stylesheet_directory() ) ) ) {
 			return 'active';
 		}
 
-		return '';
+		return self::is_within( $lexical, wp_normalize_path( get_template_directory() ) ) ? 'parent' : '';
 	}
 
 	/**

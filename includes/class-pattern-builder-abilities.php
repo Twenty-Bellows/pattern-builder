@@ -398,6 +398,11 @@ class Pattern_Builder_Abilities {
 				'label'               => __( 'Get the design system', 'pattern-builder' ),
 				'description'         => __( 'Returns this site’s resolved design system — the color palette and gradients, the spacing scale, typography, layout widths, the global styles already applied to the root, elements and blocks, and the block style variations registered here — as WordPress merges them from core, the parent theme, the child theme and the active style variation. Read this before writing markup: a pattern should reference these values rather than invent them, and should leave alone anything the site already styles.', 'pattern-builder' ),
 				'category'            => self::CATEGORY,
+				'input_schema'        => array(
+					'type'                 => 'object',
+					'additionalProperties' => false,
+					'default'              => array(),
+				),
 				'output_schema'       => array(
 					'type'       => 'object',
 					'properties' => array(
@@ -634,7 +639,7 @@ class Pattern_Builder_Abilities {
 	public function execute_block_types( $input = array() ) {
 		$namespace     = isset( $input['namespace'] ) ? (string) $input['namespace'] : '';
 		$wanted        = isset( $input['blocks'] ) ? array_map( 'strval', (array) $input['blocks'] ) : array();
-		$with_supports = isset( $input['supports'] ) ? (bool) $input['supports'] : ! empty( $wanted );
+		$with_supports = isset( $input['supports'] ) ? rest_sanitize_boolean( $input['supports'] ) : ! empty( $wanted );
 
 		$registry = \WP_Block_Type_Registry::get_instance();
 		$blocks   = array();
@@ -1022,7 +1027,7 @@ class Pattern_Builder_Abilities {
 					'type'                 => 'object',
 					'properties'           => array(
 						'id' => array(
-							'type'        => 'string',
+							'type'        => array( 'string', 'integer' ),
 							'description' => 'Namespaced pattern name, or a user pattern\'s post ID.',
 							'minLength'   => 1,
 						),
@@ -1077,7 +1082,7 @@ class Pattern_Builder_Abilities {
 					'type'                 => 'object',
 					'properties'           => array(
 						'id' => array(
-							'type'        => 'string',
+							'type'        => array( 'string', 'integer' ),
 							'description' => 'Namespaced pattern name, or a user pattern\'s post ID.',
 							'minLength'   => 1,
 						),
@@ -1146,7 +1151,7 @@ class Pattern_Builder_Abilities {
 					'type'                 => 'object',
 					'properties'           => array(
 						'id' => array(
-							'type'        => 'string',
+							'type'        => array( 'string', 'integer' ),
 							'description' => 'Namespaced pattern name, or a user pattern\'s post ID.',
 							'minLength'   => 1,
 						),
@@ -2138,7 +2143,6 @@ class Pattern_Builder_Abilities {
 				'category'            => self::CATEGORY,
 				'input_schema'        => array(
 					'type'                 => 'object',
-					'properties'           => array(),
 					'additionalProperties' => false,
 					'default'              => array(),
 				),
@@ -2226,7 +2230,6 @@ class Pattern_Builder_Abilities {
 				'category'            => self::CATEGORY,
 				'input_schema'        => array(
 					'type'                 => 'object',
-					'properties'           => array(),
 					'additionalProperties' => false,
 					'default'              => array(),
 				),
@@ -2592,11 +2595,12 @@ class Pattern_Builder_Abilities {
 				'properties'           => $properties,
 				'required'             => array( 'title', 'content' ),
 				'additionalProperties' => false,
+				'default'              => array(),
 			);
 		}
 
 		$properties['id']           = array(
-			'type'        => 'string',
+			'type'        => array( 'string', 'integer' ),
 			'description' => 'Namespaced pattern name, or a user pattern\'s post ID.',
 			'minLength'   => 1,
 		);
@@ -2664,13 +2668,16 @@ class Pattern_Builder_Abilities {
 		}
 
 		if ( 'user' === $source ) {
+			// wp_insert_post() takes slashed data, and block attributes are full of backslashes.
 			$post_id = wp_insert_post(
-				array(
-					'post_type'    => 'wp_block',
-					'post_status'  => 'publish',
-					'post_title'   => (string) $input['title'],
-					'post_content' => (string) $input['content'],
-					'post_excerpt' => isset( $input['description'] ) ? (string) $input['description'] : '',
+				wp_slash(
+					array(
+						'post_type'    => 'wp_block',
+						'post_status'  => 'publish',
+						'post_title'   => (string) $input['title'],
+						'post_content' => (string) $input['content'],
+						'post_excerpt' => isset( $input['description'] ) ? (string) $input['description'] : '',
+					)
 				),
 				true
 			);
@@ -2763,12 +2770,15 @@ class Pattern_Builder_Abilities {
 		}
 
 		if ( 'user' === $existing->source ) {
+			// wp_update_post() takes slashed data, as wp_insert_post() does.
 			$post_id = wp_update_post(
-				array(
-					'ID'           => (int) $existing->id,
-					'post_title'   => isset( $input['title'] ) ? (string) $input['title'] : $existing->title,
-					'post_content' => (string) $input['content'],
-					'post_excerpt' => isset( $input['description'] ) ? (string) $input['description'] : $existing->description,
+				wp_slash(
+					array(
+						'ID'           => (int) $existing->id,
+						'post_title'   => isset( $input['title'] ) ? (string) $input['title'] : $existing->title,
+						'post_content' => (string) $input['content'],
+						'post_excerpt' => isset( $input['description'] ) ? (string) $input['description'] : $existing->description,
+					)
 				),
 				true
 			);
@@ -2937,7 +2947,7 @@ class Pattern_Builder_Abilities {
 		foreach ( array_values( $edits ) as $index => $edit ) {
 			$old = isset( $edit['old'] ) ? (string) $edit['old'] : '';
 			$new = isset( $edit['new'] ) ? (string) $edit['new'] : '';
-			$all = ! empty( $edit['replaceAll'] );
+			$all = isset( $edit['replaceAll'] ) && rest_sanitize_boolean( $edit['replaceAll'] );
 
 			if ( '' === $old ) {
 				return self::edit_error(
@@ -3649,7 +3659,7 @@ class Pattern_Builder_Abilities {
 
 		$root_padding = null;
 		if ( isset( $input['useRootPaddingAwareAlignments'] ) ) {
-			$root_padding = (bool) $input['useRootPaddingAwareAlignments'];
+			$root_padding = rest_sanitize_boolean( $input['useRootPaddingAwareAlignments'] );
 			$written[]    = 'useRootPaddingAwareAlignments';
 		}
 
@@ -3782,7 +3792,7 @@ class Pattern_Builder_Abilities {
 			'pattern-builder/add-block-style-variation',
 			array(
 				'label'               => __( 'Add a block style variation', 'pattern-builder' ),
-				'description'         => __( 'Registers a named block style — a second kind of button, a card treatment, an inset quote — that a pattern applies by putting the returned class on a block. Use this instead of setting the same attributes on every block: the styling lives in one place, the editor offers it by name, and it applies only where the class is, so it changes nothing else on the site. Writes a theme.json partial into the active theme\'s styles directory, which is what registers a variation without PHP. Call get-design-system first: its blockStyles lists what is already here, and reusing one of WordPress\'s own (is-style-outline and the like) beats defining a new one. This is the one writer that accepts literal CSS, in styles.css and in styles.blocks.{block}.css and nowhere else, because a variation\'s selector is a class the pattern\'s own markup carries: a sequence of declarations and then nested rules anchored on "&", as in: position: relative; isolation: isolate; &::before { content: ""; position: absolute; inset: 0; z-index: -1; } — which is what expresses a pseudo-element, a hover state or a rule for markup the block renders itself, such as an image\'s img. Each css styles one block, with "&" standing for it: styles.css the block the class is on, styles.blocks.{block}.css that kind of block inside it. Neither reaches into another block; the blocks inside a variation are styled through styles.blocks, not by a selector. It goes through a safe-subset check that names what it refuses: no url() or any function outside a fixed list, no @media or other at-rule, no comments, no "<" anywhere, no comma, "+" or "~" in a selector, no backslash outside a quoted string, and a declaration must come before the first nested rule. A partial can carry style properties, elements and inner blocks but not a block state: WordPress reads it as a whole-theme styles tree, so a button variation\'s :hover goes in theme.json under styles.blocks.core/button.variations.{slug} through set-global-styles once the variation exists, and the answer says so when a state was given.', 'pattern-builder' ),
+				'description'         => __( 'Registers a named block style — a second kind of button, a card treatment, an inset quote — that a pattern applies by putting the returned class on a block. Use this instead of setting the same attributes on every block: the styling lives in one place, the editor offers it by name, and it applies only where the class is, so it changes nothing else on the site. Writes a theme.json partial into the active theme\'s styles directory, which is what registers a variation without PHP. Call get-design-system first: its blockStyles lists what is already here, and reusing one of WordPress\'s own (is-style-outline and the like) beats defining a new one. This is the one writer that accepts literal CSS, in styles.css and in styles.blocks.{block}.css and nowhere else, because a variation\'s selector is a class the pattern\'s own markup carries: a sequence of declarations and then nested rules anchored on "&", as in: position: relative; isolation: isolate; &::before { content: ""; position: absolute; inset: 0; z-index: -1; } — which is what expresses a pseudo-element, a hover state or a rule for markup the block renders itself, such as an image\'s img. Each css styles one block, with "&" standing for it: styles.css the block the class is on, styles.blocks.{block}.css that kind of block inside it. Neither reaches into another block; the blocks inside a variation are styled through styles.blocks, not by a selector. It goes through a safe-subset check that names what it refuses: no url() or any function outside a fixed list, no @media or other at-rule, no comments, no "<" anywhere, no comma, "+" or "~" in a selector, no backslash outside a quoted string, and a declaration must come before the first nested rule. A partial can carry style properties, elements and inner blocks but not a block state: WordPress reads it as a whole-theme styles tree, so from WordPress 7.0 a button variation\'s :hover goes in theme.json under styles.blocks.core/button.variations.{slug} through set-global-styles once the variation exists, and before 7.0, where theme.json has no block states, it goes in this variation\'s css as "&:hover { … }". The answer says which when a state was given.', 'pattern-builder' ),
 				'category'            => self::CATEGORY,
 				'input_schema'        => array(
 					'type'                 => 'object',
@@ -3841,7 +3851,7 @@ class Pattern_Builder_Abilities {
 						),
 						'note'       => array(
 							'type'        => 'string',
-							'description' => 'Present when a block state was given: the set-global-styles call that sets it, since a partial cannot hold one.',
+							'description' => 'Present when a block state was given: where it goes instead, since a partial cannot hold one. From WordPress 7.0 that is the set-global-styles call that sets it; before that, this variation\'s own css.',
 						),
 					),
 				),
@@ -4266,7 +4276,7 @@ class Pattern_Builder_Abilities {
 						'weights'     => array(
 							'type'        => 'array',
 							'description' => 'Weights to install, e.g. ["400","700"]. Defaults to 400 and 700. A variable font covering the weight is installed once and serves the range.',
-							'items'       => array( 'type' => 'string' ),
+							'items'       => array( 'type' => array( 'string', 'integer' ) ),
 						),
 						'styles'      => array(
 							'type'        => 'array',
@@ -4352,7 +4362,7 @@ class Pattern_Builder_Abilities {
 	 */
 	private function write_user_pattern_meta( $post_id, $input, $existing = null ) {
 		if ( isset( $input['synced'] ) ) {
-			$synced = (bool) $input['synced'];
+			$synced = rest_sanitize_boolean( $input['synced'] );
 		} elseif ( $existing ) {
 			$synced = (bool) $existing->synced;
 		} else {
@@ -4372,7 +4382,7 @@ class Pattern_Builder_Abilities {
 		if ( isset( $input['keywords'] ) ) {
 			$keywords = array_filter( array_map( 'sanitize_text_field', (array) $input['keywords'] ) );
 			if ( $keywords ) {
-				update_post_meta( $post_id, 'wp_pattern_keywords', implode( ', ', $keywords ) );
+				update_post_meta( $post_id, 'wp_pattern_keywords', wp_slash( implode( ', ', $keywords ) ) );
 			} else {
 				delete_post_meta( $post_id, 'wp_pattern_keywords' );
 			}
@@ -4400,7 +4410,7 @@ class Pattern_Builder_Abilities {
 			'description' => isset( $input['description'] ) ? (string) $input['description'] : $fallback( 'description', '' ),
 			'categories'  => isset( $input['categories'] ) ? array_map( 'sanitize_title', (array) $input['categories'] ) : $fallback( 'categories', array() ),
 			'keywords'    => isset( $input['keywords'] ) ? array_map( 'sanitize_text_field', (array) $input['keywords'] ) : $fallback( 'keywords', array() ),
-			'synced'      => isset( $input['synced'] ) ? (bool) $input['synced'] : $fallback( 'synced', false ),
+			'synced'      => isset( $input['synced'] ) ? rest_sanitize_boolean( $input['synced'] ) : $fallback( 'synced', false ),
 			'source'      => 'theme',
 		);
 
@@ -4416,7 +4426,7 @@ class Pattern_Builder_Abilities {
 		}
 
 		if ( isset( $input['inserter'] ) ) {
-			$args['inserter'] = (bool) $input['inserter'];
+			$args['inserter'] = rest_sanitize_boolean( $input['inserter'] );
 		} else {
 			$args['inserter'] = (bool) $fallback( 'inserter', true );
 		}
