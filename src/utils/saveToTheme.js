@@ -151,6 +151,67 @@ export const VARIATION_HEADER = 'X-Pattern-Builder-Style-Variation';
 export const BASE_HEADER = 'X-Pattern-Builder-Styles-Base';
 
 /**
+ * The request header that says a save of styles is the person's word to write all the
+ * site's styles into the theme, and not that save's changes alone.
+ */
+export const EVERYTHING_HEADER = 'X-Pattern-Builder-Save-To-Theme';
+
+/**
+ * The event that says something in the page wrote the files the theme's styles are read
+ * from: its colors or sizes into theme.json, a file into `styles/`.
+ */
+export const THEME_STYLES_CHANGED = 'pattern-builder-theme-styles-changed';
+
+/**
+ * Says the files the theme's styles are read from were written by something in this page,
+ * so the editor reads them again and its next save of styles is made over them. Without
+ * it that save is refused, as one made over files someone else changed would be.
+ */
+export function announceThemeStylesChanged() {
+	window.dispatchEvent( new window.CustomEvent( THEME_STYLES_CHANGED ) );
+}
+
+/**
+ * What the notice on styles that hold something the theme's files don't says.
+ *
+ * @return {string} The sentence.
+ */
+export function customizedStylesMessage() {
+	return __(
+		'These styles have customizations that aren’t in the theme.',
+		'pattern-builder'
+	);
+}
+
+/**
+ * Whether the site's styles, as they are saved, hold something that is neither the theme's
+ * own styles nor a style variation of the theme's chosen whole.
+ *
+ * @param {Object|undefined} record     The site's styles as saved.
+ * @param {Object[]}         variations The theme's style variations.
+ * @return {boolean} Whether there is something the theme's files don't have.
+ */
+export function hasCustomizedStyles( record, variations ) {
+	return (
+		Boolean( record ) &&
+		Array.isArray( variations ) &&
+		chosenStyleVariation( record, variations ) === undefined
+	);
+}
+
+/**
+ * Everything a response says of a save of styles that a person should read.
+ *
+ * @param {*} response The parsed body of a REST response.
+ * @return {string[]} The notes, whether or not a file was written.
+ */
+export function styleSaveNotesOf( response ) {
+	const notes = response?.[ THEME_SAVE_FIELD ]?.notes;
+
+	return Array.isArray( notes ) ? notes : [];
+}
+
+/**
  * What a response says of a save of styles that wrote no file of the theme's.
  *
  * @param {*} response The parsed body of a REST response.

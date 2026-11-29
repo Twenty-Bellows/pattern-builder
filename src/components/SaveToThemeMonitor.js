@@ -25,9 +25,12 @@ import { addQueryArgs } from '@wordpress/url';
 import {
 	BASE_HEADER,
 	EDITOR_FIELD,
+	EVERYTHING_HEADER,
 	READ_PARAM,
 	STYLES_ENTITY,
 	TEMPLATE_POST_TYPES,
+	THEME_SAVE_FIELD,
+	THEME_STYLES_CHANGED,
 	VARIATION_HEADER,
 	WITNESSES_PARAM,
 	candidatePatterns,
@@ -35,13 +38,15 @@ import {
 	canSaveToTheme,
 	chosenStyleVariation,
 	customizedMessage,
+	customizedStylesMessage,
+	hasCustomizedStyles,
 	isCustomizedTemplate,
 	isStylesSaveRequest,
 	isTemplateCreateRequest,
 	isTemplateSaveRequest,
 	refusalMessage,
 	savedToThemeMessage,
-	siteSaveNotesOf,
+	styleSaveNotesOf,
 	templateOfRequest,
 	themeSaveOf,
 	wentToThemeOnly,
@@ -58,6 +63,9 @@ const SAVED_NOTICE = 'pattern-builder/saved-to-theme';
 const NOTES_NOTICE = 'pattern-builder/saved-to-theme-notes';
 const REFUSED_NOTICE = 'pattern-builder/save-to-theme-refused';
 const CUSTOMIZED_NOTICE = 'pattern-builder/template-customized';
+const STYLES_NOTES_SNACKBAR = 'pattern-builder/styles-notes';
+const STYLES_CUSTOMIZED_NOTICE = 'pattern-builder/styles-customized';
+const STYLES_CUSTOMIZED_SNACKBAR = 'pattern-builder/styles-customized-snackbar';
 
 /**
  * The event that says `window.patternBuilderSettings` changed after the page was printed.
@@ -101,6 +109,18 @@ let chosenVariation;
  * The styles last looked at, so each state of them is looked at once.
  */
 let stylesSeen;
+
+/**
+ * Whether the save of styles under way is the person's word to write all the site's styles
+ * into the theme.
+ */
+let savingEverything = false;
+
+/**
+ * Whether a save of styles in this page has said what it left on the site: the notice on
+ * styles with customizations would only say it again.
+ */
+let stylesExplained = false;
 
 /**
  * What the theme's styles the editor holds were read from, as the server names it: with
@@ -321,10 +341,31 @@ function reportRefusals() {
 
 		const message = refusalMessage( error );
 		if ( message ) {
+			// Files that changed under the page are read again by loading it again, which
+			// the message says costs what is unsaved here.
+			const actions =
+				error.code === 'pattern_builder_theme_changed'
+					? [
+							{
+								label: __( 'Reload', 'pattern-builder' ),
+								onClick: () => window.location.reload(),
+							},
+					  ]
+					: [];
+
 			coreFailureExpected = true;
 			dispatch( noticesStore ).createErrorNotice( message, {
 				id: REFUSED_NOTICE,
+				actions,
 			} );
+			if ( actions.length ) {
+				dispatch( noticesStore ).createErrorNotice( message, {
+					id: `${ REFUSED_NOTICE }-snackbar`,
+					type: 'snackbar',
+					explicitDismiss: true,
+					actions,
+				} );
+			}
 		}
 	}
 
@@ -527,6 +568,11 @@ export function installSaveToThemeMonitor() {
 	}
 	installed = true;
 	stylesBase = window.patternBuilderSettings?.saveToTheme?.stylesBase;
+	window.addEventListener( THEME_STYLES_CHANGED, () => {
+		if ( isSwitchOn() ) {
+			refreshThemeStyles();
+		}
+	} );
 
 	apiFetch.use( ( options, next ) => {
 		// With the switch off this is WordPress's own editor, and nothing here takes part.
@@ -544,17 +590,32 @@ export function installSaveToThemeMonitor() {
 					headers[ VARIATION_HEADER ] =
 						encodeURIComponent( chosenVariation );
 				}
+				if ( savingEverything ) {
+					headers[ EVERYTHING_HEADER ] = '1';
+				}
 				options = { ...options, headers };
 			}
 
 			return next( options ).then( async ( body ) => {
 				const save = themeSaveOf( body );
-				const stayed = siteSaveNotesOf( body );
-				if ( stayed.length ) {
-					// Nothing went to the theme, and the person is owed the reason.
+				const notes = styleSaveNotesOf( body );
+				stylesBase = body?.[ THEME_SAVE_FIELD ]?.base ?? stylesBase;
+
+				if ( notes.length ) {
+					// What stayed on the site and why, where every screen that saves styles
+					// shows it: the Styles screen has no place for a notice.
+					stylesExplained = true;
 					dispatch( noticesStore ).createWarningNotice(
-						stayed.join( ' ' ),
+						notes.join( ' ' ),
 						{ id: NOTES_NOTICE }
+					);
+					dispatch( noticesStore ).createWarningNotice(
+						notes.join( ' ' ),
+						{
+							id: STYLES_NOTES_SNACKBAR,
+							type: 'snackbar',
+							explicitDismiss: true,
+						}
 					);
 				}
 				if ( save ) {
@@ -609,6 +670,15 @@ export function installSaveToThemeMonitor() {
 			replaced.clear();
 			coreFailureExpected = false;
 			stylesWentToTheme = false;
+			for ( const stale of [ NOTES_NOTICE, STYLES_NOTES_SNACKBAR ] ) {
+				if (
+					select( noticesStore )
+						.getNotices()
+						.some( ( notice ) => notice.id === stale )
+				) {
+					dispatch( noticesStore ).removeNotice( stale );
+				}
+			}
 			if (
 				select( noticesStore )
 					.getNotices()
@@ -719,6 +789,146 @@ export async function resetTemplate( record ) {
  * theme's file doesn't, with the two ways out of that: Save to theme, and Reset, which
  * asks first.
  */
+/**
+ * Writes all the site's styles hold into the theme, on the person's word: every save
+ * before this one wrote what it changed, and left what was there.
+ *
+ * @param {number} id The id of the site's Global Styles.
+ * @return {Promise<boolean>} Whether it was saved.
+ */
+export async function saveStylesToTheme( id ) {
+	const record = select( coreStore ).getEditedEntityRecord(
+		'root',
+		STYLES_ENTITY,
+		id
+	);
+
+	savingEverything = true;
+	try {
+		await dispatch( coreStore ).saveEntityRecord(
+			'root',
+			STYLES_ENTITY,
+			{
+				id,
+				settings: record?.settings ?? {},
+				styles: record?.styles ?? {},
+			},
+			{ throwOnError: true }
+		);
+		announceSaves();
+
+		return true;
+	} catch ( error ) {
+		const message = refusalMessage( error );
+		dispatch( noticesStore ).createErrorNotice(
+			message ||
+				__(
+					'The styles could not be saved to the theme. Reload and try again.',
+					'pattern-builder'
+				),
+			{ type: 'snackbar', explicitDismiss: true }
+		);
+
+		return false;
+	} finally {
+		savingEverything = false;
+	}
+}
+
+/**
+ * Resets the site's styles as WordPress's own Reset styles does: they are emptied in the
+ * editor, and saving that, which the person does with WordPress's Save, is what removes
+ * them from the site.
+ *
+ * @param {number} id The id of the site's Global Styles.
+ */
+export function resetStyles( id ) {
+	dispatch( coreStore ).editEntityRecord( 'root', STYLES_ENTITY, id, {
+		settings: {},
+		styles: {},
+	} );
+}
+
+/**
+ * Raises one notice, and one snackbar for the screens that show no notices, on styles
+ * that hold something the theme's files don't: what was saved on the site before saves
+ * went to the theme, or what a save had to leave there.
+ *
+ * @return {null} Nothing is rendered.
+ */
+const CustomizedStyles = () => {
+	const isSiteEditor =
+		window.location.pathname.endsWith( '/site-editor.php' );
+	const { id, customized } = useSelect(
+		( registry ) => {
+			if (
+				! isSiteEditor ||
+				! canSaveToTheme( window.patternBuilderSettings )
+			) {
+				return {};
+			}
+
+			const core = registry( coreStore );
+			const stylesId = core.__experimentalGetCurrentGlobalStylesId?.();
+			const record = stylesId
+				? core.getEntityRecord( 'root', STYLES_ENTITY, stylesId )
+				: undefined;
+
+			return {
+				id: stylesId,
+				customized:
+					! core.hasEditsForEntityRecord(
+						'root',
+						STYLES_ENTITY,
+						stylesId
+					) &&
+					hasCustomizedStyles(
+						record,
+						core.__experimentalGetCurrentThemeGlobalStylesVariations?.()
+					),
+			};
+		},
+		[ isSiteEditor ]
+	);
+	const shown = Boolean( id ) && customized && ! stylesExplained;
+
+	useEffect( () => {
+		if ( ! shown ) {
+			return undefined;
+		}
+
+		const save = {
+			label: __( 'Save to theme', 'pattern-builder' ),
+			onClick: () => saveStylesToTheme( id ),
+		};
+		const reset = {
+			label: __( 'Reset', 'pattern-builder' ),
+			onClick: () => resetStyles( id ),
+		};
+		const { createInfoNotice, removeNotice } = dispatch( noticesStore );
+
+		createInfoNotice( customizedStylesMessage(), {
+			id: STYLES_CUSTOMIZED_NOTICE,
+			isDismissible: false,
+			actions: [ save, reset ],
+		} );
+		// The Styles screen shows snackbars and no notices, and a snackbar has one action.
+		createInfoNotice( customizedStylesMessage(), {
+			id: STYLES_CUSTOMIZED_SNACKBAR,
+			type: 'snackbar',
+			explicitDismiss: true,
+			actions: [ save ],
+		} );
+
+		return () => {
+			removeNotice( STYLES_CUSTOMIZED_NOTICE );
+			removeNotice( STYLES_CUSTOMIZED_SNACKBAR );
+		};
+	}, [ shown, id ] );
+
+	return null;
+};
+
 export const SaveToThemeMonitor = () => {
 	const [ , refresh ] = useState( 0 );
 	const [ resetting, setResetting ] = useState( false );
@@ -781,7 +991,7 @@ export const SaveToThemeMonitor = () => {
 	}, [ customized, resettable, postType, id ] );
 
 	if ( ! resetting ) {
-		return null;
+		return <CustomizedStyles />;
 	}
 
 	return (

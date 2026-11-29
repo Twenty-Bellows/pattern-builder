@@ -8,6 +8,7 @@ import {
 	canSaveToTheme,
 	chosenStyleVariation,
 	customizedMessage,
+	hasCustomizedStyles,
 	isCustomizedTemplate,
 	isPartialVariation,
 	isStylesSaveRequest,
@@ -16,6 +17,7 @@ import {
 	refusalMessage,
 	savedToThemeMessage,
 	siteSaveNotesOf,
+	styleSaveNotesOf,
 	themeSaveOf,
 	wentToThemeOnly,
 } from '../../src/utils/saveToTheme';
@@ -290,6 +292,60 @@ describe( 'chosenStyleVariation', () => {
 		expect( isPartialVariation( sunrise ) ).toBe( true );
 		expect( isPartialVariation( serif ) ).toBe( true );
 		expect( isPartialVariation( dark ) ).toBe( false );
+	} );
+} );
+
+describe( 'hasCustomizedStyles', () => {
+	const dark = {
+		title: 'Dark',
+		styles: { color: { background: '#000' }, border: { radius: '2px' } },
+	};
+
+	it( 'is true of styles that are neither the theme’s own nor a variation whole', () => {
+		expect(
+			hasCustomizedStyles(
+				{ styles: { color: { text: '#123' } }, settings: {} },
+				[ dark ]
+			)
+		).toBe( true );
+		expect(
+			hasCustomizedStyles(
+				{ styles: { ...dark.styles, color: { background: '#111' } } },
+				[ dark ]
+			)
+		).toBe( true );
+	} );
+
+	it( 'is false of the theme’s own styles, of a variation chosen whole, and before either is known', () => {
+		expect( hasCustomizedStyles( { styles: {}, settings: {} }, [] ) ).toBe(
+			false
+		);
+		expect( hasCustomizedStyles( { styles: dark.styles }, [ dark ] ) ).toBe(
+			false
+		);
+		expect( hasCustomizedStyles( undefined, [ dark ] ) ).toBe( false );
+		expect(
+			hasCustomizedStyles( { styles: { color: { text: '#123' } } } )
+		).toBe( false );
+	} );
+} );
+
+describe( 'styleSaveNotesOf', () => {
+	it( 'is every note of a save of styles, wherever it went', () => {
+		expect(
+			styleSaveNotesOf( {
+				pattern_builder_theme_save: {
+					path: 'theme.json',
+					notes: [ 'One.' ],
+				},
+			} )
+		).toEqual( [ 'One.' ] );
+		expect(
+			styleSaveNotesOf( {
+				pattern_builder_theme_save: { path: '', notes: [ 'Two.' ] },
+			} )
+		).toEqual( [ 'Two.' ] );
+		expect( styleSaveNotesOf( { id: 1 } ) ).toEqual( [] );
 	} );
 } );
 
