@@ -335,6 +335,9 @@ test.describe( 'The Actions menu in the Site Editor’s Patterns list', () => {
 				.split( '/' )
 				.pop(),
 		};
+		// A color saved on the site while saves of styles stayed there: with the switch
+		// on, saving it would have put it in the theme.
+		await site.setSaveToTheme( false );
 		await requestUtils.rest( {
 			method: 'POST',
 			path: `/wp/v2/global-styles/${ styles.id }`,
@@ -354,6 +357,7 @@ test.describe( 'The Actions menu in the Site Editor’s Patterns list', () => {
 				},
 			},
 		} );
+		await site.setSaveToTheme( true );
 		await createSitePattern(
 			requestUtils,
 			'A branded pattern',
