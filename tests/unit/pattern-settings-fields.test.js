@@ -4,11 +4,10 @@
  * beside the pattern's name.
  */
 
-import { addAction, removeAction } from '@wordpress/hooks';
-
 let fields;
 let actions;
-let PATTERN_ACTION_HOOK;
+let patternOf;
+let exportableOf;
 
 beforeAll( () => {
 	/*
@@ -22,8 +21,9 @@ beforeAll( () => {
 	fields = require( '../../src/site-editor/pattern-settings-fields' ).default;
 	( {
 		default: actions,
-		PATTERN_ACTION_HOOK,
-	} = require( '../../src/site-editor/pattern-actions' ) );
+		patternOf,
+		exportableOf,
+	} = require( '../../src/site-editor/theme-pattern-actions' ) );
 } );
 
 const record = {
@@ -87,34 +87,54 @@ describe( 'the fields module', () => {
 } );
 
 describe( 'a theme pattern’s own actions', () => {
-	const heard = [];
+	const item = {
+		id: 'acme/hero',
+		name: 'acme/hero',
+		title: { raw: 'Hero' },
+		description: 'A hero.',
+		content: {
+			raw: '<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->',
+		},
+		synced: true,
+	};
 
-	beforeEach( () => {
-		heard.length = 0;
-		addAction( PATTERN_ACTION_HOOK, 'test', ( action ) =>
-			heard.push( action )
+	it( 'are the five the server registers, each with something to do', () => {
+		expect( Object.keys( actions ) ).toEqual( [
+			'pattern-builder-editor-duplicate',
+			'pattern-builder-editor-export-json',
+			'pattern-builder-editor-export-markup',
+			'pattern-builder-editor-move-to-site',
+			'pattern-builder-editor-delete',
+		] );
+		for ( const action of Object.values( actions ) ) {
+			expect( typeof ( action.callback || action.RenderModal ) ).toBe(
+				'function'
+			);
+		}
+	} );
+
+	it( 'work on the pattern they are handed, not on whatever is open', () => {
+		expect( patternOf( item ) ).toEqual( {
+			id: 'acme/hero',
+			name: 'acme/hero',
+			title: 'Hero',
+			source: 'theme',
+		} );
+		expect( patternOf( { ...item, title: 'Edited' } ).title ).toBe(
+			'Edited'
 		);
 	} );
 
-	afterEach( () => removeAction( PATTERN_ACTION_HOOK, 'test' ) );
-
-	it( 'hand each action to the pattern’s editor, which does it', () => {
-		for ( const action of [
-			'duplicate',
-			'export-json',
-			'export-markup',
-			'convert',
-			'delete',
-		] ) {
-			actions[ `pattern-builder-${ action }` ].callback( [ record ] );
-		}
-
-		expect( heard ).toEqual( [
-			'duplicate',
-			'export-json',
-			'export-markup',
-			'convert',
-			'delete',
-		] );
+	it( 'export what the pattern’s record holds', () => {
+		expect( exportableOf( item ) ).toEqual( {
+			title: 'Hero',
+			slug: 'hero',
+			description: 'A hero.',
+			categories: [],
+			keywords: [],
+			viewportWidth: undefined,
+			synced: true,
+			content: '<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->',
+		} );
 	} );
 } );

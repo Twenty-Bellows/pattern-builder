@@ -2,7 +2,6 @@ import { __, _x } from '@wordpress/i18n';
 import { useState, useEffect, useMemo, useCallback } from '@wordpress/element';
 import {
 	Button,
-	Modal,
 	Notice,
 	SearchControl,
 	SnackbarList,
@@ -20,7 +19,8 @@ import { tileUrls } from '../utils/tileKey';
 import { PatternCard } from '../components/PatternCard';
 import { PatternDetailsPanel } from '../components/PatternDetailsPanel';
 import { PluginPatternDetailsPanel } from '../components/PluginPatternDetailsPanel';
-import { PatternCreatePanel } from '../components/PatternCreatePanel';
+import { CreateThemePatternModal } from '../components/CreateThemePatternModal';
+import { DESIGN, SYNCED_DESIGN } from '../components/patternKinds';
 import { PatternBuilderLogo } from '../assets/icons';
 import { TelemetryPrompt } from '../components/TelemetryPrompt';
 import { ThemeWriteNotice } from '../components/ThemeWriteNotice';
@@ -419,7 +419,7 @@ export function PatternBrowser( {
 							icon={ addTemplate }
 							onClick={ () => setIsCreateOpen( true ) }
 						>
-							{ __( 'Create Pattern', 'pattern-builder' ) }
+							{ __( 'Add Theme Pattern', 'pattern-builder' ) }
 						</Button>
 					</div>
 				</header>
@@ -523,22 +523,17 @@ export function PatternBrowser( {
 				</div>
 
 				{ isCreateOpen && (
-					<Modal
-						title={ __( 'Create Pattern', 'pattern-builder' ) }
-						onRequestClose={ () => setIsCreateOpen( false ) }
-						className="pattern-builder-browser__create-modal"
-					>
-						<PatternCreatePanel
-							onCreated={ ( created ) => {
-								track( 'pattern_created', {
-									kind: created?.kind || '',
-									source: created?.source || '',
-								} );
-								setIsCreateOpen( false );
-								refresh();
-							} }
-						/>
-					</Modal>
+					<CreateThemePatternModal
+						onClose={ () => setIsCreateOpen( false ) }
+						onCreated={ ( created ) => {
+							track( 'pattern_created', {
+								kind: created.synced ? SYNCED_DESIGN : DESIGN,
+								source: 'theme',
+							} );
+							// The dialog stays, busy, until the editor has replaced the page.
+							onEdit( { id: created.id, source: 'theme' } );
+						} }
+					/>
 				) }
 
 				{ askTelemetry && (

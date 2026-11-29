@@ -17,6 +17,7 @@ import {
 	instancesPath,
 } from '../utils/patternDeletion';
 import { PatternDeleteDialog } from './PatternDeleteDialog';
+import { warnOfWhatWasRemoved } from '../utils/createThemePattern';
 
 /**
  * What can be done with a whole pattern — duplicate, delete, and the two exports — for
@@ -80,6 +81,7 @@ export function usePatternActions( { patternPost, postType, onChanged } ) {
 					__( 'Pattern duplicated.', 'pattern-builder' ),
 					{ type: 'snackbar' }
 				);
+				warnOfWhatWasRemoved( created, { type: 'snackbar' } );
 				if ( onChanged ) {
 					onChanged();
 				}

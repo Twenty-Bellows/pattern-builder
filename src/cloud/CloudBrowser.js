@@ -42,6 +42,7 @@ import { CommunityTab } from './CommunityTab';
 import { UploadedTab } from './UploadedTab';
 
 import './cloud.scss';
+import { warnOfWhatWasRemoved } from '../utils/createThemePattern';
 
 /**
  * What this site's WordPress can render.
@@ -960,6 +961,7 @@ export function useDownloadFlow( { source, onDownloaded } ) {
 								result.title
 						  );
 				createSuccessNotice( message, { type: 'snackbar' } );
+				warnOfWhatWasRemoved( result, { type: 'snackbar' } );
 				const writtenCount = Object.values(
 					result.tokensWritten || {}
 				).reduce( ( sum, slugs ) => sum + slugs.length, 0 );

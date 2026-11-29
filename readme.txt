@@ -101,7 +101,7 @@ Yes. Anything registered as post meta with show_in_rest is offered automatically
 == Screenshots ==
 
 1. Appearance > Pattern Builder. Theme patterns as tiles the site draws itself, with the details sidebar for the one selected.
-2. Create Pattern. Pick the kind of pattern, and whether it is stored as a file in the theme or as a user pattern.
+2. Create Pattern, in the editor's Pattern Builder sidebar. Pick the kind of pattern, and whether it is stored as a file in the theme or as a user pattern.
 3. A theme pattern open in the WordPress editor, with the Pattern Bindings panel naming the blocks whoever places it may change.
 4. The Uploaded tab. Your collections on patternbuilderwp.com, with install and edit for each pattern.
 5. The patterns of one collection: the pages and sections of a whole site, installed as theme patterns and yours to edit.

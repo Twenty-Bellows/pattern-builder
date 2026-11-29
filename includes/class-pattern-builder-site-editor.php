@@ -31,24 +31,43 @@ class Pattern_Builder_Site_Editor {
 	const ACTIONS_MODULE = '@pattern-builder/pattern-actions';
 
 	/**
-	 * The script module holding the JavaScript half of a theme pattern's settings.
+	 * The script module that narrows one of core's own actions, apart from the plugin's so
+	 * that the only thing it can fail to load for is core's module itself.
 	 */
-	const FIELDS_MODULE = '@pattern-builder/pattern-settings-fields';
+	const CORE_ACTIONS_MODULE = '@pattern-builder/core-pattern-actions';
+
+	/**
+	 * Core's action that copies any pattern into a site pattern.
+	 */
+	const CORE_DUPLICATE = 'duplicate-pattern';
+
+	/**
+	 * The script module holding the JavaScript half of the fields the plugin changes.
+	 */
+	const FIELDS_MODULE = '@pattern-builder/pattern-fields';
+
+	/**
+	 * The script module holding the JavaScript half of a theme pattern's settings, which the
+	 * editor of one lists in its own settings sidebar.
+	 */
+	const SETTINGS_MODULE = '@pattern-builder/pattern-settings-fields';
+
+	/**
+	 * The script module holding the JavaScript half of a theme pattern's own actions, in the
+	 * menu the editor of one keeps beside its name.
+	 */
+	const EDITOR_ACTIONS_MODULE = '@pattern-builder/theme-pattern-actions';
 
 	/**
 	 * The plugin's script modules, as id => path below `build/` without its extension.
 	 */
 	const MODULES = array(
-		self::ACTIONS_MODULE => 'site-editor/pattern-actions',
-		self::FIELDS_MODULE  => 'site-editor/pattern-settings-fields',
+		self::ACTIONS_MODULE        => 'site-editor/pattern-actions',
+		self::CORE_ACTIONS_MODULE   => 'site-editor/core-pattern-actions',
+		self::FIELDS_MODULE         => 'site-editor/pattern-fields',
+		self::SETTINGS_MODULE       => 'site-editor/pattern-settings-fields',
+		self::EDITOR_ACTIONS_MODULE => 'site-editor/theme-pattern-actions',
 	);
-
-	/**
-	 * The actions WordPress gives every post type, none of which a theme pattern is offered:
-	 * most act on a row it does not have, Trash would delete its file outright, and Rename is
-	 * the Name field beside it.
-	 */
-	const ROWLESS_ACTIONS = array( 'rename-post', 'restore', 'reset-post', 'delete-post', 'move-to-trash', 'permanently-delete' );
 
 	/**
 	 * A theme pattern's settings that are folded away under Advanced, in order.
@@ -61,9 +80,16 @@ class Pattern_Builder_Site_Editor {
 	const PATTERNS_ROUTE = '/wp/v2/block-patterns/patterns';
 
 	/**
-	 * The property that marks a registered pattern as a file in the theme.
+	 * The property that says where a registered pattern comes from: `theme` for a file in
+	 * the theme, `theme-directory` for one the theme asked the pattern directory for, and
+	 * `plugin` for one something else registered.
 	 */
 	const SOURCE_PROPERTY = 'pattern_builder_source';
+
+	/**
+	 * The property that says a theme pattern is synced.
+	 */
+	const SYNCED_PROPERTY = 'pattern_builder_synced';
 
 	/**
 	 * Ids of the script modules registered in this request.
@@ -83,11 +109,16 @@ class Pattern_Builder_Site_Editor {
 		}
 
 		add_action( 'init', array( $this, 'register_script_modules' ) );
-		add_action( 'wp_entity_actions_api_init', array( $this, 'register_actions' ) );
+		// Core registers its own actions at priority 0: ours go before them, and its Duplicate is narrowed after.
+		add_action( 'wp_entity_actions_api_init', array( $this, 'register_actions' ), -1 );
+		add_action( 'wp_entity_actions_api_init', array( $this, 'narrow_core_duplicate' ) );
+		add_action( 'wp_entity_fields_api_init', array( $this, 'update_fields' ) );
+		// After anyone else has registered an action for a theme pattern, so that none is left.
+		add_action( 'wp_entity_actions_api_init', array( $this, 'register_theme_pattern_actions' ), PHP_INT_MAX );
 		add_action( 'wp_entity_fields_api_init', array( $this, 'register_pattern_settings' ) );
 		add_filter( 'get_entity_view_config_posttype_' . Pattern_Builder_Entity::POST_TYPE, array( $this, 'pattern_settings_form' ) );
 		// After Editor_Support has added the entries that insert a synced pattern.
-		add_filter( 'rest_request_after_callbacks', array( $this, 'mark_theme_patterns' ), 20, 3 );
+		add_filter( 'rest_request_after_callbacks', array( $this, 'mark_pattern_sources' ), 20, 3 );
 	}
 
 	/**
@@ -140,69 +171,224 @@ class Pattern_Builder_Site_Editor {
 	}
 
 	/**
-	 * Registers the plugin's actions on the Patterns list.
+	 * The plugin's actions on the Patterns list, in the order a menu lists them. Each is
+	 * offered on one kind of row, which its half of the script module decides, and only in
+	 * the list: none of them belongs in the menu of a pattern that is open in an editor.
+	 *
+	 * Someone who cannot manage the theme is offered none of them, and an action that
+	 * writes the theme is offered only where the theme can be written.
+	 *
+	 * @return array[] Action definitions.
+	 */
+	public static function action_definitions(): array {
+		if ( ! current_user_can( 'edit_theme_options' ) ) {
+			return array();
+		}
+
+		$edit = array(
+			'id'        => 'pattern-builder-edit',
+			'label'     => __( 'Edit', 'pattern-builder' ),
+			'isPrimary' => true,
+		);
+		// The plugin works disconnected, and then there is no collection to save to.
+		$save = Pattern_Builder_Cloud::is_connected()
+			? array(
+				array(
+					'id'          => 'pattern-builder-save-to-collection',
+					'label'       => __( 'Save to my collection', 'pattern-builder' ),
+					'modalHeader' => __( 'Save to my collection', 'pattern-builder' ),
+					'modalSize'   => 'medium',
+				),
+			)
+			: array();
+
+		$actions = Pattern_Builder_Security::theme_write_status()['allowed']
+			? array_merge(
+				array(
+					array(
+						'id'        => 'pattern-builder-move-to-theme',
+						'label'     => __( 'Move to theme', 'pattern-builder' ),
+						'isPrimary' => true,
+					),
+					array(
+						'id'        => 'pattern-builder-copy-to-theme',
+						'label'     => __( 'Copy to theme', 'pattern-builder' ),
+						'isPrimary' => true,
+					),
+					$edit,
+					array(
+						'id'                => 'pattern-builder-rename',
+						'label'             => __( 'Rename', 'pattern-builder' ),
+						'modalHeader'       => __( 'Rename', 'pattern-builder' ),
+						'modalFocusOnMount' => 'firstContentElement',
+					),
+					array(
+						'id'                => 'pattern-builder-duplicate',
+						'label'             => _x( 'Duplicate', 'action label', 'pattern-builder' ),
+						'modalHeader'       => _x( 'Duplicate pattern', 'action label', 'pattern-builder' ),
+						'modalFocusOnMount' => 'firstContentElement',
+					),
+					array(
+						'id'    => 'pattern-builder-move-to-site',
+						'label' => __( 'Move to site', 'pattern-builder' ),
+					),
+				),
+				$save,
+				array(
+					array(
+						'id'    => 'pattern-builder-delete',
+						'label' => __( 'Delete', 'pattern-builder' ),
+					),
+				)
+			)
+			: array_merge( array( $edit ), $save );
+
+		foreach ( $actions as $index => $action ) {
+			$actions[ $index ]['context'] = 'list';
+		}
+
+		return $actions;
+	}
+
+	/**
+	 * Registers the plugin's actions on the Patterns list. It runs before core registers its
+	 * own, which is what puts them first in a row's menu without touching anyone else's.
 	 *
 	 * @return void
 	 */
 	public function register_actions(): void {
-		wp_unregister_entity_actions( self::ENTITY_KIND, Pattern_Builder_Entity::POST_TYPE, self::ROWLESS_ACTIONS );
+		$actions = self::has_module( self::ACTIONS_MODULE ) ? self::action_definitions() : array();
 
-		if ( ! self::has_module( self::ACTIONS_MODULE ) ) {
+		if ( $actions ) {
+			wp_register_entity_actions( self::ORIGIN, self::ENTITY_KIND, self::ENTITY_NAME, $actions, self::ACTIONS_MODULE );
+		}
+	}
+
+	/**
+	 * Has core's Duplicate offered only where a site pattern is the right result, by pointing
+	 * it at the module that narrows it. The registry cannot change an action, so this one is
+	 * taken out and put back as it was but for its module; nothing else is touched.
+	 *
+	 * @return void
+	 */
+	public function narrow_core_duplicate(): void {
+		if ( ! self::has_module( self::CORE_ACTIONS_MODULE ) ) {
 			return;
 		}
 
-		wp_register_entity_actions(
-			self::ORIGIN,
-			self::ENTITY_KIND,
-			Pattern_Builder_Entity::POST_TYPE,
-			self::theme_pattern_actions(),
-			self::ACTIONS_MODULE
-		);
+		$duplicate = null;
+		foreach ( wp_get_registered_entity_actions( self::ENTITY_KIND, self::ENTITY_NAME ) as $action ) {
+			if ( self::CORE_DUPLICATE === $action['id'] ) {
+				$duplicate = $action;
+			}
+		}
 
-		wp_register_entity_actions(
+		if ( null === $duplicate ) {
+			return;
+		}
+
+		$origin = $duplicate['origin']['registeredBy'] ?? 'core';
+		unset( $duplicate['origin'] );
+
+		wp_unregister_entity_actions( self::ENTITY_KIND, self::ENTITY_NAME, array( self::CORE_DUPLICATE ) );
+		wp_register_entity_actions( $origin, self::ENTITY_KIND, self::ENTITY_NAME, array( $duplicate ), self::CORE_ACTIONS_MODULE );
+	}
+
+	/**
+	 * Points core's title and sync status fields of the Patterns list at the module that
+	 * renders them for every kind of pattern. Nothing a field needs to work is changed
+	 * here: if the module does not load, the fields are core's again.
+	 *
+	 * @return void
+	 */
+	public function update_fields(): void {
+		if ( ! self::has_module( self::FIELDS_MODULE ) ) {
+			return;
+		}
+
+		wp_update_entity_fields(
 			self::ORIGIN,
 			self::ENTITY_KIND,
 			self::ENTITY_NAME,
 			array(
-				array(
-					'id'        => 'pattern-builder-edit',
-					'label'     => __( 'Edit', 'pattern-builder' ),
-					'isPrimary' => true,
-				),
+				array( 'id' => 'title' ),
+				array( 'id' => 'sync-status' ),
 			),
-			self::ACTIONS_MODULE
+			self::FIELDS_MODULE
 		);
 	}
 
 	/**
 	 * What can be done with a theme pattern from its own editor, in the menu the editor keeps
-	 * beside the pattern's name.
+	 * beside the pattern's name. They are registered for the theme pattern's own entity, which
+	 * no list shows, so they are never a row's.
+	 *
+	 * Someone who cannot manage the theme is offered none of them, and the ones that write the
+	 * theme are offered only where the theme can be written.
 	 *
 	 * @return array[] The action definitions.
 	 */
 	public static function theme_pattern_actions(): array {
-		return array(
+		if ( ! current_user_can( 'edit_theme_options' ) ) {
+			return array();
+		}
+
+		$exports = array(
 			array(
-				'id'    => 'pattern-builder-duplicate',
-				'label' => __( 'Duplicate', 'pattern-builder' ),
-			),
-			array(
-				'id'    => 'pattern-builder-export-json',
+				'id'    => 'pattern-builder-editor-export-json',
 				'label' => __( 'Export JSON', 'pattern-builder' ),
 			),
 			array(
-				'id'    => 'pattern-builder-export-markup',
+				'id'    => 'pattern-builder-editor-export-markup',
 				'label' => __( 'Export markup', 'pattern-builder' ),
 			),
-			array(
-				'id'    => 'pattern-builder-convert',
-				'label' => __( 'Convert to User Pattern', 'pattern-builder' ),
-			),
-			array(
-				'id'    => 'pattern-builder-delete',
-				'label' => __( 'Delete', 'pattern-builder' ),
-			),
 		);
+
+		if ( ! Pattern_Builder_Security::theme_write_status()['allowed'] ) {
+			return $exports;
+		}
+
+		return array_merge(
+			array(
+				array(
+					'id'                => 'pattern-builder-editor-duplicate',
+					'label'             => _x( 'Duplicate', 'action label', 'pattern-builder' ),
+					'modalHeader'       => _x( 'Duplicate pattern', 'action label', 'pattern-builder' ),
+					'modalFocusOnMount' => 'firstContentElement',
+				),
+			),
+			$exports,
+			array(
+				array(
+					'id'    => 'pattern-builder-editor-move-to-site',
+					'label' => __( 'Move to site', 'pattern-builder' ),
+				),
+				array(
+					'id'    => 'pattern-builder-editor-delete',
+					'label' => __( 'Delete', 'pattern-builder' ),
+				),
+			)
+		);
+	}
+
+	/**
+	 * Leaves a theme pattern's own menu holding the plugin's actions and nothing else.
+	 *
+	 * WordPress gives every post type actions that act on a row — its Trash would delete a
+	 * theme pattern's file outright — and adds to them from one release to the next, as any
+	 * plugin may. None of them can know what a pattern kept as a file is, so every one is
+	 * taken away, whoever registered it, after everyone has had their turn.
+	 *
+	 * @return void
+	 */
+	public function register_theme_pattern_actions(): void {
+		wp_unregister_entity_actions( self::ENTITY_KIND, Pattern_Builder_Entity::POST_TYPE );
+
+		$actions = self::has_module( self::EDITOR_ACTIONS_MODULE ) ? self::theme_pattern_actions() : array();
+
+		if ( $actions ) {
+			wp_register_entity_actions( self::ORIGIN, self::ENTITY_KIND, Pattern_Builder_Entity::POST_TYPE, $actions, self::EDITOR_ACTIONS_MODULE );
+		}
 	}
 
 	/**
@@ -212,7 +398,7 @@ class Pattern_Builder_Site_Editor {
 	 * @return bool Whether the fields are registered with a module to complete them.
 	 */
 	public static function shows_pattern_settings(): bool {
-		return self::is_available() && self::has_module( self::FIELDS_MODULE );
+		return self::is_available() && self::has_module( self::SETTINGS_MODULE );
 	}
 
 	/**
@@ -222,7 +408,7 @@ class Pattern_Builder_Site_Editor {
 	 * @return void
 	 */
 	public function register_pattern_settings(): void {
-		if ( ! self::has_module( self::FIELDS_MODULE ) ) {
+		if ( ! self::has_module( self::SETTINGS_MODULE ) ) {
 			return;
 		}
 
@@ -232,7 +418,7 @@ class Pattern_Builder_Site_Editor {
 			self::ENTITY_KIND,
 			Pattern_Builder_Entity::POST_TYPE,
 			self::pattern_settings_fields(),
-			self::FIELDS_MODULE
+			self::SETTINGS_MODULE
 		);
 	}
 
@@ -356,7 +542,7 @@ class Pattern_Builder_Site_Editor {
 	 * @return \WP_View_Config_Data|mixed The configuration, with the form set.
 	 */
 	public function pattern_settings_form( $data ) {
-		if ( ! is_object( $data ) || ! method_exists( $data, 'set' ) || ! self::has_module( self::FIELDS_MODULE ) ) {
+		if ( ! is_object( $data ) || ! method_exists( $data, 'set' ) || ! self::has_module( self::SETTINGS_MODULE ) ) {
 			return $data;
 		}
 
@@ -434,19 +620,22 @@ class Pattern_Builder_Site_Editor {
 				'adminEditorUrl' => admin_url( 'themes.php?page=pattern-builder' ),
 				'restNamespace'  => 'pattern-builder/v1',
 				'stylesheet'     => get_stylesheet(),
+				'themeWrite'     => Pattern_Builder_Security::theme_write_status(),
 			)
 		);
 	}
 
 	/**
-	 * Marks the registered patterns that are files in the theme, in the list the editors read.
+	 * Says where each registered pattern comes from, in the list the editors read: a file in
+	 * the theme, synced or not; one the theme's `theme.json` asked the pattern directory for;
+	 * or something else's registration. WordPress's own are left unmarked.
 	 *
 	 * @param WP_REST_Response|mixed $response Result to send to the client.
 	 * @param array|mixed            $handler  Route handler used for the request.
 	 * @param WP_REST_Request|mixed  $request  Request used to generate the response.
 	 * @return WP_REST_Response|mixed The response.
 	 */
-	public function mark_theme_patterns( $response, $handler, $request ) {
+	public function mark_pattern_sources( $response, $handler, $request ) {
 		if ( ! $response instanceof WP_REST_Response
 			|| ! $request instanceof WP_REST_Request
 			|| self::PATTERNS_ROUTE !== $request->get_route()
@@ -455,8 +644,7 @@ class Pattern_Builder_Site_Editor {
 			return $response;
 		}
 
-		$theme_slugs = array_flip( ( new Pattern_File_Store() )->get_theme_pattern_slugs() );
-
+		$theme_slugs   = array_flip( ( new Pattern_File_Store() )->get_theme_pattern_slugs() );
 		$patterns      = $response->get_data();
 		$suffix_length = strlen( Synced_Patterns::INSERTER_SUFFIX );
 
@@ -472,6 +660,11 @@ class Pattern_Builder_Site_Editor {
 
 			if ( isset( $theme_slugs[ $slug ] ) ) {
 				$patterns[ $index ][ self::SOURCE_PROPERTY ] = 'theme';
+				$patterns[ $index ][ self::SYNCED_PROPERTY ] = Synced_Patterns::is_synced( $slug );
+			} elseif ( 'pattern-directory/theme' === ( $pattern['source'] ?? '' ) ) {
+				$patterns[ $index ][ self::SOURCE_PROPERTY ] = 'theme-directory';
+			} elseif ( ! Pattern_File_Store::is_wordpress_own( $pattern ) ) {
+				$patterns[ $index ][ self::SOURCE_PROPERTY ] = 'plugin';
 			}
 		}
 

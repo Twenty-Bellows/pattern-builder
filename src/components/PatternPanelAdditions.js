@@ -13,8 +13,7 @@ import {
 import { moreVertical } from '@wordpress/icons';
 import { __, _x } from '@wordpress/i18n';
 import { useDispatch, useSelect } from '@wordpress/data';
-import { useEffect, useRef } from '@wordpress/element';
-import { addAction, removeAction } from '@wordpress/hooks';
+import { useEffect } from '@wordpress/element';
 import { store as coreStore } from '@wordpress/core-data';
 
 import { PatternSettingsPanel } from './PatternSettingsPanel';
@@ -74,12 +73,6 @@ export const PatternPanelAdditionsPlugin = () => {
 		</>
 	);
 };
-
-/**
- * The action a theme pattern's entries in the editor's own Actions menu send, on a
- * WordPress that has one. Mirrors `PATTERN_ACTION_HOOK` in the script module behind them.
- */
-const PATTERN_ACTION_HOOK = 'patternBuilder.patternAction';
 
 /**
  * What can be done with the whole pattern.
@@ -189,41 +182,6 @@ export function PatternActionsMenu( { patternPost, postType } ) {
 			{ dialogs }
 		</>
 	);
-}
-
-/**
- * The same actions with no menu of their own, for a WordPress whose editor lists them in
- * the menu beside the pattern's name: this does what an entry there asks for.
- *
- * @param {Object} props             Component props.
- * @param {Object} props.patternPost The pattern's record, as last saved.
- * @param {string} props.postType    'pb_pattern' or 'wp_block'.
- */
-function PatternActionsListener( { patternPost, postType } ) {
-	const { items, isBusy, dialogs } = usePatternMenu( {
-		patternPost,
-		postType,
-	} );
-	const latest = useRef();
-	latest.current = { items, isBusy };
-
-	useEffect( () => {
-		const namespace = 'pattern-builder/pattern-actions';
-
-		addAction( PATTERN_ACTION_HOOK, namespace, ( id ) => {
-			const item = latest.current.items.find(
-				( candidate ) => candidate.id === id
-			);
-
-			if ( item && ! ( item.waits && latest.current.isBusy ) ) {
-				item.run();
-			}
-		} );
-
-		return () => removeAction( PATTERN_ACTION_HOOK, namespace );
-	}, [] );
-
-	return dialogs;
 }
 
 /**
@@ -349,7 +307,7 @@ export const PatternBuilderPanel = ( { patternPost, record, postType } ) => {
 	const inSidebar = settingsAreInSidebar();
 
 	// The editor shows a theme pattern's settings as its own fields and lists its actions
-	// in its own menu, so what is left of the plugin's is what those two call on.
+	// in its own menu, so little of the plugin's is left to show.
 	if ( inSidebar && postType === THEME_PATTERN ) {
 		return (
 			<>
@@ -363,10 +321,6 @@ export const PatternBuilderPanel = ( { patternPost, record, postType } ) => {
 						) }
 					</PluginPostStatusInfo>
 				) }
-				<PatternActionsListener
-					patternPost={ patternPost }
-					postType={ postType }
-				/>
 				<PatternCloud
 					patternPost={ patternPost }
 					postType={ postType }

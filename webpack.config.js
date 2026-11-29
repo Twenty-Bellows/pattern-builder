@@ -32,6 +32,11 @@ module.exports = [
 				'./src/site-editor/pattern-actions.js',
 			'site-editor/pattern-settings-fields':
 				'./src/site-editor/pattern-settings-fields.js',
+			'site-editor/theme-pattern-actions':
+				'./src/site-editor/theme-pattern-actions.js',
+			'site-editor/pattern-fields': './src/site-editor/pattern-fields.js',
+			'site-editor/core-pattern-actions':
+				'./src/site-editor/core-pattern-actions.js',
 		},
 		optimization: {
 			...moduleConfig.optimization,
@@ -42,7 +47,12 @@ module.exports = [
 			...moduleConfig.plugins.filter(
 				( plugin ) => ! isDependencyExtraction( plugin )
 			),
-			new ScriptModuleExternalsPlugin(),
+			new ScriptModuleExternalsPlugin( {
+				// Core's own entity modules, which WordPress registers but the stock list does not know.
+				requestToExternalModule: ( request ) =>
+					/^@wordpress\/core-(fields|actions)\//.test( request ) ||
+					undefined,
+			} ),
 		],
 	},
 ];

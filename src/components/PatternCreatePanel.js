@@ -31,7 +31,6 @@ import { navigateToPattern } from '../utils/patternNavigation';
 import { BlockTypePicker } from './BlockTypePicker';
 import {
 	PATTERN_KIND_GROUPS,
-	DESIGN,
 	STORAGE_FIELD,
 	POST_TYPES_FIELD,
 	BLOCK_TYPES_FIELD,
@@ -39,7 +38,6 @@ import {
 	TEMPLATE_PART_AREA_FIELD,
 	TEMPLATE_TYPES,
 	TEMPLATE_PART_AREAS,
-	getPatternKind,
 	getPatternKindsInGroup,
 	getInitialValues,
 	kindHasField,
@@ -219,18 +217,10 @@ function TemplatePartAreaField( { value, onChange } ) {
 /**
  * The kinds, grouped, as a list to pick from.
  *
- * @param {Object}   props              Component props.
- * @param {string}   props.selectedKind The chosen kind's key, where one stays chosen.
- * @param {Function} props.onSelect     Called with a kind key.
- * @param {string}   props.layout       'columns' (the modal) or 'stacked' (the editor
- *                                      sidebar).
+ * @param {Object}   props          Component props.
+ * @param {Function} props.onSelect Called with a kind key.
  */
-export function PatternKindList( {
-	selectedKind,
-	onSelect,
-	layout = 'columns',
-} ) {
-	const isStacked = 'stacked' === layout;
+export function PatternKindList( { onSelect } ) {
 	const groupId = useInstanceId(
 		PatternKindList,
 		'pattern-builder-create-group'
@@ -238,10 +228,7 @@ export function PatternKindList( {
 
 	return (
 		<div
-			className={
-				'pattern-builder-create__kinds' +
-				( isStacked ? ' is-stacked' : '' )
-			}
+			className="pattern-builder-create__kinds"
 			role="group"
 			aria-label={ __( 'Kind of pattern', 'pattern-builder' ) }
 		>
@@ -262,17 +249,7 @@ export function PatternKindList( {
 						<button
 							key={ item.key }
 							type="button"
-							aria-pressed={
-								isStacked
-									? undefined
-									: item.key === selectedKind
-							}
-							className={
-								'pattern-builder-create__kind' +
-								( ! isStacked && item.key === selectedKind
-									? ' is-selected'
-									: '' )
-							}
+							className="pattern-builder-create__kind"
 							onClick={ () => onSelect( item.key ) }
 						>
 							<Icon icon={ item.icon } size={ 24 } />
@@ -284,7 +261,7 @@ export function PatternKindList( {
 									{ item.summary }
 								</span>
 							</span>
-							{ isStacked && <Icon icon={ chevronRight } /> }
+							<Icon icon={ chevronRight } />
 						</button>
 					) ) }
 				</div>
@@ -299,9 +276,8 @@ export function PatternKindList( {
  * @param {Object}   props           Component props.
  * @param {Object}   props.kind      The chosen kind.
  * @param {Function} props.onCreated Called with the created pattern.
- * @param {string}   props.layout    'columns' (the modal) or 'stacked' (the editor sidebar).
  */
-export function PatternCreateForm( { kind, onCreated, layout = 'columns' } ) {
+export function PatternCreateForm( { kind, onCreated } ) {
 	const { onNavigateToEntityRecord } = useSelect( ( select ) => {
 		const { getSettings } = select( blockEditorStore );
 		return {
@@ -355,23 +331,10 @@ export function PatternCreateForm( { kind, onCreated, layout = 'columns' } ) {
 			} );
 	};
 
-	const isStacked = 'stacked' === layout;
-
 	return (
-		<div
-			className={
-				'pattern-builder-create__detail' +
-				( isStacked ? ' is-stacked' : '' )
-			}
-		>
+		<div className="pattern-builder-create__detail">
 			<div className="pattern-builder-create__body">
 				<div className="pattern-builder-create__intro">
-					{  }
-					{ ! isStacked && (
-						<h3 className="pattern-builder-create__title">
-							{ kind.label }
-						</h3>
-					) }
 					<p className="pattern-builder-create__description">
 						{ kind.description }
 					</p>
@@ -465,23 +428,3 @@ export function PatternCreateForm( { kind, onCreated, layout = 'columns' } ) {
 		</div>
 	);
 }
-
-/**
- * Creates a pattern from one of a few kinds, both panes at once.
- *
- * @param {Object}   props           Component props.
- * @param {Function} props.onCreated Called with the created pattern.
- */
-export const PatternCreatePanel = ( { onCreated } ) => {
-	const [ kindKey, setKindKey ] = useState( DESIGN );
-
-	return (
-		<div className="pattern-builder-create">
-			<PatternKindList selectedKind={ kindKey } onSelect={ setKindKey } />
-			<PatternCreateForm
-				kind={ getPatternKind( kindKey ) }
-				onCreated={ onCreated }
-			/>
-		</div>
-	);
-};
