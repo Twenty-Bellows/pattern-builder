@@ -282,6 +282,64 @@ test.describe( 'Saving styles in the Site Editor', () => {
 		expect( await site.debugLog() ).toBe( '' );
 	} );
 
+	test( 'writes CSS typed into the Styles screen’s Additional CSS', async ( {
+		admin,
+		page,
+		site,
+	} ) => {
+		// The Styles screen is another screen before 7.2; what a save does is held above on both.
+		test.skip( ! site.isWordPress( '>= 7.2' ), 'Needs WordPress >= 7.2.' );
+
+		await admin.visitSiteEditor();
+		await page
+			.getByRole( 'region', { name: 'Navigation' } )
+			.getByRole( 'button', { name: 'Styles', exact: true } )
+			.click();
+		const styles = page.getByRole( 'region', { name: 'Styles' } );
+		await styles.getByRole( 'button', { name: 'More' } ).click();
+		await page.getByRole( 'menuitem', { name: 'Additional CSS' } ).click();
+		await styles
+			.getByRole( 'textbox' )
+			.first()
+			.fill( '.wp-site-blocks { word-spacing: 5px; }' );
+
+		await page
+			.getByRole( 'region', { name: 'Navigation' } )
+			.getByRole( 'button', { name: /^(Save|Review)/ } )
+			.click();
+		// WordPress lists what changed, with a tick beside each, and saves what is ticked.
+		await page
+			.getByRole( 'dialog', { name: 'Review changes' } )
+			.getByRole( 'button', { name: 'Save', exact: true } )
+			.click();
+
+		const saved = snackbar( page, 'Saved to theme · theme.json' );
+		await expect( saved ).toBeVisible();
+		expect(
+			JSON.parse( await site.themeFile( 'theme.json' ) ).styles.css
+		).toBe( '.wp-site-blocks { word-spacing: 5px; }' );
+
+		// The screen shows it as the theme's now, with nothing of the site's to reset or save.
+		await expect( styles.getByRole( 'textbox' ).first() ).toHaveValue(
+			'.wp-site-blocks { word-spacing: 5px; }'
+		);
+		await expect(
+			page
+				.getByRole( 'region', { name: 'Navigation' } )
+				.getByRole( 'button', { name: 'Saved' } )
+		).toBeDisabled();
+		await styles.getByRole( 'button', { name: 'More' } ).click();
+		await expect(
+			page.getByRole( 'menuitem', { name: 'Reset styles' } )
+		).toBeDisabled();
+
+		await page.goto( '/' );
+		await expect( page.locator( '.wp-site-blocks' ) ).toHaveCSS(
+			'word-spacing',
+			'5px'
+		);
+	} );
+
 	test( 'writes a change made with a style variation in use into the variation’s file', async ( {
 		admin,
 		editor,
