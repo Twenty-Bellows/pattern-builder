@@ -559,14 +559,14 @@ direct one and has no connection details for it, that fails however the
 folders are owned. The guard sets the filesystem up and answers
 `pattern_builder_filesystem_unavailable` when it can't.
 
-`safe_file_write()`, `safe_file_delete()` and `safe_file_move()` are the only
-functions that touch a theme file or make a theme folder, and each asks the
+`safe_file_write()`, `safe_file_replace()`, `safe_file_delete()` and
+`safe_file_move()` are the only functions that touch a theme file or make a theme folder, and each asks the
 guard itself, so no caller can go around it. A path in neither theme (a
 temporary file, the uploads folder) isn't the guard's business and passes. An operation of several steps
 also asks before its first, so it can't stop half-way for a reason that was
 knowable at the start: a save before it imports the pattern's images, a
 conversion before it writes the file or creates the post, a plugin copy before
-the first of its files, a font before it fetches a face, a template before a
+the first of its files, a new category before either of its two files, a font before it fetches a face, a template before a
 customization is folded, a cloud install into the theme before anything is
 downloaded. A cloud install as a *user* pattern still lands where the theme
 can't be written; a style variation it carries is reported as refused. An
@@ -589,6 +589,243 @@ notice, which since WordPress 7.2 says only that updating failed and to try
 again. It does that for a refusal only: this plugin's own, or another 4xx that
 comes in plain words. A server error, an answer that isn't JSON and a lost
 connection keep the editor's notice and its details.
+
+## Pattern categories
+
+WordPress has no way to declare a pattern category without PHP: a `Categories:`
+header names slugs, and a slug nothing registered files the pattern under
+Uncategorized. So the theme carries its own. `Pattern_Builder_Theme_Categories`
+keeps one file in the active theme, `inc/pattern-categories.php`, and
+`Pattern_Builder_Functions_File` makes sure the theme's `functions.php` loads
+it. These two are the only PHP Pattern Builder writes into a theme outside
+pattern files, and both run with the plugin gone.
+
+### The generated file
+
+The file is generated, whole, every time, from a list of slugs and labels:
+
+```php
+add_action(
+	'init',
+	static function () {
+		$categories = array(
+			'pricing' => __( 'Pricing', 'my-theme' ),
+		);
+
+		$registry = WP_Block_Pattern_Categories_Registry::get_instance();
+
+		foreach ( $categories as $name => $label ) {
+			if ( ! $registry->is_registered( (string) $name ) ) {
+				register_block_pattern_category( (string) $name, array( 'label' => $label ) );
+			}
+		}
+	}
+);
+```
+
+Above that sits a comment saying Pattern Builder generates the file, that a
+copy changed by hand is left alone, and to register a category of your own
+from `functions.php` instead; and the usual `ABSPATH` check.
+
+- **It is made from data, never from anyone's code.** A slug goes through
+  `sanitize_title()`, and a name that isn't a slug of its own after that (an
+  empty one, `0`, one a filter keeps changing) is dropped. A label has its line
+  breaks and control characters turned into spaces and is kept to 200
+  characters, since one can come from another site as a collection's title. A
+  category with no label gets its slug in words. Cleaning a value that was
+  already cleaned changes nothing, which is what lets the file be read back.
+  Each value then lands inside a single-quoted PHP string, where
+  a backslash and a quote are the only characters PHP reads, and both are
+  escaped. Nothing is written into a comment. A label of `?>`, `*/`, `<?php`,
+  `$var` or `' ); evil(); //` comes out as those characters in a string.
+- **Labels are translatable with the theme's text domain**, read from the
+  `Text Domain` header of its `style.css`. A theme that names none gets its
+  labels as plain strings: a domain it never declared would be a guess. When it
+  gains one, the next category added rewrites the file with it.
+- **It registers on `init` from a closure**, so there is no function name for
+  two themes to collide over, and loading the file twice hooks two closures of
+  which the second finds everything registered.
+- **It never overrides a registration.** A category something registered
+  earlier keeps its label. A child theme's `functions.php` runs before its
+  parent's, so when both declare a slug the child's label is the one used, and
+  nothing warns.
+- **It needs only WordPress.** The plugin never includes the file itself. The
+  theme does.
+
+### Reading it back
+
+The list has to be read to add to it, and the file is the only place it is
+kept: nothing is mirrored into the database. `declared()` reads the file as
+text and never runs it. The lines between the fixed opening and the fixed
+ending are matched one by one against the one shape the generator writes, the
+file is generated again from what was matched, and the result has to equal the
+file byte for byte. Anything else, down to a changed space, was changed by
+hand, and `plan()` and `add()` answer `pattern_builder_categories_file_edited`
+without writing: the file is never half-rewritten, and a person who has taken
+it over keeps it. The refusal says to register the category there or in
+`functions.php`. A file that couldn't be read, or a line the matcher failed on
+rather than didn't match, is a different answer,
+`pattern_builder_categories_file_unreadable`: it says nothing about whether
+anyone changed the file, and the next attempt may succeed. Parsing arbitrary PHP was the alternative, and it can't be
+done reliably; a second copy of the list in an option was the other, and it
+would have been a mirror.
+
+A file written without a text domain is recognised as generated when the theme
+has one by now, and the other way round, since the domain is read from the file
+itself for that comparison.
+
+**Nothing is ever taken out.** A category no pattern uses is harmless, and one
+a person added on purpose isn't Pattern Builder's to prune. Adding a slug the
+file already declares keeps the label it has.
+
+### The line in `functions.php`
+
+```php
+require_once __DIR__ . '/inc/pattern-categories.php';
+```
+
+`__DIR__` makes it the file beside this `functions.php`, so in a child theme it
+is the child's, it works inside a namespace, and it calls no function. It is
+not wrapped in `file_exists()`: the file is written before the line is, nothing
+here deletes it, and a deploy that lost it should fail where someone will see
+it rather than quietly lose the categories.
+
+`with_require()` takes the file's source and answers the source to write. It
+reads the file with PHP's tokenizer (`token_get_all()` with `TOKEN_PARSE`,
+which also runs PHP's parser over it, so no process is spawned to lint) and
+does one of four things:
+
+| The file | What happens |
+|---|---|
+| Missing, empty, or only white space | A minimal one is written: the opening tag and the line. |
+| Already has a statement that loads the file | Nothing. See below for what counts. |
+| Larger than 256 KB (`MAX_BYTES`) | Nothing is changed, and the person is given the line to add: tokenizing costs many times a file's size in memory. |
+| Anything else that parses | The line is added, on a line of its own, and nothing else changes. |
+| A file the line can't be placed in with certainty | Nothing is changed, and the person is given the line to add. |
+
+**What counts as already loading it** is deliberately narrow, because the two
+mistakes aren't alike. A line wrongly taken for one that loads the file costs
+the category on the next request, with nothing said. A line wrongly not taken
+for one costs a second load of a file that is harmless to load twice. So it has
+to be a `require`, `require_once`, `include` or `include_once` that is a
+statement of its own at the top level of the file (not inside a function or a
+condition, which may never run, and not after a top-level `return` or `exit`),
+whose path is this theme's own folder followed by exactly
+`/inc/pattern-categories.php`: `__DIR__`, `dirname( __FILE__ )`,
+`get_stylesheet_directory()`, `STYLESHEETPATH`, or `get_theme_file_path()` with
+the path as its argument. `get_template_directory()`, `TEMPLATEPATH` and
+`get_parent_theme_file_path()` count too, except in a child theme, where they
+name the parent's folder. A comment isn't a statement. A path in pieces, in a
+variable or in another folder doesn't count.
+
+One case reading can't settle is settled by what happened: when the file has
+such a line, `functions.php` ran in this request, the generated file was there
+before this request wrote anything, and it still wasn't loaded, the line isn't
+one that runs. `add()` then answers `manual` with the instruction, as for a
+file it left alone. On the very first add there is nothing yet to have been
+loaded, so that case falls to the standing notice on the next page.
+
+**Where the line goes.** At the top: after the opening tag, the file's header
+comment, and any `declare`, `namespace` and `use` lines, which PHP requires
+come first. The end of the file is where a person might put it, but the end is
+where a closing `?>`, markup after it, or an early `return` can leave a line
+that never runs, silently. The top has no such case, and what the file does
+afterwards can't affect a line that only hooks `init`. A comment that opens the
+file counts as its header when a blank line follows it; one that sits directly
+on a function is that function's, and the line goes above it. The line takes
+the file's own line endings, and a byte order mark stays where it was. It is
+never indented, being a statement at the top level, so tabs and spaces don't
+come into it.
+
+**The check before writing.** The changed source has to parse; it has to now
+contain a statement that loads the file; and its tokens, white space aside,
+have to be the original's with the line's five tokens added at the one place
+and nothing else different.
+
+The parser is not the compiler, and one thing parses that doesn't compile: a
+statement above `declare( strict_types=1 )`. So the line is never placed above
+a `declare`, whatever else is true of the file.
+
+**What is left alone**, with `pattern_builder_functions_php_left_alone` as the
+reason: a file with a syntax error, one that doesn't begin with `<?php`, one
+whose code is inside `namespace { }` brackets (where a statement outside them
+is a fatal error, and which block it belongs in isn't Pattern Builder's to
+choose), one whose `declare`, `namespace` or `use` line ends in `?>` or a block
+rather than a semicolon, one whose opening lines share a line with other code,
+and one over the size limit. The
+generated file is still written, so the category is there the moment the line
+is. `add()` answers with `functions` set to `manual` and the message as
+`notice`, which the Categories control shows; and until something loads the
+file, `unloaded_notice()` puts the same instruction on the browse page, through
+`categoriesNote` in `patternBuilderSettings`.
+
+**A theme that loads `inc/*.php` in a loop** can't be recognised by reading it.
+Two things cover it. When the generated file already exists and ran in this
+request (`is_loaded()` asks `get_included_files()`), `functions.php` isn't read
+at all, whatever loaded it. And on the first add, when there is nothing yet to
+have been loaded, the line is added anyway: `require_once` skips a file the
+loop already loaded, and if the loop comes second the file runs twice, which is
+harmless by construction.
+
+Both writes go through `safe_file_replace()` and so through
+`guard_theme_write()`, and `plan()` asks the guard about both files before
+either is written. `functions.php` runs on every request, so half of one is a
+site that is down: the new contents are written to a file beside it and renamed
+over it, which a reader sees as the old file or the new and never part of
+either, and the file keeps the permissions it had. Where the rename can't be
+done (the folder can't be written, the file belongs to another user, the host
+writes over FTP) the file is written in place, read back, and put back as it
+was if what is there isn't what was written. Either way the bytes are read
+back and compared. `add()` holds a lock for the length of an add, so two at
+once don't each read the list before the other has written it. They go into the active theme only: under a child theme, the
+child's `inc/pattern-categories.php` and the child's `functions.php`. The
+parent's are never read for this, and WordPress loads both `functions.php`
+files, so a parent's own generated file keeps working.
+
+### What adds a category
+
+- **The Categories control** of a theme pattern (`PatternCategoriesControl`)
+  suggests the registered categories, and a name that matches none is offered
+  as `Add "Pricing" to the theme`. Choosing it calls
+  `POST /pattern-builder/v1/categories` (`edit_theme_options` and the REST
+  nonce), which adds the category and answers with every registered category,
+  so the token shows its label at once; core's own list is fetched again
+  behind it. A user pattern's control is unchanged: its categories are terms,
+  which the taxonomy creates as they are named.
+- **Move to theme.** A user pattern's categories are `wp_pattern_category`
+  terms, and a theme file can only name a slug. `convert_user_pattern_to_theme()`
+  declares each one nothing registers, under the term's name, and asks `plan()`
+  first so a category that can't be declared stops the conversion before the
+  file is written.
+- **Copy to theme.** A plugin pattern's categories are registered by that
+  plugin and would go when it does, so `copy_plugin_pattern()` declares them in
+  the theme with the labels the registry has, for the pattern and for each one
+  it places. Three kinds are not brought: WordPress's own; one the active theme
+  or its parent registers in its own files, which `registered_by_the_theme()`
+  finds by reading them for literal `register_block_pattern_category()` calls;
+  and one nothing registered, which has no label to bring. A category
+  registered under a name that isn't a slug can't be carried by the file, and
+  the copy answers with those under `categoriesLeft`.
+
+Each of these asks `plan()` before its first write and calls `add()` only once
+the pattern is written, so a pattern that couldn't be stored leaves no category
+behind.
+- **A collection installed into the theme**
+  ([`collections.md`](collections.md)).
+- **An agent**, through `newCategories` on `create-pattern` and
+  `update-pattern` ([`abilities.md`](abilities.md)).
+
+`lacking()` is what the first two ask: the slugs nothing registers, plus those
+only this plugin registers on a collection's behalf, which a theme has to
+declare to keep.
+
+**On multisite** a theme's files are shared by every site that uses the theme.
+A category one site's administrator adds is declared in that shared file and so
+registered on every one of those sites, and the line in `functions.php` is
+theirs too. That is what a theme file is, and the same is true of a pattern
+saved into it, but a category shows in each site's inserter once a pattern uses
+it. `edit_theme_options` is a site-level capability, so this reach doesn't need
+a network administrator.
 
 ## Converting between theme and user
 
@@ -634,7 +871,10 @@ file, then repoints, then deletes the post, so at every point each reference
 names something that exists. What it can't reach stops it: a parent theme's
 file or a plugin's pattern that places the post would be left naming a post
 that is gone, so `blockers()` names them and the conversion answers
-`pattern_builder_unreachable_place` before anything changes.
+`pattern_builder_unreachable_place` before anything changes. The pattern's
+categories come with it: the terms nothing registers are declared in the theme
+([above](#what-adds-a-category)), after everything that could refuse the
+conversion has been asked and before the file is written.
 
 **Theme to user is refused while the theme places the pattern.** A theme file
 rewritten to `core/block` would name a database ID no other site has, so the
@@ -1120,6 +1360,17 @@ site wrote a reference, so the upgrade can't tell. A network where more than
 one site edited the same theme under 1.x should upgrade from the site that
 edited it first, or check the theme's pattern files afterwards.
 
+A site already on 2.x runs one step per version instead, keyed on
+`PATTERN_BUILDER_VERSION`. The step for 2.4 declares in the theme the collection
+categories earlier versions registered themselves
+([`collections.md`](collections.md)). It writes to the theme, so it runs under
+the same terms as the upgrade above: when someone who may edit the theme opens
+an admin screen, never on an AJAX, cron or REST request, and no more often than
+every five minutes. Where the theme can't take it the stored version stays, the
+plugin goes on registering those categories as it did before, and a notice on
+every admin screen names them, says they would go with the plugin, and gives
+the reason, until a later attempt succeeds or the theme registers them itself.
+
 ## Code map
 
 ### PHP (`includes/`)
@@ -1130,7 +1381,9 @@ edited it first, or check the theme's pattern files afterwards.
 | `Pattern_Builder_Entity` | The rowless `pb_pattern` post type. |
 | `Pattern_Builder_REST_Patterns_Controller` | String-ID CRUD for theme patterns; the collection also lists `wp_block` so one request paints the library, and answers `?source=plugin` with the registered ones. A create with `duplicateOf` duplicates a pattern, and a delete of a pattern in use waits for `confirmed`. |
 | `Pattern_File_Store` | The file pipeline: theme scanning, the registry read behind the Plugin tab, header round-trip, image import/export, conversions, delete and duplicate, cache flushing. |
-| `Pattern_Builder_API` | `POST /pattern-builder/v1/process-theme` (bulk localize / import images), `GET /pattern-builder/v1/conversion`, what converting a pattern would touch, and `GET /pattern-builder/v1/instances`, where a pattern is placed. |
+| `Pattern_Builder_API` | `POST /pattern-builder/v1/process-theme` (bulk localize / import images), `GET /pattern-builder/v1/conversion`, what converting a pattern would touch, `GET /pattern-builder/v1/instances`, where a pattern is placed, and `POST /pattern-builder/v1/categories`, which adds a pattern category to the theme. |
+| `Pattern_Builder_Theme_Categories` | The theme's generated `inc/pattern-categories.php`: generating it, reading it back, adding to it. See [above](#pattern-categories). |
+| `Pattern_Builder_Functions_File` | The one line in the theme's `functions.php` that loads that file, and where it may go. |
 | `Pattern_Builder_Admin` | Appearance → Pattern Builder: the browse grid and the edit-mode boot. |
 | `Pattern_Builder_Editor` | Enqueues the management bundle on block-editor screens. |
 | `Pattern_Builder_Site_Editor` | WordPress 7.2's entity actions and fields for the Site Editor's Patterns list, and the script modules behind them. See [above](#the-site-editors-patterns-list). |
@@ -1145,7 +1398,7 @@ edited it first, or check the theme's pattern files afterwards.
 | `Pattern_Builder_Template_Checks` | The markup checks, plus what a theme file may not carry and what will not travel with it. |
 | `Pattern_Builder_Usage` | Where a pattern is used: the patterns, templates, template parts and posts that place it, directly or through another pattern. See [`abilities.md`](abilities.md). |
 | `Pattern_Builder_References` | Every place that names a pattern, the rewrite that points them at its new address when it's converted, and the instances a delete asks about. See [above](#converting-between-theme-and-user). |
-| `Pattern_Builder_Migration` | The one-time 1.x upgrade. |
+| `Pattern_Builder_Migration` | The one-time 1.x upgrade, and the step per version after it. |
 | `Pattern_Builder_Security` / `Pattern_Builder_Localization` | The guard on every theme write and the path-validated filesystem helpers behind it; pattern localization. |
 | Vendored runtime | `Pattern_Block`, `Pattern_Resolver`, `Block_Markup`, `Inner_HTML_Processor`, `Synced_Patterns`, `Editor_Support`. |
 
@@ -1188,7 +1441,7 @@ Supporting modules: `src/site-editor/` (`pattern-item`, `settings`), `src/admin/
 `src/cloud/` (see [`cloud.md`](cloud.md)), `src/components/`, `src/objects/`,
 `src/utils/` (`tileKey`, `patternTree`, `blockValidity`, `patternExport`,
 `telemetry`, `bindings`, `patternConversion`, `repointBlocks`,
-`patternDeletion`, and `patternEditorUrl`, which is apart from
+`patternDeletion`, `themeCategories`, and `patternEditorUrl`, which is apart from
 `patternNavigation` so a script module can build an address without the data
 stores), and
 `src/runtime/` (vendored; keep identical to the companion's `src/`).

@@ -3,6 +3,7 @@ import { useState, useEffect, useMemo, useCallback } from '@wordpress/element';
 import {
 	Button,
 	Modal,
+	Notice,
 	SearchControl,
 	SnackbarList,
 	Spinner,
@@ -23,6 +24,7 @@ import { PatternCreatePanel } from '../components/PatternCreatePanel';
 import { PatternBuilderLogo } from '../assets/icons';
 import { TelemetryPrompt } from '../components/TelemetryPrompt';
 import { ThemeWriteNotice } from '../components/ThemeWriteNotice';
+import { unloadedCategoriesNotice } from '../utils/themeCategories';
 import { shouldAskForTelemetry, track } from '../utils/telemetry';
 import {
 	CloudBrowser,
@@ -209,6 +211,10 @@ export function PatternBrowser( {
 		( select ) => select( coreStore ).getBlockPatternCategories(),
 		[]
 	);
+	const userCategories = useSelect(
+		( select ) => select( coreStore ).getUserPatternCategories(),
+		[]
+	);
 	// Over both lists at once: a pattern in either can place one from the other, and its tile
 	// has to be redrawn when what it places changes.
 	const tiles = useMemo(
@@ -261,9 +267,12 @@ export function PatternBrowser( {
 			];
 		}
 
+		// A user pattern's category is a term, which carries its own name.
 		const labelFor = ( slug ) =>
-			( registeredCategories || [] ).find( ( c ) => c.name === slug )
-				?.label || slug;
+			[
+				...( registeredCategories || [] ),
+				...( userCategories || [] ),
+			].find( ( c ) => c.name === slug )?.label || slug;
 
 		const counts = {};
 		let uncategorized = 0;
@@ -309,6 +318,7 @@ export function PatternBrowser( {
 		cloudCollections,
 		collectionPatterns,
 		registeredCategories,
+		userCategories,
 	] );
 
 	const filteredPatterns = useMemo( () => {
@@ -415,6 +425,15 @@ export function PatternBrowser( {
 				</header>
 
 				<ThemeWriteNotice className="pattern-builder-browser__notice" />
+				{ unloadedCategoriesNotice() && (
+					<Notice
+						className="pattern-builder-browser__notice"
+						status="warning"
+						isDismissible={ false }
+					>
+						{ unloadedCategoriesNotice() }
+					</Notice>
+				) }
 
 				<div className="pattern-builder-browser__body">
 					{ collection !== COMMUNITY && ! isAgents && (

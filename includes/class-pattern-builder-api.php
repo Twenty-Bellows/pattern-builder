@@ -92,6 +92,29 @@ class Pattern_Builder_API {
 
 		register_rest_route(
 			'pattern-builder/v1',
+			'/categories',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'add_theme_category' ),
+				'permission_callback' => array( $this, 'write_permission_callback' ),
+				'args'                => array(
+					'label' => array(
+						'description'       => __( 'The category\'s label, as the inserter shows it.', 'pattern-builder' ),
+						'type'              => 'string',
+						'required'          => true,
+						'sanitize_callback' => 'sanitize_text_field',
+					),
+					'name'  => array(
+						'description'       => __( 'The category\'s slug. Made from the label when omitted.', 'pattern-builder' ),
+						'type'              => 'string',
+						'sanitize_callback' => 'sanitize_title',
+					),
+				),
+			)
+		);
+
+		register_rest_route(
+			'pattern-builder/v1',
 			'/binding-fields',
 			array(
 				'methods'             => 'GET',
@@ -509,6 +532,67 @@ class Pattern_Builder_API {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Adds a pattern category to the active theme, and answers with every category now
+	 * registered. A name something already registers is answered as it stands.
+	 *
+	 * @param \WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public function add_theme_category( $request ) {
+		$label = (string) $request['label'];
+		$name  = (string) $request['name'];
+		$name  = '' !== $name ? $name : sanitize_title( $label );
+
+		$usable = Pattern_Builder_Theme_Categories::clean(
+			array(
+				array(
+					'name'  => $name,
+					'label' => $label,
+				),
+			)
+		);
+
+		if ( '' === $label || ! $usable ) {
+			return new WP_Error(
+				'pattern_builder_category_unnamed',
+				__( 'A pattern category needs a name.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$notice = '';
+		$name   = (string) key( $usable );
+
+		if ( Pattern_Builder_Theme_Categories::lacking( array( $name ) ) ) {
+			$added = Pattern_Builder_Theme_Categories::add( $usable );
+
+			if ( is_wp_error( $added ) ) {
+				$data = $added->get_error_data();
+				if ( ! is_array( $data ) || empty( $data['status'] ) ) {
+					$added->add_data( array( 'status' => 500 ) );
+				}
+				return $added;
+			}
+
+			$notice = $added['notice'];
+		}
+
+		$registered = \WP_Block_Pattern_Categories_Registry::get_instance()->get_registered( $name );
+
+		return new WP_REST_Response(
+			array(
+				'category'   => array(
+					'name'  => $name,
+					'label' => is_array( $registered ) && isset( $registered['label'] ) ? (string) $registered['label'] : $label,
+				),
+				'categories' => Pattern_Builder_Theme_Categories::registered(),
+				'notice'     => $notice,
+			),
+			200
+		);
 	}
 
 	/**
