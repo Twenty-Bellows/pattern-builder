@@ -867,7 +867,8 @@ A value that didn't change is never rewritten, so its number form (`1.0`,
 `1e3`), its escapes (`\/`, `\u00e9`), an empty `{}` or `[]`, the order of
 keys, a byte order mark and the last newline or the lack of one all stay. New
 text follows the file: escaped slashes and escaped characters when the file
-escapes them, a space before a comma where the file puts one. A new empty value
+escapes them, a space before a comma or a colon where the file puts one, inside
+a new value as well as before it. A new empty value
 is `{}`, except under a key where theme.json keeps a list (`LIST_KEYS`).
 
 Text that isn't JSON is refused with `pattern_builder_json_invalid` and never
@@ -2037,6 +2038,23 @@ is what comes out. Core validates the site's CSS and no block's, so each block's
 does not go through `Safe_Css`, which exists for CSS that arrives from somewhere
 else ([`cloud.md`](cloud.md)).
 
+**Made over what.** The editor lays what it sends over the theme's styles as it
+read them. Laid over files that have changed since (another tab, another
+person, `git pull`, an agent's `set-global-styles`), a save would take back
+whatever changed, because the fold reads a preset the editor was never handed
+as one the person removed. So the server names what the theme's styles are read
+from: `base_token()` is one value over the settings and styles of the theme's
+and the parent's `theme.json` and every file in their `styles` folders, each
+taken as data, so a file set out another way, a list of templates that changed,
+and the language the editor is in make no difference. The editor gets it with
+the page (`saveToTheme.stylesBase`) and again with the theme's styles whenever
+it reads them here (the `X-Pattern-Builder-Styles-Base` header), and sends it
+back with a save of styles. A save whose value isn't the current one is refused,
+`pattern_builder_theme_changed`, 409: "The theme's files changed since this was
+loaded. Reload, then save again." Nothing is written. A save that sends none,
+from a client that isn't the editor, can only add: a preset is replaced or
+added by slug, nothing is removed, and the response says what was kept.
+
 **Which file.** The editor has no record of which style variation a site uses:
 choosing one copies its settings and styles into the site's styles, and the
 editor shows a variation as chosen when the two are equal. Nothing is read into
@@ -2049,10 +2067,11 @@ variation with changes only when something says so (`variation_of()`):
   editor joins the site's CSS to a variation's as it is chosen, that variation
   was chosen; when they hold nothing, the theme's own styles were. What was
   chosen since the last save goes with the save in the
-  `X-Pattern-Builder-Style-Variation` header. The server takes the editor's word
-  for a variation only if the theme has one of that title and the saved styles
-  still set a value in more than half of the places it sets one; a word that
-  doesn't hold is ignored. Its word for the theme's own styles is always taken.
+  `X-Pattern-Builder-Style-Variation` header, by the title core gives the
+  variation, which is its file's name when it has none. The server takes the
+  editor's word only if the theme has a variation of that title and the saved
+  styles still set a value in more than half of the places it sets one. A name
+  the theme has no variation of is no word at all.
 - **The site's copy was the variation exactly** until this save, there is no
   word from the editor, and the styles still set most of what it sets. That is
   how every save of a variation leaves the post, so the second change to a
@@ -2062,19 +2081,36 @@ variation with changes only when something says so (`variation_of()`):
 
 Then the changes go into the variation's file, `styles/<name>.json`, and the
 post is left holding the variation as the file now reads, which is what makes
-the editor show it as chosen, and customizes nothing. A value the styles no
-longer hold is removed from the file only in the second case, where the site's
-copy was the variation and so the value's absence is the person's doing.
-Everything else is the theme's own styles with changes, and goes into
+the editor show it as chosen, and customizes nothing. In the first two cases
+the person is editing that variation, so a value or a preset the styles no
+longer hold is removed from its file. Not for someone whose saves WordPress
+filters, nor for a save that doesn't say what it was made over: what they lack
+is kept, and a note names it.
+
+**When it can't be told whose a value is, no file is written** (`doubt()`).
+Styles that hold most of a variation's values, or the whole of one of its lists
+of presets, with nothing to say they are that variation, are a variation with
+changes nobody can tell from the variation: a site that chose one and changed it
+before the switch came on, a revision restored, a variation named by the editor
+and then stripped of most of what it set. Folded into `theme.json`, the
+variation's values would become the theme's and the theme's presets it lacks
+would go. So the save is kept on the site, as core would have stored it, and
+the response carries no path and one note: "These styles build on the variation
+“Dark”, but which changes are yours couldn't be told from it, so they were
+saved on the site. Choose “Dark” again and make the change, or reset styles, to
+save to the theme." Only the theme's own styles with changes go into
 `theme.json`.
 
 A variation of colours alone, or of typography alone (the editor's own rule: a
 variation that is unchanged when only those properties are kept), is never the
 file. It is something added to a set of styles, so it is folded into whichever
 file the save belongs to, and a note says its colours or typography were
-written there. A parent theme's variation saved from a child theme is written
-into the child under the same file name, which WordPress reads in place of the
-parent's.
+written there. One whose list of presets would take the place of presets the
+theme has (a typography preset with two font families, over a theme with five)
+is the exception: nothing of the theme's is dropped for a preset that was
+picked, so that save stays on the site too, with a note. A parent theme's
+variation saved from a child theme is written into the child under the same
+file name, which WordPress reads in place of the parent's.
 
 **What folding does to `theme.json`.** The saved styles are an overlay, and they
 are laid over the file the way core lays them over the theme, so the site looks
@@ -2097,10 +2133,12 @@ the same before and after:
   preset it finds fault with (a name with `&` in it) is dropped on the way in.
   So `merged_presets()` works from what the editor was handed, which is the
   theme's own styles as the REST route gives them. A preset is removed from the
-  file only when the editor was handed it and the list that came back lacks it,
-  and never by someone whose saves are filtered. A field of a preset is written
-  only when it differs from what was handed, so a translated name stays the
-  file's own.
+  file only when the editor was handed it and the list that came back lacks it.
+  For someone whose saves are filtered it is kept, and a note says that removing
+  a theme preset needs permission to post unfiltered HTML. A field of a preset
+  is written only when it differs from what was handed, so a translated name
+  stays the file's own. A preset without a slug can't be told from another: one
+  the file has stays, and one that is new is added.
 - Something turned off, a preset removed, a list of units cut down: the file
   says so, because the saved styles say so. `appearanceTools` set to false is
   the exception, as it is in core, which reads a theme's `true` into the
@@ -2153,7 +2191,9 @@ the theme as it found it.
 **The answer is core's own**: the post as it now stands, prepared by the same
 controller, which for an emptied post is empty `settings` and `styles`. A save
 that wrote a file adds the `pattern_builder_theme_save` field and the header a
-template's save carries, naming `theme.json` or the variation's file.
+template's save carries, naming `theme.json` or the variation's file. A save
+that stayed on the site has the field with an empty path and the note that says
+why, and the editor shows the note.
 
 **Styles that were already saved on the site** when the switch came on stay
 there until the next save of styles, which folds everything the post holds:
