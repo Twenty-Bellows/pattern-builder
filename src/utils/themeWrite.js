@@ -10,3 +10,15 @@ export function themeWriteProblem() {
 
 	return status && status.allowed === false ? status.message || '' : '';
 }
+
+/**
+ * What else in the theme cannot be written on a site where patterns can be saved: a theme
+ * whose own folder is read-only, say, with a patterns folder that is not.
+ *
+ * @return {string} The note, in words to show; empty when there is none.
+ */
+export function themeWriteNote() {
+	const status = window.patternBuilderSettings?.themeWrite;
+
+	return status && status.allowed !== false ? status.note || '' : '';
+}

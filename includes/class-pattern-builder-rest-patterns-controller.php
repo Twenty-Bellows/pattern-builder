@@ -318,6 +318,12 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 		$pattern  = $this->apply_request_to_pattern( $pattern, $request );
 		$renamed  = $pattern->name !== $original->name;
 		if ( $renamed ) {
+			// The old file goes once the new one is written, so whether it can is asked first.
+			$movable = $this->store->guard_slug_change( $original );
+			if ( is_wp_error( $movable ) ) {
+				return $this->as_rest_error( $movable );
+			}
+
 			$pattern->filePath = null;
 			$pattern->id       = $pattern->name;
 		}
@@ -352,7 +358,11 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 		}
 
 		if ( $renamed ) {
-			$this->store->delete_theme_pattern( $original );
+			$deleted = $this->store->delete_theme_pattern( $original );
+
+			if ( is_wp_error( $deleted ) ) {
+				return $this->as_rest_error( $deleted );
+			}
 		}
 
 		return rest_ensure_response( $this->prepare_pattern_for_response( $saved, $request ) );

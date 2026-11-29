@@ -168,14 +168,17 @@ class Pattern_Builder_API {
 	/**
 	 * The places that reference the pattern a request names by `type` and `id`.
 	 *
-	 * @param WP_REST_Request $request The request.
+	 * @param WP_REST_Request       $request The request.
+	 * @param Abstract_Pattern|null $pattern Set to the theme pattern the request names, so
+	 * the theme is read for it once.
 	 * @return array|null What Pattern_Builder_References::places() answers, or null when
 	 * there is no such pattern.
 	 */
-	private function places_of_requested_pattern( $request ) {
+	private function places_of_requested_pattern( $request, &$pattern = null ) {
 		$is_theme = 'theme' === $request['type'];
+		$pattern  = $is_theme ? $this->store->find_theme_pattern( (string) $request['id'] ) : null;
 		$exists   = $is_theme
-			? null !== $this->store->find_theme_pattern( (string) $request['id'] )
+			? null !== $pattern
 			: 'wp_block' === get_post_type( (int) $request['id'] );
 
 		if ( ! $exists ) {
@@ -197,7 +200,8 @@ class Pattern_Builder_API {
 	 * }
 	 */
 	public function get_conversion_preview( $request ) {
-		$places = $this->places_of_requested_pattern( $request );
+		$pattern = null;
+		$places  = $this->places_of_requested_pattern( $request, $pattern );
 
 		if ( null === $places ) {
 			return new WP_Error(
@@ -210,7 +214,7 @@ class Pattern_Builder_API {
 		$is_theme = 'theme' === $request['type'];
 
 		// Either conversion changes the theme's files, so whether it can is said before the question is asked.
-		$writable = $this->store->guard_conversion( $is_theme ? $this->store->find_theme_pattern( (string) $request['id'] ) : null );
+		$writable = $this->store->guard_conversion( $pattern );
 		if ( is_wp_error( $writable ) ) {
 			return $writable;
 		}
@@ -237,7 +241,8 @@ class Pattern_Builder_API {
 	 * or why a theme pattern could not be deleted at all.
 	 */
 	public function get_instances( $request ) {
-		$places = $this->places_of_requested_pattern( $request );
+		$pattern = null;
+		$places  = $this->places_of_requested_pattern( $request, $pattern );
 
 		if ( null === $places ) {
 			return new WP_Error(
@@ -249,11 +254,9 @@ class Pattern_Builder_API {
 
 		// Asked before a delete, so a delete that could not happen is refused here, before
 		// anyone is asked to confirm it.
-		if ( 'theme' === $request['type'] ) {
-			$deletable = $this->store->guard_deletion( $this->store->find_theme_pattern( (string) $request['id'] ) );
-			if ( is_wp_error( $deletable ) ) {
-				return $deletable;
-			}
+		$deletable = $pattern ? $this->store->guard_deletion( $pattern ) : true;
+		if ( is_wp_error( $deletable ) ) {
+			return $deletable;
 		}
 
 		return rest_ensure_response( Pattern_Builder_References::instances( $places ) );

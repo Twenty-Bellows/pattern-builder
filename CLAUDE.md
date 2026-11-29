@@ -144,12 +144,13 @@ The things that bite. Each is expanded in the document beside it.
 - **Everything written, deleted or rewritten is in the active theme.** A parent
   theme's files are read, never changed: editing a parent's pattern writes a
   copy of the same slug into the child, which WordPress uses in its place, and
-  deleting or converting one is refused.
+  deleting one, converting one or giving one a new slug is refused.
   ([architecture](docs/architecture.md#writing-to-the-theme))
 - **Every change to a theme file passes
   `Pattern_Builder_Security::guard_theme_write()`**, which is where the child
-  theme rule, the host's say on file changes (`wp_is_file_mod_allowed()`) and
-  whether the place can be written are decided. The three `safe_file_*`
+  theme rule, the host's say on file changes (`wp_is_file_mod_allowed()`),
+  whether the place can be written and whether WordPress can write files at
+  all are decided. The three `safe_file_*`
   helpers ask it themselves and are the only functions that touch a theme
   file; an operation of several steps asks it before its first, so it can't
   stop half-way for a reason knowable at the start.
@@ -165,7 +166,9 @@ The things that bite. Each is expanded in the document beside it.
   own pages. Markup goes
   into the file whole, so anything else would make `edit_theme_options` the
   power to run code. The check is on the finished bytes, and no capability
-  lifts it. ([architecture](docs/architecture.md))
+  lifts it. A rename, which changes one header line of a file as text, is held
+  to the same end by comparing the file's tokens before and after.
+  ([architecture](docs/architecture.md))
 - **A plugin pattern is read-only, and nothing is written back to one.** It
   lives in the block pattern registry and nowhere else, so the Plugin tab offers
   a copy rather than an edit — which is also the only way one reaches the cloud,

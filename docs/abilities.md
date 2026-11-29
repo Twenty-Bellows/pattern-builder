@@ -223,7 +223,7 @@ site's own pages, is refused as
 it passes.
 
 Every write that lands in the theme can be refused by the guard on theme files
-([`architecture.md`](architecture.md#writing-to-the-theme)), with one of three
+([`architecture.md`](architecture.md#writing-to-the-theme)), with one of four
 codes, each a 403 whose message says what is in the way. Nothing has been
 changed when one comes back, and trying again does not help:
 
@@ -234,6 +234,9 @@ changed when one comes back, and trying again does not help:
   pattern, Site styles (`destination: "user"`), the media library.
 - `pattern_builder_theme_not_writable`: the web server can't write to the file
   or folder the message names.
+- `pattern_builder_filesystem_unavailable`: WordPress can't write files on this
+  host without connection details it hasn't been given, so the same holds as
+  for the first.
 - `pattern_builder_parent_theme_read_only`: the target is the parent theme's.
   Under a child theme the parent's files are read and never changed.
   `update-pattern` on a parent's pattern does not meet this: it writes the
