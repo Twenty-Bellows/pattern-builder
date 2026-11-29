@@ -141,17 +141,20 @@ class Test_Site_Editor extends Pattern_Test_Case {
 
 		$this->assertFalse( has_action( 'init', array( $absent, 'register_script_modules' ) ) );
 		$this->assertFalse( has_action( 'wp_entity_actions_api_init', array( $absent, 'register_actions' ) ) );
-		$this->assertFalse( has_filter( 'rest_request_after_callbacks', array( $absent, 'mark_theme_patterns' ) ) );
+		$this->assertFalse( has_action( 'wp_entity_fields_api_init', array( $absent, 'update_fields' ) ) );
+		$this->assertFalse( has_filter( 'rest_request_after_callbacks', array( $absent, 'mark_pattern_sources' ) ) );
 
 		$present = new Pattern_Builder_Site_Editor( true );
 
 		$this->assertSame( 10, has_action( 'init', array( $present, 'register_script_modules' ) ) );
 		$this->assertSame( 10, has_action( 'wp_entity_actions_api_init', array( $present, 'register_actions' ) ) );
-		$this->assertSame( 20, has_filter( 'rest_request_after_callbacks', array( $present, 'mark_theme_patterns' ) ) );
+		$this->assertSame( 10, has_action( 'wp_entity_fields_api_init', array( $present, 'update_fields' ) ) );
+		$this->assertSame( 20, has_filter( 'rest_request_after_callbacks', array( $present, 'mark_pattern_sources' ) ) );
 
 		remove_action( 'init', array( $present, 'register_script_modules' ) );
 		remove_action( 'wp_entity_actions_api_init', array( $present, 'register_actions' ) );
-		remove_filter( 'rest_request_after_callbacks', array( $present, 'mark_theme_patterns' ), 20 );
+		remove_action( 'wp_entity_fields_api_init', array( $present, 'update_fields' ) );
+		remove_filter( 'rest_request_after_callbacks', array( $present, 'mark_pattern_sources' ), 20 );
 	}
 
 	/**
@@ -241,6 +244,60 @@ class Test_Site_Editor extends Pattern_Test_Case {
 	}
 
 	/**
+	 * Core's title and sync status fields are updated, not replaced: every property core
+	 * gave them is still there, the list can now be sorted by the second, and the plugin's
+	 * module is listed after core's, which is what lets its parts win.
+	 */
+	public function test_updates_cores_title_and_sync_status_fields() {
+		$this->require_entity_apis();
+		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::FIELDS_MODULE ] );
+
+		$fields = array_column( wp_get_registered_entity_fields( 'postType', 'wp_block' ), null, 'id' );
+
+		$this->assertSame( 'Title', $fields['title']['label'] );
+		$this->assertContains( 'pattern-builder', $fields['title']['origin']['updatedBy'] );
+
+		$status = $fields['sync-status'];
+		$this->assertTrue( $status['enableSorting'] );
+		$this->assertSame( 'Sync status', $status['label'] );
+		$this->assertSame( array( 'fully', 'unsynced' ), array_column( $status['elements'], 'value' ), 'Core’s filter keeps its two choices.' );
+		$this->assertSame( array( 'is' ), $status['filterBy']['operators'] );
+		$this->assertContains( 'pattern-builder', $status['origin']['updatedBy'] );
+		$this->assertNotContains( 'pattern-builder', $fields['excerpt']['origin']['updatedBy'] ?? array() );
+
+		$modules = wp_get_registered_entity_field_modules( 'postType', 'wp_block' );
+		$ids     = array_column( $modules, 'id' );
+		$ours    = array_search( Pattern_Builder_Site_Editor::FIELDS_MODULE, $ids, true );
+
+		$this->assertNotFalse( $ours );
+		$this->assertSame( array( 'title', 'sync-status' ), $modules[ $ours ]['fields'] );
+		$this->assertLessThan( $ours, array_search( '@wordpress/core-fields/wp_block', $ids, true ), 'Core’s module is merged first.' );
+	}
+
+	/**
+	 * The fields module wraps core's own, so it names it as a dependency WordPress has.
+	 */
+	public function test_the_fields_module_depends_on_cores() {
+		$this->require_entity_apis();
+		$asset = $this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::FIELDS_MODULE ] );
+
+		$this->assertSame( array( '@wordpress/core-fields/wp_block' ), array_column( $asset['module_dependencies'], 'id' ) );
+		$this->assertIsArray( wp_script_modules()->get_registered( '@wordpress/core-fields/wp_block' ) );
+	}
+
+	/**
+	 * The fields of template parts, which share the screen, are not touched.
+	 */
+	public function test_leaves_template_part_fields_alone() {
+		$this->require_entity_apis();
+
+		foreach ( wp_get_registered_entity_fields( 'postType', 'wp_template_part' ) as $field ) {
+			$this->assertNotContains( 'pattern-builder', $field['origin']['updatedBy'] ?? array(), $field['id'] );
+		}
+		$this->assertNotContains( Pattern_Builder_Site_Editor::FIELDS_MODULE, array_column( wp_get_registered_entity_field_modules( 'postType', 'wp_template_part' ), 'id' ) );
+	}
+
+	/**
 	 * The editor script declares the module, which is what puts it in the page's import map.
 	 */
 	public function test_the_editor_script_declares_the_module() {
@@ -280,22 +337,34 @@ class Test_Site_Editor extends Pattern_Test_Case {
 	}
 
 	/**
-	 * A pattern file in the theme is marked, under its own name and under the name of the
-	 * entry that inserts a synced one; a pattern something else registered is not.
+	 * Every registered pattern says where it comes from: a theme file, under its own name and
+	 * under the name of the entry that inserts a synced one, with whether it is synced; or
+	 * something else's registration. One of WordPress's own says nothing.
 	 */
-	public function test_marks_the_patterns_that_are_theme_files() {
+	public function test_says_where_each_pattern_comes_from() {
 		$this->require_entity_apis();
 
 		$this->add_theme_pattern( 'acme/hero' );
 		$this->add_theme_pattern( 'acme/footer', true );
 		$this->register_pattern( 'shop/banner', '<!-- wp:paragraph --><p>Sale</p><!-- /wp:paragraph -->' );
+		$this->register_pattern( 'core/own', '<!-- wp:paragraph --><p>Core</p><!-- /wp:paragraph -->', array( 'source' => 'core' ) );
+		$this->register_pattern( 'directory/own', '<!-- wp:paragraph --><p>Directory</p><!-- /wp:paragraph -->', array( 'source' => 'pattern-directory/theme' ) );
 
-		$patterns = $this->request_patterns();
+		$patterns  = $this->request_patterns();
+		$companion = Synced_Patterns::get_inserter_slug( 'acme/footer' );
 
 		$this->assertSame( 'theme', $patterns['acme/hero']['pattern_builder_source'] );
+		$this->assertFalse( $patterns['acme/hero']['pattern_builder_synced'] );
 		$this->assertSame( 'theme', $patterns['acme/footer']['pattern_builder_source'] );
-		$this->assertSame( 'theme', $patterns[ Synced_Patterns::get_inserter_slug( 'acme/footer' ) ]['pattern_builder_source'] );
-		$this->assertArrayNotHasKey( 'pattern_builder_source', $patterns['shop/banner'] );
+		$this->assertTrue( $patterns['acme/footer']['pattern_builder_synced'] );
+		$this->assertSame( 'theme', $patterns[ $companion ]['pattern_builder_source'] );
+		$this->assertTrue( $patterns[ $companion ]['pattern_builder_synced'] );
+
+		$this->assertSame( 'plugin', $patterns['shop/banner']['pattern_builder_source'] );
+		$this->assertArrayNotHasKey( 'pattern_builder_synced', $patterns['shop/banner'] );
+
+		$this->assertArrayNotHasKey( 'pattern_builder_source', $patterns['core/own'] );
+		$this->assertArrayNotHasKey( 'pattern_builder_source', $patterns['directory/own'] );
 	}
 
 	/**
@@ -363,7 +432,7 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$this->add_theme_pattern( 'acme/hero' );
 
 		$response = new WP_REST_Response( array( array( 'name' => 'acme/hero' ) ) );
-		$result   = ( new Pattern_Builder_Site_Editor( false ) )->mark_theme_patterns( $response, array(), new WP_REST_Request( 'GET', '/wp/v2/block-patterns/categories' ) );
+		$result   = ( new Pattern_Builder_Site_Editor( false ) )->mark_pattern_sources( $response, array(), new WP_REST_Request( 'GET', '/wp/v2/block-patterns/categories' ) );
 
 		$this->assertSame( array( array( 'name' => 'acme/hero' ) ), $result->get_data() );
 	}

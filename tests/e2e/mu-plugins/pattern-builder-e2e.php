@@ -194,6 +194,30 @@ function reset_site() {
 	return true;
 }
 
+/**
+ * The option that, while set, has the site carry a pattern a plugin registered. A reset
+ * deletes it with the plugin's own options.
+ */
+const PLUGIN_PATTERN_OPTION = 'pattern_builder_e2e_plugin_pattern';
+
+add_action(
+	'init',
+	static function () {
+		if ( ! is_test_site() || ! get_option( PLUGIN_PATTERN_OPTION ) ) {
+			return;
+		}
+
+		register_block_pattern(
+			'e2e-plugin/banner',
+			array(
+				'title'       => 'Plugin Banner',
+				'description' => 'A pattern something other than the theme registered.',
+				'content'     => '<!-- wp:paragraph --><p>From a plugin</p><!-- /wp:paragraph -->',
+			)
+		);
+	}
+);
+
 add_action(
 	'rest_api_init',
 	static function () {
@@ -204,6 +228,19 @@ add_action(
 		$admin_only = static function () {
 			return current_user_can( 'manage_options' );
 		};
+
+		register_rest_route(
+			REST_NAMESPACE,
+			'/plugin-pattern',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => $admin_only,
+				'callback'            => static function () {
+					update_option( PLUGIN_PATTERN_OPTION, 1 );
+					return array( 'name' => 'e2e-plugin/banner' );
+				},
+			)
+		);
 
 		register_rest_route(
 			REST_NAMESPACE,

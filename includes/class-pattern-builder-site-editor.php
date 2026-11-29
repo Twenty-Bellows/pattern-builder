@@ -31,10 +31,16 @@ class Pattern_Builder_Site_Editor {
 	const ACTIONS_MODULE = '@pattern-builder/pattern-actions';
 
 	/**
+	 * The script module holding the JavaScript half of the fields the plugin changes.
+	 */
+	const FIELDS_MODULE = '@pattern-builder/pattern-fields';
+
+	/**
 	 * The plugin's script modules, as id => path below `build/` without its extension.
 	 */
 	const MODULES = array(
 		self::ACTIONS_MODULE => 'site-editor/pattern-actions',
+		self::FIELDS_MODULE  => 'site-editor/pattern-fields',
 	);
 
 	/**
@@ -43,9 +49,15 @@ class Pattern_Builder_Site_Editor {
 	const PATTERNS_ROUTE = '/wp/v2/block-patterns/patterns';
 
 	/**
-	 * The property that marks a registered pattern as a file in the theme.
+	 * The property that says where a registered pattern comes from: `theme` for a file in
+	 * the theme, `plugin` for one something else registered.
 	 */
 	const SOURCE_PROPERTY = 'pattern_builder_source';
+
+	/**
+	 * The property that says a theme pattern is synced.
+	 */
+	const SYNCED_PROPERTY = 'pattern_builder_synced';
 
 	/**
 	 * Ids of the script modules registered in this request.
@@ -66,8 +78,9 @@ class Pattern_Builder_Site_Editor {
 
 		add_action( 'init', array( $this, 'register_script_modules' ) );
 		add_action( 'wp_entity_actions_api_init', array( $this, 'register_actions' ) );
+		add_action( 'wp_entity_fields_api_init', array( $this, 'update_fields' ) );
 		// After Editor_Support has added the entries that insert a synced pattern.
-		add_filter( 'rest_request_after_callbacks', array( $this, 'mark_theme_patterns' ), 20, 3 );
+		add_filter( 'rest_request_after_callbacks', array( $this, 'mark_pattern_sources' ), 20, 3 );
 	}
 
 	/**
@@ -145,6 +158,32 @@ class Pattern_Builder_Site_Editor {
 	}
 
 	/**
+	 * Points core's title and sync status fields of the Patterns list at the module that
+	 * renders them for every kind of pattern, and lets the list be sorted by the second.
+	 *
+	 * @return void
+	 */
+	public function update_fields(): void {
+		if ( ! self::has_module( self::FIELDS_MODULE ) ) {
+			return;
+		}
+
+		wp_update_entity_fields(
+			self::ORIGIN,
+			self::ENTITY_KIND,
+			self::ENTITY_NAME,
+			array(
+				array( 'id' => 'title' ),
+				array(
+					'id'            => 'sync-status',
+					'enableSorting' => true,
+				),
+			),
+			self::FIELDS_MODULE
+		);
+	}
+
+	/**
 	 * What the plugin's script modules are told about this site.
 	 *
 	 * @param array|mixed $data Data already gathered for the module.
@@ -162,14 +201,16 @@ class Pattern_Builder_Site_Editor {
 	}
 
 	/**
-	 * Marks the registered patterns that are files in the theme, in the list the editors read.
+	 * Says where each registered pattern comes from, in the list the editors read: a file in
+	 * the theme, synced or not, or something else's registration. WordPress's own are left
+	 * unmarked.
 	 *
 	 * @param WP_REST_Response|mixed $response Result to send to the client.
 	 * @param array|mixed            $handler  Route handler used for the request.
 	 * @param WP_REST_Request|mixed  $request  Request used to generate the response.
 	 * @return WP_REST_Response|mixed The response.
 	 */
-	public function mark_theme_patterns( $response, $handler, $request ) {
+	public function mark_pattern_sources( $response, $handler, $request ) {
 		if ( ! $response instanceof WP_REST_Response
 			|| ! $request instanceof WP_REST_Request
 			|| self::PATTERNS_ROUTE !== $request->get_route()
@@ -178,8 +219,7 @@ class Pattern_Builder_Site_Editor {
 			return $response;
 		}
 
-		$theme_slugs = array_flip( ( new Pattern_File_Store() )->get_theme_pattern_slugs() );
-
+		$theme_slugs   = array_flip( ( new Pattern_File_Store() )->get_theme_pattern_slugs() );
 		$patterns      = $response->get_data();
 		$suffix_length = strlen( Synced_Patterns::INSERTER_SUFFIX );
 
@@ -195,6 +235,9 @@ class Pattern_Builder_Site_Editor {
 
 			if ( isset( $theme_slugs[ $slug ] ) ) {
 				$patterns[ $index ][ self::SOURCE_PROPERTY ] = 'theme';
+				$patterns[ $index ][ self::SYNCED_PROPERTY ] = Synced_Patterns::is_synced( $slug );
+			} elseif ( ! Pattern_File_Store::is_wordpress_own( $pattern ) ) {
+				$patterns[ $index ][ self::SOURCE_PROPERTY ] = 'plugin';
 			}
 		}
 

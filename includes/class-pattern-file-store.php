@@ -60,19 +60,7 @@ class Pattern_File_Store {
 	 * @return string[] Slugs, in the order `get_theme_patterns()` lists them.
 	 */
 	public function get_theme_pattern_slugs() {
-		$slugs = array();
-
-		foreach ( $this->get_pattern_directories() as $directory ) {
-			foreach ( $this->pattern_files_in( $directory ) as $pattern_file ) {
-				$slug = get_file_data( $pattern_file, array( 'slug' => 'Slug' ) )['slug'];
-
-				if ( '' !== $slug ) {
-					$slugs[ $slug ] = $slug;
-				}
-			}
-		}
-
-		return array_values( $slugs );
+		return array_map( 'strval', array_keys( $this->theme_pattern_slugs() ) );
 	}
 
 	/**
@@ -186,7 +174,7 @@ class Pattern_File_Store {
 	 * @param array $registered The pattern as the registry reports it.
 	 * @return bool
 	 */
-	private static function is_wordpress_own( array $registered ) {
+	public static function is_wordpress_own( array $registered ) {
 		$source = (string) ( $registered['source'] ?? '' );
 
 		return 'core' === $source || 0 === strpos( $source, 'pattern-directory' );

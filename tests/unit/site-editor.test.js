@@ -11,7 +11,8 @@ import {
 	isThemePatternItem,
 } from '../../src/site-editor/pattern-item';
 import { getSettings, resetSettings } from '../../src/site-editor/settings';
-import actions, { getEditUrl } from '../../src/site-editor/pattern-actions';
+import actions from '../../src/site-editor/pattern-actions';
+import { getEditUrl } from '../../src/site-editor/edit-url';
 
 const themeRow = {
 	type: 'pattern',

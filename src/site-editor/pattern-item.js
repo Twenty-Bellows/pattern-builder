@@ -2,9 +2,10 @@
  * Reading a row of the Site Editor's Patterns list.
  *
  * Every registered pattern is listed there as an item of type `pattern` whose
- * `name` is its slug, whoever registered it. The server marks the ones that are
- * files in the theme, and lists a synced one under the name of the companion
- * entry that inserts a reference to it.
+ * `name` is its slug, whoever registered it. The server says which are files in
+ * the theme and which something else registered, and lists a synced theme
+ * pattern under the name of the companion entry that inserts a reference to
+ * it. A pattern made on the site is a `wp_block` record.
  */
 
 /**
@@ -16,6 +17,54 @@ export const SYNCED_INSTANCE_SUFFIX = '--synced-instance';
  * The `type` the Patterns list gives a registered pattern.
  */
 const REGISTERED_PATTERN_TYPE = 'pattern';
+
+/**
+ * The `type` of a pattern made on the site.
+ */
+const SITE_PATTERN_TYPE = 'wp_block';
+
+/**
+ * Where a row's pattern comes from.
+ *
+ * @param {Object} item A row of the Patterns list.
+ * @return {?string} `theme`, `plugin` or `site`, or null for a row that is none
+ *                   of them: a template part, or a pattern the server did not
+ *                   describe.
+ */
+export function getPatternKind( item ) {
+	if ( item?.type === SITE_PATTERN_TYPE ) {
+		return 'site';
+	}
+	if ( item?.type !== REGISTERED_PATTERN_TYPE ) {
+		return null;
+	}
+
+	return [ 'theme', 'plugin' ].includes( item.patternBuilderSource )
+		? item.patternBuilderSource
+		: null;
+}
+
+/**
+ * Whether a row's pattern is synced: a theme pattern whose file says so, or a
+ * site pattern WordPress keeps in sync, which is every one not marked
+ * otherwise.
+ *
+ * @param {Object} item A row of the Patterns list.
+ * @return {boolean} Whether the pattern is synced.
+ */
+export function isSyncedPattern( item ) {
+	switch ( getPatternKind( item ) ) {
+		case 'theme':
+			return item.patternBuilderSynced === true;
+		case 'site':
+			return (
+				item.meta?.wp_pattern_sync_status !== 'unsynced' &&
+				( item.wp_pattern_sync_status || 'fully' ) === 'fully'
+			);
+		default:
+			return false;
+	}
+}
 
 /**
  * The slug of the pattern a row stands for.

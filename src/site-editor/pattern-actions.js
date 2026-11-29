@@ -6,23 +6,8 @@
 
 import { pencil } from '@wordpress/icons';
 
-import { getAdminEditorUrl } from '../utils/patternEditorUrl';
-import { getThemePattern, isThemePatternItem } from './pattern-item';
-import { getSettings } from './settings';
-
-/**
- * Where Edit takes a row.
- *
- * @param {Object} item A row of the Patterns list.
- * @return {string} The editor's URL for a theme pattern, or an empty string.
- */
-export function getEditUrl( item ) {
-	const pattern = getThemePattern( item );
-
-	return pattern
-		? getAdminEditorUrl( pattern, getSettings().adminEditorUrl )
-		: '';
-}
+import { getEditUrl } from './edit-url';
+import { isThemePatternItem } from './pattern-item';
 
 const actions = {
 	'pattern-builder-edit': {

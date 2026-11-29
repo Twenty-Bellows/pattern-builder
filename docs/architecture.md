@@ -134,7 +134,7 @@ beside it is not something it can count on.
 
 **Which rows are theme patterns.** The list shows every registered pattern as
 an item of type `pattern`, whoever registered it, and the item carries no
-source. So `mark_theme_patterns()` adds `pattern_builder_source: theme` to the
+source. So `mark_pattern_sources()` adds `pattern_builder_source: theme` to the
 entries of `/wp/v2/block-patterns/patterns` that are files in the theme — found
 by `Pattern_File_Store::get_theme_pattern_slugs()`, which reads headers and
 runs no pattern file, since this happens on every load of an editor; core
