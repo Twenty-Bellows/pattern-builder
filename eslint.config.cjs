@@ -4,15 +4,15 @@
  * Everything comes from @wordpress/scripts; this file carves out what that
  * configuration has no way to know about.
  *
- * It also carves out the directories that sit in the working folder without
- * being this repository's code, three of them gitignored: `svn/`, the wp.org
+ * It also carves out four directories that sit in the working folder without
+ * being this repository's code. Three are gitignored: `svn/`, the wp.org
  * working copy the ship scripts check out; `dev-assets/themes/`, the WordPress
- * themes wp-env is pointed at; `.claude/worktrees/`, where an agent's worktree
- * lands; and `artifacts/`, where the browser tests leave their report and
- * traces. Linting them reports
- * core's code and this plugin's own shipped history back at it, and fails the
- * pre-push check for anyone who has run wp-env or shipped a release. PHPCS
- * already excludes the first two; this is the same list for JavaScript.
+ * themes wp-env is pointed at; and `artifacts/`, where the browser tests leave
+ * their report and traces. The fourth, `.claude/worktrees/`, is where an
+ * agent's worktree lands. Linting them reports core's code and this plugin's
+ * own shipped history back at it, and fails the pre-push check for anyone who
+ * has run wp-env or shipped a release. PHPCS excludes the same four; this is
+ * that list for JavaScript.
  *
  * `src/runtime/` is copied from synced-patterns-for-themes and has to stay
  * logic-identical to it, so that deactivating this plugin hands rendering back

@@ -7,9 +7,11 @@ on:
         branches:
             - main
 
+# A newer push to a pull request replaces the run before it; a run on main is
+# always finished.
 concurrency:
-    group: tests-${{ github.event.pull_request.number || github.ref }}
-    cancel-in-progress: true
+    group: tests-${{ github.event.pull_request.number || github.sha }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
     contents: read
@@ -19,6 +21,7 @@ jobs:
     checks:
         name: Lint, docs and unit tests
         runs-on: ubuntu-latest
+        timeout-minutes: 15
         steps:
             - uses: actions/checkout@v4
 
@@ -32,6 +35,16 @@ jobs:
                   php-version: '8.3'
                   tools: composer:v2
                   coverage: none
+
+            - name: Find Composer's cache
+              id: composer-cache
+              run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+            - uses: actions/cache@v4
+              with:
+                  path: ${{ steps.composer-cache.outputs.dir }}
+                  key: composer-${{ hashFiles('composer.lock') }}
+                  restore-keys: composer-
 
             - run: npm ci
             - run: composer install --no-interaction --no-progress
@@ -46,6 +59,7 @@ jobs:
     php:
         name: PHP tests (WordPress 7.2)
         runs-on: ubuntu-latest
+        timeout-minutes: 20
         steps:
             - uses: actions/checkout@v4
 
@@ -59,6 +73,16 @@ jobs:
                   php-version: '8.3'
                   tools: composer:v2
                   coverage: none
+
+            - name: Find Composer's cache
+              id: composer-cache
+              run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+            - uses: actions/cache@v4
+              with:
+                  path: ${{ steps.composer-cache.outputs.dir }}
+                  key: composer-${{ hashFiles('composer.lock') }}
+                  restore-keys: composer-
 
             - run: npm ci
             - run: composer install --no-interaction --no-progress
@@ -90,6 +114,12 @@ jobs:
             - run: npm ci
             - run: npm run build
 
+            - uses: actions/cache@v4
+              with:
+                  path: ~/.cache/ms-playwright
+                  key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+            # With the browser cached this only installs what it needs from apt.
             - name: Install Chromium
               run: npx playwright install --with-deps chromium
 
@@ -102,7 +132,7 @@ jobs:
               run: npm run test:e2e
 
             - name: Keep the report and traces
-              if: ${{ failure() }}
+              if: ${{ !cancelled() }}
               uses: actions/upload-artifact@v4
               with:
                   name: browser-tests-wordpress-${{ matrix.wp }}
