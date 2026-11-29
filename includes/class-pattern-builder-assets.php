@@ -284,10 +284,6 @@ class Pattern_Builder_Assets {
 			return $writable;
 		}
 
-		if ( ! is_dir( $directory ) ) {
-			wp_mkdir_p( $directory );
-		}
-
 		$filename    = self::unique_filename( $directory, $filename );
 		$destination = $directory . $filename;
 

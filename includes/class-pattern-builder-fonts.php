@@ -446,10 +446,6 @@ class Pattern_Builder_Fonts {
 			}
 		}
 
-		if ( ! is_dir( $directory ) ) {
-			wp_mkdir_p( $directory );
-		}
-
 		$descriptors = array();
 		$installed   = array();
 

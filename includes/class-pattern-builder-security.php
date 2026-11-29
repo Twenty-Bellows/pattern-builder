@@ -36,8 +36,9 @@ class Pattern_Builder_Security {
 	 */
 	public static function guard_theme_write( $path = '', $removing = false ) {
 		$active = self::resolve_as_far_as_it_exists( wp_normalize_path( get_stylesheet_directory() ) );
-		$target = '' === (string) $path ? $active : self::resolve_as_far_as_it_exists( wp_normalize_path( $path ) );
-		$theme  = self::theme_of( $target );
+		$path   = '' === (string) $path ? get_stylesheet_directory() : $path;
+		$target = self::resolve_as_far_as_it_exists( wp_normalize_path( $path ) );
+		$theme  = self::theme_of( $path );
 
 		if ( '' === $theme ) {
 			return true;
@@ -81,7 +82,10 @@ class Pattern_Builder_Security {
 				continue;
 			}
 
-			$relative = ltrim( substr( $probe, strlen( $active ) ), '/' );
+			// Named as the theme knows it: a folder of the theme's can be a link to somewhere else.
+			$relative = self::is_within( $probe, $active )
+				? ltrim( substr( $probe, strlen( $active ) ), '/' )
+				: ltrim( substr( wp_normalize_path( $path ), strlen( wp_normalize_path( get_stylesheet_directory() ) ) ), '/' );
 
 			return new WP_Error(
 				'pattern_builder_theme_not_writable',
@@ -105,10 +109,9 @@ class Pattern_Builder_Security {
 	 * when writing is allowed.
 	 */
 	public static function theme_write_status() {
-		$guard = self::guard_theme_write();
-		if ( ! is_wp_error( $guard ) && is_dir( get_stylesheet_directory() . '/patterns' ) ) {
-			$guard = self::guard_theme_write( get_stylesheet_directory() . '/patterns' );
-		}
+		// The folder a pattern is saved into, or the nearest one above it that exists: a theme
+		// whose own folder is the deploy's can still keep a patterns folder that is written to.
+		$guard = self::guard_theme_write( get_stylesheet_directory() . '/patterns' );
 
 		return array(
 			'allowed' => ! is_wp_error( $guard ),
@@ -142,14 +145,21 @@ class Pattern_Builder_Security {
 	 * @return string "active", "parent", or '' for a path in neither.
 	 */
 	public static function theme_of( $path ) {
-		$path = self::resolve_as_far_as_it_exists( wp_normalize_path( $path ) );
+		$lexical  = wp_normalize_path( $path );
+		$resolved = self::resolve_as_far_as_it_exists( $lexical );
 
-		if ( self::is_within( $path, self::resolve_as_far_as_it_exists( wp_normalize_path( get_stylesheet_directory() ) ) ) ) {
+		if ( self::is_within( $resolved, self::resolve_as_far_as_it_exists( wp_normalize_path( get_stylesheet_directory() ) ) ) ) {
 			return 'active';
 		}
 
-		if ( self::is_within( $path, self::resolve_as_far_as_it_exists( wp_normalize_path( get_template_directory() ) ) ) ) {
+		if ( self::is_within( $resolved, self::resolve_as_far_as_it_exists( wp_normalize_path( get_template_directory() ) ) ) ) {
 			return 'parent';
+		}
+
+		// A folder of the active theme's that links somewhere outside both themes is still
+		// the theme's to the site, and still the host's to refuse.
+		if ( false === strpos( $lexical, '/../' ) && self::is_within( $lexical, wp_normalize_path( get_stylesheet_directory() ) ) ) {
+			return 'active';
 		}
 
 		return '';

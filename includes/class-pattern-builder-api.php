@@ -69,6 +69,29 @@ class Pattern_Builder_API {
 
 		register_rest_route(
 			'pattern-builder/v1',
+			'/instances',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( $this, 'get_instances' ),
+				'permission_callback' => array( $this, 'instances_permission_callback' ),
+				'args'                => array(
+					'type' => array(
+						'description' => __( 'What the pattern is.', 'pattern-builder' ),
+						'type'        => 'string',
+						'enum'        => array( 'theme', 'user' ),
+						'required'    => true,
+					),
+					'id'   => array(
+						'description' => __( 'A theme pattern\'s namespaced name, or a user pattern\'s post ID.', 'pattern-builder' ),
+						'type'        => 'string',
+						'required'    => true,
+					),
+				),
+			)
+		);
+
+		register_rest_route(
+			'pattern-builder/v1',
 			'/binding-fields',
 			array(
 				'methods'             => 'GET',
@@ -120,9 +143,47 @@ class Pattern_Builder_API {
 	}
 
 	/**
-	 * How many posts a conversion preview names before it only counts the rest.
+	 * Whether the user may ask where a pattern is placed: whoever may delete it, which for a
+	 * user pattern is whoever may delete that post.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return true|WP_Error
 	 */
-	const PREVIEW_NAMED_POSTS = 10;
+	public function instances_permission_callback( $request ) {
+		$allowed = 'user' === $request['type']
+			? current_user_can( 'delete_post', (int) $request['id'] )
+			: current_user_can( 'edit_theme_options' );
+
+		if ( ! $allowed ) {
+			return new WP_Error(
+				'rest_forbidden',
+				__( 'Sorry, you are not allowed to manage this pattern.', 'pattern-builder' ),
+				array( 'status' => rest_authorization_required_code() )
+			);
+		}
+
+		return true;
+	}
+
+	/**
+	 * The places that reference the pattern a request names by `type` and `id`.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return array|null What Pattern_Builder_References::places() answers, or null when
+	 * there is no such pattern.
+	 */
+	private function places_of_requested_pattern( $request ) {
+		$is_theme = 'theme' === $request['type'];
+		$exists   = $is_theme
+			? null !== $this->store->find_theme_pattern( (string) $request['id'] )
+			: 'wp_block' === get_post_type( (int) $request['id'] );
+
+		if ( ! $exists ) {
+			return null;
+		}
+
+		return Pattern_Builder_References::places( $is_theme ? 'slug:' . $request['id'] : 'ref:' . (int) $request['id'] );
+	}
 
 	/**
 	 * What converting a pattern to the other storage would touch, without touching it.
@@ -136,12 +197,9 @@ class Pattern_Builder_API {
 	 * }
 	 */
 	public function get_conversion_preview( $request ) {
-		$is_theme = 'theme' === $request['type'];
-		$exists   = $is_theme
-			? null !== $this->store->find_theme_pattern( (string) $request['id'] )
-			: 'wp_block' === get_post_type( (int) $request['id'] );
+		$places = $this->places_of_requested_pattern( $request );
 
-		if ( ! $exists ) {
+		if ( null === $places ) {
 			return new WP_Error(
 				'pattern_builder_pattern_not_found',
 				__( 'No pattern was found to convert.', 'pattern-builder' ),
@@ -149,27 +207,56 @@ class Pattern_Builder_API {
 			);
 		}
 
+		$is_theme = 'theme' === $request['type'];
+
 		// Either conversion changes the theme's files, so whether it can is said before the question is asked.
-		$path     = $is_theme ? $this->store->get_pattern_filepath( $this->store->find_theme_pattern( (string) $request['id'] ) ) : '';
-		$writable = is_string( $path ) && '' !== $path
-			? Pattern_Builder_Security::guard_theme_write( $path, true )
-			: Pattern_Builder_Security::guard_theme_write();
+		$writable = $this->store->guard_conversion( $is_theme ? $this->store->find_theme_pattern( (string) $request['id'] ) : null );
 		if ( is_wp_error( $writable ) ) {
 			return $writable;
 		}
 
-		$places   = Pattern_Builder_References::places( $is_theme ? 'slug:' . $request['id'] : 'ref:' . (int) $request['id'] );
-		$blockers = Pattern_Builder_References::blockers( $places, $is_theme ? 'user' : 'theme' );
+		$blockers  = Pattern_Builder_References::blockers( $places, $is_theme ? 'user' : 'theme' );
+		$instances = Pattern_Builder_References::instances( $places );
 
 		return rest_ensure_response(
 			array(
 				'blockers'  => Pattern_Builder_References::without_paths( $blockers ),
 				// A blocked conversion rewrites nothing, and a theme pattern's files are its blockers.
-				'files'     => $blockers ? array() : Pattern_Builder_References::without_paths( $places['files'] ),
-				'posts'     => array_slice( $places['posts'], 0, self::PREVIEW_NAMED_POSTS ),
-				'postTotal' => count( $places['posts'] ),
+				'files'     => $blockers ? array() : $instances['files'],
+				'posts'     => $instances['posts'],
+				'postTotal' => $instances['postTotal'],
 			)
 		);
+	}
+
+	/**
+	 * Where a pattern is placed: what would show nothing if it were deleted.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error As Pattern_Builder_References::instances() describes,
+	 * or why a theme pattern could not be deleted at all.
+	 */
+	public function get_instances( $request ) {
+		$places = $this->places_of_requested_pattern( $request );
+
+		if ( null === $places ) {
+			return new WP_Error(
+				'pattern_builder_pattern_not_found',
+				__( 'No pattern with that name or ID exists.', 'pattern-builder' ),
+				array( 'status' => 404 )
+			);
+		}
+
+		// Asked before a delete, so a delete that could not happen is refused here, before
+		// anyone is asked to confirm it.
+		if ( 'theme' === $request['type'] ) {
+			$deletable = $this->store->guard_deletion( $this->store->find_theme_pattern( (string) $request['id'] ) );
+			if ( is_wp_error( $deletable ) ) {
+				return $deletable;
+			}
+		}
+
+		return rest_ensure_response( Pattern_Builder_References::instances( $places ) );
 	}
 
 	/**
