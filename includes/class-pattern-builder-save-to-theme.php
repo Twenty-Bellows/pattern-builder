@@ -447,15 +447,18 @@ class Pattern_Builder_Save_To_Theme {
 	 * read none, is no newer than its reading. A save that says nothing of what it read,
 	 * which is every client but the editor, and one the person chose to send anyway, may.
 	 *
-	 * @param Pattern_File_Store $store The pattern store.
-	 * @param string             $slug  The pattern's name.
+	 * @param Pattern_File_Store $store       The pattern store.
+	 * @param string             $slug        The pattern's name.
+	 * @param bool               $left_behind Whether the template no longer references the
+	 *                                        pattern, which is then judged by its time
+	 *                                        whatever marks the save carries.
 	 * @return true|false|WP_Error True when it may; false when the pattern is newer than
 	 *                             what the editor read and the save has to make its own;
 	 *                             the refusal when the editor read the pattern and it has
 	 *                             changed since.
 	 */
-	private static function may_write_over( $store, $slug ) {
-		if ( self::$overwrite ) {
+	private static function may_write_over( $store, $slug, $left_behind = false ) {
+		if ( self::$overwrite || ( null === self::$patterns_read && ! $left_behind ) ) {
 			return true;
 		}
 
@@ -1324,16 +1327,17 @@ class Pattern_Builder_Save_To_Theme {
 	 * WordPress 7.2 marks the one block of a one-block pattern and nothing else; WordPress
 	 * 6.8 marks nothing. A mark is the editor's word, so each block marked with a lost
 	 * pattern accounts for one of its lost occurrences, and nothing else is looked for in
-	 * its place. What is left is known by its place. The file's blocks and the saved ones are
-	 * laid side by side, list by list, every reference on both sides followed to the blocks
-	 * it stands for (`placed_side_by_side()`). A saved block at the place of one of a lost
-	 * reference's top-level blocks, with that block's name and like it
-	 * (`likeness()`), is its copy, whatever it gained or lost inside; one that holds a
-	 * picture moves whole, as one pattern. A saved block at the place of a block the file had
-	 * around the reference is that block, whatever its settings, and is never taken for the
-	 * copy. A block that 7.2 would have marked, the one of a one-block pattern, and that
-	 * stands at no place, is looked for anywhere among the saved blocks nothing was laid
-	 * beside (`moved_copy()`), so it moves whole on 6.8 too.
+	 * its place. What is left is known by its place. The file's blocks and the saved ones
+	 * are laid side by side, list by list, every reference on both sides followed to the
+	 * blocks it stands for (`placed_side_by_side()`). A saved block at the place of one of a
+	 * lost reference's top-level blocks, with that block's name and like it (`likeness()`),
+	 * is its copy, whatever it gained or lost inside; one that holds a picture moves whole,
+	 * as one pattern. A saved block at the place of a block the file had around the
+	 * reference is that block, whatever its settings, and is never taken for the copy. A
+	 * block 7.2 would have marked, the one block of a one-block pattern or a one-block
+	 * pattern placed among another's blocks, that stands at no place is looked for among
+	 * the saved blocks nothing was laid beside (`moved_copy()`), so it moves whole on 6.8
+	 * too.
 	 *
 	 * @param array[]  $blocks    Parsed blocks, the ones that hold media marked `pbMedia`.
 	 * @param string[] $lost      The file's references nothing was found for, each as often
@@ -2022,7 +2026,7 @@ class Pattern_Builder_Save_To_Theme {
 				continue;
 			}
 			// One changed after the editor read the template is someone's newer work.
-			if ( self::is_own_media_pattern( $work['store'], $slug, $work['owner'] ) && true === self::may_write_over( $work['store'], $slug ) ) {
+			if ( self::is_own_media_pattern( $work['store'], $slug, $work['owner'] ) && true === self::may_write_over( $work['store'], $slug, true ) ) {
 				$orphans[] = $slug;
 			}
 		}
