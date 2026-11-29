@@ -54,6 +54,28 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * The slugs of the theme's patterns, read from the file headers alone: no pattern file is
+	 * run, so it costs a list what `get_theme_patterns()` costs a render.
+	 *
+	 * @return string[] Slugs, in the order `get_theme_patterns()` lists them.
+	 */
+	public function get_theme_pattern_slugs() {
+		$slugs = array();
+
+		foreach ( $this->get_pattern_directories() as $directory ) {
+			foreach ( $this->pattern_files_in( $directory ) as $pattern_file ) {
+				$slug = get_file_data( $pattern_file, array( 'slug' => 'Slug' ) )['slug'];
+
+				if ( '' !== $slug ) {
+					$slugs[ $slug ] = $slug;
+				}
+			}
+		}
+
+		return array_values( $slugs );
+	}
+
+	/**
 	 * Every pattern file under a directory, however deep.
 	 *
 	 * @param string $directory Directory to scan.
