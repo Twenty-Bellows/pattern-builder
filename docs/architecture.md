@@ -2124,7 +2124,9 @@ template file back when its title or area could not be recorded in
 pattern file the save made is removed, a pattern file it wrote over gets its
 earlier content back, and a file a pattern write brought into the theme's
 `assets` folder is removed. No file in `assets` is ever written over, so there
-is none to restore.
+is none to restore. The same is undone when something throws while the
+template itself is stored, and what was thrown goes on; the agent's
+`create-template` and `update-template` do the same.
 
 **A save over a file that changed is refused.** With each template it reads for
 editing the editor is given the mark of the file as it then was, in
@@ -2428,7 +2430,10 @@ the reference. A file already in the theme's own folder is handled the same
 way without being copied again, since the pattern write turns its address back
 into the call. An untouched pattern that holds pictures is not part of this at
 all: it stays the reference it was ([above](#references-are-restored)). The
-response says what was moved.
+response says what was moved, and says it only when a file came from the media
+library: a block whose picture was the theme's already is said to be written as
+a pattern, and a pattern of the template's own written again with what was
+changed in it is said to be that.
 
 Three things are done to an address on the way. Media is found however it is
 addressed (the site's host, the other scheme, no scheme, a path from the root)
@@ -2441,7 +2446,9 @@ its block shows and has no generated sizes to list.
 
 **Such a pattern is marked as made here, and only a marked one is ever written
 over.** It is unsynced, kept out of the inserter and titled after the template
-and the block ("Header image"). Its file's header is `Title`, `Slug`,
+and the block ("Header image"), numbered like its name when the name is taken
+("Header image 2"), so two pictures of one template are told apart in a list
+too. Its file's header is `Title`, `Slug`,
 `Inserter: no` and the mark, and nothing that explains it: no `Description`
 line is written for one that has no description, where every other pattern
 file carries the line empty (`build_pattern_file_metadata()`). Its name begins
@@ -2455,10 +2462,18 @@ has the name, its header names *this* template, and nothing else places it — n
 other file of the theme, no pattern a plugin registered, no post but this
 template's own customization (`Pattern_Builder_References::places()`). Then it
 is written over; the block the editor marked with it, or for an unmarked block
-the next such pattern the file lost. In every other case the block gets a new
-pattern, numbered when the name is taken. So a hidden pattern someone wrote and
-titled "Header …" is never touched, a pattern another template has come to
-place is left for it, and two parts with one title each get their own.
+the next such pattern the file lost. A block that would get a new pattern first
+takes one of the template's own that nothing references any more, by its name
+(`orphaned_media_patterns()`): a picture placed and saved, then taken out and
+saved, leaves its pattern behind, and the next picture that would be named the
+same is written into it rather than into `…-image-2`. Such a pattern passes the
+same test, with the template's own file not placing it either. It is reused
+rather than removed: nothing is deleted from the theme, the picture's file in
+`assets` stays where the editor's undo may still show it, and a pattern stays
+put until the template has a picture for it. In every other case the block gets
+a new pattern, numbered when the name is taken. So a hidden pattern someone
+wrote and titled "Header …" is never touched, a pattern another template has
+come to place is left for it, and two parts with one title each get their own.
 
 **A copy of a pattern that holds a picture moves whole.** Blocks that came from
 a pattern and were changed in the template are saved, never refused. With no

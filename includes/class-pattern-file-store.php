@@ -596,14 +596,25 @@ class Pattern_File_Store {
 	 * @return string A namespaced name nothing in the theme has.
 	 */
 	public function available_theme_name( $title ) {
+		$name = $this->theme_name_for( $title );
+
+		return $this->theme_name_is_taken( $name ) ? $this->unused_theme_name( $name ) : $name;
+	}
+
+	/**
+	 * The name a title comes to in the active theme's namespace, before it is numbered.
+	 *
+	 * @param string $title A title.
+	 * @return string A namespaced name, which the theme may already use.
+	 */
+	public function theme_name_for( $title ) {
 		$slug = sanitize_title_with_dashes( remove_accents( (string) $title ), '', 'save' );
 		// What has no Latin form comes back as percent-encoded octets: the rest is the name.
 		$slug = (string) preg_replace( array( '/%[0-9a-f]{2}/i', '/[^a-z0-9_-]+/', '/-{2,}/' ), array( '', '', '-' ), $slug );
 		// A file name has a limit, and the slug is most of it.
 		$slug = trim( substr( $slug, 0, 80 ), '-' );
-		$name = get_stylesheet() . '/' . ( '' === $slug ? 'pattern' : $slug );
 
-		return $this->theme_name_is_taken( $name ) ? $this->unused_theme_name( $name ) : $name;
+		return get_stylesheet() . '/' . ( '' === $slug ? 'pattern' : $slug );
 	}
 
 	/**

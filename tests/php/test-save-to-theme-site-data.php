@@ -408,6 +408,114 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	}
 
 	/**
+	 * A picture placed and saved, taken out and saved, and another placed and saved: the
+	 * pattern the first save made, which nothing references any more, takes the second
+	 * picture, and patterns do not pile up.
+	 */
+	public function test_a_pattern_nothing_references_any_more_takes_the_template_s_next_picture() {
+		$this->save( "<!-- wp:site-title /-->\n\n" . $this->image( $this->upload() ) );
+		$this->save( '<!-- wp:site-title /-->' );
+		$this->assertSame( "<!-- wp:site-title /-->\n", $this->file( 'parts/header.html' ) );
+		$this->assertSame( array( 'template-media-header-image.php' ), $this->patterns() );
+
+		$second   = $this->upload( 'test-image.png' );
+		$response = $this->save( "<!-- wp:site-title /-->\n\n" . $this->image( $second ) );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( array( 'template-media-header-image.php' ), $this->patterns() );
+		$pattern = $this->file( 'patterns/template-media-header-image.php' );
+		$this->assertStringContainsString( basename( wp_get_attachment_url( $second ) ), $pattern );
+		$this->assertStringContainsString( ' * Title: Header image', $pattern );
+		$this->assertStringContainsString( ' * Template Media: parts/header', $pattern );
+		$this->assertSame( "<!-- wp:site-title /-->\n\n" . '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-header-image"} /-->' . "\n", $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( 'moved into the theme as the pattern “Header image”', $this->said( $response ) );
+	}
+
+	/**
+	 * Only a pattern with both marks that nothing places is taken: not one without the
+	 * header, one made for another template, one another file places, or one a post places.
+	 */
+	public function test_only_a_marked_pattern_nothing_places_takes_the_next_picture() {
+		$first = $this->upload();
+		$made  = $this->theme_dir . '/patterns/template-media-header-image.php';
+		$cases = array(
+			'no header'        => function () use ( $made ) {
+				file_put_contents( $made, str_replace( " *\n * Template Media: parts/header\n", '', file_get_contents( $made ) ) );
+			},
+			'another template' => function () use ( $made ) {
+				file_put_contents( $made, str_replace( 'Template Media: parts/header', 'Template Media: parts/footer', file_get_contents( $made ) ) );
+			},
+			'placed by a file' => function ( $slug ) {
+				file_put_contents( $this->theme_dir . '/templates/index.html', '<!-- wp:pattern {"slug":"' . $slug . '"} /-->' . "\n" );
+			},
+			'placed by a post' => function ( $slug ) {
+				self::factory()->post->create( array( 'post_content' => '<!-- wp:pattern {"slug":"' . $slug . '"} /-->' ) );
+			},
+		);
+
+		foreach ( $cases as $case => $make ) {
+			array_map( 'unlink', glob( $this->theme_dir . '/patterns/*.php' ) );
+			file_put_contents( $this->theme_dir . '/templates/index.html', "<!-- wp:template-part {\"slug\":\"header\"} /-->\n<!-- wp:post-content /-->\n" );
+			foreach ( get_posts( array( 'fields' => 'ids' ) ) as $post ) {
+				wp_delete_post( $post, true );
+			}
+			$this->save( $this->image( $first ) );
+			$this->save( '<!-- wp:site-title /-->' );
+			$make( get_stylesheet() . '/template-media-header-image' );
+			$before = $this->file( 'patterns/template-media-header-image.php' );
+
+			$response = $this->save( $this->image( $this->upload( 'test-image.png' ) ) );
+
+			$this->assertSame( 200, $response->get_status(), $case . ': ' . $this->said( $response ) );
+			$this->assertSame( $before, $this->file( 'patterns/template-media-header-image.php' ), $case );
+			$this->assertSame( array( 'template-media-header-image-2.php', 'template-media-header-image.php' ), $this->patterns(), $case );
+		}
+	}
+
+	/**
+	 * Three pictures in one part make three patterns, each with a title of its own.
+	 */
+	public function test_patterns_made_of_one_template_s_pictures_have_titles_of_their_own() {
+		$response = $this->save( $this->image( $this->upload() ) . "\n\n" . $this->image( $this->upload( 'test-image.png' ) ) . "\n\n" . $this->image( $this->upload( 'codeispoetry.png' ) ) );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$titles = array();
+		foreach ( $this->patterns() as $pattern ) {
+			preg_match( '/^ \* Title: (.*)$/m', $this->file( 'patterns/' . $pattern ), $title );
+			$titles[ $pattern ] = $title[1];
+		}
+		$this->assertSame(
+			array(
+				'template-media-header-image-2.php' => 'Header image 2',
+				'template-media-header-image-3.php' => 'Header image 3',
+				'template-media-header-image.php'   => 'Header image',
+			),
+			$titles
+		);
+	}
+
+	/**
+	 * Rewriting the template's own pattern when its picture is the theme's already moves
+	 * nothing, and the note does not say it did.
+	 */
+	public function test_rewriting_the_template_s_own_pattern_says_nothing_moved_when_nothing_did() {
+		$first = $this->save( $this->image( $this->upload() ) );
+		$this->assertStringContainsString( 'moved into the theme as the pattern “Header image”', $this->said( $first ) );
+		$slug   = $this->register_file( 'template-media-header-image.php' );
+		$copy   = WP_Block_Patterns_Registry::get_instance()->get_registered( $slug )['content'];
+		$assets = glob( $this->theme_dir . '/assets/images/*' );
+
+		$response = $this->save( str_replace( 'alt=""', 'alt="Canola, described"', $copy ) );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( array( 'template-media-header-image.php' ), $this->patterns() );
+		$this->assertStringContainsString( 'Canola, described', $this->file( 'patterns/template-media-header-image.php' ) );
+		$this->assertSame( $assets, glob( $this->theme_dir . '/assets/images/*' ) );
+		$this->assertStringNotContainsString( 'moved into the theme', $this->said( $response ) );
+		$this->assertStringContainsString( 'written into the pattern “Header image”', $this->said( $response ) );
+	}
+
+	/**
 	 * A pattern holding an image of the theme, and the header that places it.
 	 *
 	 * @return array { slug, content as registered }.
@@ -985,6 +1093,32 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 
 		$this->assertSame( 400, $response->get_status() );
 		$this->assertSame( $before, $this->snapshot() );
+	}
+
+	/**
+	 * Something throws while the template itself is stored, after its picture's pattern was
+	 * written: the pattern and its file go back out, and what was thrown goes on.
+	 */
+	public function test_a_save_that_throws_while_the_template_is_stored_leaves_no_pattern() {
+		Pattern_Builder_Save_To_Theme::set_enabled( false );
+		$this->save( '<!-- wp:site-tagline /-->' );
+		Pattern_Builder_Save_To_Theme::set_enabled( true );
+		$throw = static function () {
+			throw new RuntimeException( 'Thrown while the customization was removed.' );
+		};
+		add_action( 'before_delete_post', $throw );
+
+		$thrown = null;
+		try {
+			$this->save( $this->image( $this->upload() ) );
+		} catch ( RuntimeException $caught ) {
+			$thrown = $caught;
+		}
+		remove_action( 'before_delete_post', $throw );
+
+		$this->assertInstanceOf( RuntimeException::class, $thrown );
+		$this->assertSame( array(), $this->patterns() );
+		$this->assertSame( array(), (array) glob( $this->theme_dir . '/assets/images/*' ) );
 	}
 
 	// Navigation.

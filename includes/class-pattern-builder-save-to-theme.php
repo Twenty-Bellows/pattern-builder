@@ -708,6 +708,8 @@ class Pattern_Builder_Save_To_Theme {
 	 * @param array                          $meta    Metadata for the store.
 	 * @param array|null                     $record  The template as it stands, or null.
 	 * @return array|WP_Error { path, notes, template }.
+	 * @throws \Throwable What the store threw, once the patterns made for the save are
+	 *                    taken back.
 	 */
 	private function write( $store, $type, $slug, $content, $meta, $record ) {
 		$writable = $store->can_write( $type, $slug );
@@ -785,9 +787,15 @@ class Pattern_Builder_Save_To_Theme {
 		$written = is_wp_error( $moved ) ? $moved : null;
 
 		if ( null === $written ) {
-			$blocks  = self::without_pattern_marks( $moved, $changed );
-			$markup  = $changed ? serialize_blocks( $blocks ) : $prepared['content'];
-			$written = $this->store_file( $store, $type, $slug, $markup, $meta );
+			$blocks = self::without_pattern_marks( $moved, $changed );
+			$markup = $changed ? serialize_blocks( $blocks ) : $prepared['content'];
+			try {
+				$written = $this->store_file( $store, $type, $slug, $markup, $meta );
+			} catch ( \Throwable $thrown ) {
+				self::undo_writes( $undo );
+
+				throw $thrown;
+			}
 		}
 		if ( is_wp_error( $written ) ) {
 			self::undo_writes( $undo );
@@ -1455,7 +1463,65 @@ class Pattern_Builder_Save_To_Theme {
 			}
 		}
 
+		$work['orphans'] = self::orphaned_media_patterns( $blocks, $work );
+
 		return self::media_as_patterns_in( $blocks, $work );
+	}
+
+	/**
+	 * This template's own media patterns that nothing references any more: an earlier save
+	 * made them, and a later one took the picture out. The next picture of the template
+	 * that would take the same name is written into one of them instead of a new pattern.
+	 *
+	 * Each has both marks, the name and the header naming this template, and nothing
+	 * places it: no file of the theme, this template's own included, no pattern a plugin
+	 * registered, no post, and not the save being written.
+	 *
+	 * @param array[] $blocks The blocks being saved.
+	 * @param array   $work   The save, as `media_as_patterns()` describes it.
+	 * @return string[] Pattern names.
+	 */
+	private static function orphaned_media_patterns( $blocks, $work ) {
+		$held = self::references_in( $work['baselines'] );
+		foreach ( self::every_block( $blocks ) as $block ) {
+			if ( self::is_plain_reference( $block ) ) {
+				$held[] = $block['attrs']['slug'];
+			}
+		}
+
+		$prefix  = get_stylesheet() . '/' . self::MEDIA_PATTERN_PREFIX . $work['owner']['slug'] . '-';
+		$orphans = array();
+		foreach ( $work['store']->get_theme_pattern_slugs() as $slug ) {
+			if ( 0 !== strpos( $slug, $prefix ) || in_array( $slug, $held, true ) || in_array( $slug, $work['own'], true ) ) {
+				continue;
+			}
+			if ( self::is_own_media_pattern( $work['store'], $slug, $work['owner'] ) ) {
+				$orphans[] = $slug;
+			}
+		}
+		sort( $orphans );
+
+		return $orphans;
+	}
+
+	/**
+	 * Whether a block's media came from the media library, rather than being the theme's
+	 * own files already: only then was anything moved into the theme.
+	 *
+	 * @param array $media The block's files, as `with_media_absolute()` collects them.
+	 * @return bool
+	 */
+	private static function from_the_library( $media ) {
+		$uploads = trailingslashit( (string) wp_parse_url( wp_get_upload_dir()['baseurl'], PHP_URL_PATH ) );
+		foreach ( $media as $address => $written ) {
+			foreach ( array( $address, $written ) as $url ) {
+				if ( 0 === strpos( (string) wp_parse_url( (string) $url, PHP_URL_PATH ), $uploads ) ) {
+					return true;
+				}
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -1497,6 +1563,22 @@ class Pattern_Builder_Save_To_Theme {
 			}
 			$work['own'] = array_values( array_diff( $work['own'], array( $over ) ) );
 
+			// A new pattern's name, numbered when it is taken, unless one of this template's
+			// own that nothing references any more already has it.
+			$name   = '';
+			$base   = self::MEDIA_PATTERN_PREFIX . $work['owner']['slug'] . '-' . $word;
+			$wanted = $store->theme_name_for( $base );
+			if ( '' === $over ) {
+				foreach ( $work['orphans'] as $orphan ) {
+					if ( $orphan === $wanted || 1 === preg_match( '/^' . preg_quote( $wanted, '/' ) . '-\d+$/', $orphan ) ) {
+						$over = $orphan;
+						break;
+					}
+				}
+				$work['orphans'] = array_values( array_diff( $work['orphans'], array( $over ) ) );
+				$name            = '' === $over ? $store->available_theme_name( $base ) : '';
+			}
+
 			$unmarked = false;
 			$content  = serialize_blocks( self::without_pattern_marks( array( $block ), $unmarked ) );
 			$existing = '' === $over ? null : $store->find_theme_pattern( $over );
@@ -1505,10 +1587,13 @@ class Pattern_Builder_Save_To_Theme {
 				$pattern          = $existing;
 				$pattern->content = $content;
 			} else {
+				$name = '' === $name ? $store->available_theme_name( $base ) : $name;
+				// Two of one template's pictures are told apart by title as by name.
+				$number  = substr( $name, strlen( $wanted ) + 1 );
 				$pattern = new Abstract_Pattern(
 					array(
-						'title'              => $work['title'] . ' ' . $word,
-						'name'               => $store->available_theme_name( self::MEDIA_PATTERN_PREFIX . $work['owner']['slug'] . '-' . $word ),
+						'title'              => $work['title'] . ' ' . $word . ( $name !== $wanted && ctype_digit( $number ) ? ' ' . $number : '' ),
+						'name'               => $name,
 						'content'            => $content,
 						'synced'             => false,
 						'inserter'           => false,
@@ -1571,19 +1656,36 @@ class Pattern_Builder_Save_To_Theme {
 			if ( '' !== $copy ) {
 				$work['copied'][] = $copy;
 			}
-			$work['notes'][] = '' === $copy || $copy === $saved->name
-				? sprintf(
-					/* translators: 1: block name, 2: the pattern's title, in quotes. */
-					__( 'A %1$s block held a file of this site, which a template file cannot reach. The block was moved into the theme as the pattern %2$s, with its file, and the template references the pattern.', 'pattern-builder' ),
-					$block['blockName'],
-					'“' . $saved->title . '”'
-				)
-				: sprintf(
+			if ( '' === $copy || $copy === $saved->name ) {
+				if ( self::from_the_library( $media ) ) {
+					$work['notes'][] = sprintf(
+						/* translators: 1: block name, 2: the pattern's title, in quotes. */
+						__( 'A %1$s block held a file of this site, which a template file cannot reach. The block was moved into the theme as the pattern %2$s, with its file, and the template references the pattern.', 'pattern-builder' ),
+						$block['blockName'],
+						'“' . $saved->title . '”'
+					);
+				} elseif ( $existing ) {
+					$work['notes'][] = sprintf(
+						/* translators: %s: the pattern's title, in quotes. */
+						__( 'What was changed here is written into the pattern %s, which is this template’s own and holds its picture.', 'pattern-builder' ),
+						'“' . $saved->title . '”'
+					);
+				} else {
+					$work['notes'][] = sprintf(
+						/* translators: 1: block name, 2: the pattern's title, in quotes. */
+						__( 'A %1$s block shows a file of the theme, which a template file cannot load. The block was written as the pattern %2$s, and the template references the pattern.', 'pattern-builder' ),
+						$block['blockName'],
+						'“' . $saved->title . '”'
+					);
+				}
+			} else {
+				$work['notes'][] = sprintf(
 					/* translators: 1: pattern slug, 2: the new pattern's title, in quotes. */
 					__( 'The blocks placed from the pattern %1$s are not that pattern as they are here, and they hold a file of this site, which a template file cannot reach. They were written as the pattern %2$s, which is this template’s own, and the template references it. %1$s itself was not changed.', 'pattern-builder' ),
 					$copy,
 					'“' . $saved->title . '”'
 				);
+			}
 			$work['notes'] = array_merge( $work['notes'], Pattern_Builder_Site_Data::messages( $removed ) );
 
 			$blocks[ $index ] = self::reference( $saved->name );

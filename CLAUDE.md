@@ -171,7 +171,9 @@ The things that bite. Each is expanded in the document beside it.
   becomes a pattern made for the template, written through
   `update_theme_pattern()`, and the template references it. The Site Editor's
   Save and the agent's `create-template` and `update-template` do this by the
-  same code. The one picture that refuses a save is one that is not on disk.
+  same code. A picture refuses a save only when it cannot be moved: its file is
+  not on this site's disk, belongs to another theme, is of a kind the media
+  library does not accept, or the theme's `assets` folder would not take it.
   ([architecture](docs/architecture.md#nothing-of-this-sites-is-written))
 - **The vendored runtime must stay logic-identical** to
   [synced-patterns-for-themes](https://github.com/Twenty-Bellows/synced-patterns-for-themes):

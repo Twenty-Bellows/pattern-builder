@@ -641,6 +641,43 @@ class Test_Template_Abilities extends Pattern_Test_Case {
 	}
 
 	/**
+	 * Something throws while the template is stored, after the picture's pattern was
+	 * written: the pattern and its file go back out, and what was thrown goes on, which the
+	 * Abilities API answers as an error of its own.
+	 */
+	public function test_an_update_that_throws_while_the_template_is_stored_leaves_no_pattern() {
+		$row = self::factory()->post->create(
+			array(
+				'post_type'    => 'wp_template_part',
+				'post_name'    => 'header',
+				'post_status'  => 'publish',
+				'post_content' => '<!-- wp:site-tagline /-->',
+			)
+		);
+		wp_set_post_terms( $row, array( get_stylesheet() ), 'wp_theme' );
+		list( , $url ) = $this->upload();
+		$throw         = static function () {
+			throw new RuntimeException( 'Thrown while the customization was removed.' );
+		};
+		add_action( 'before_delete_post', $throw );
+
+		$updated = $this->call(
+			'update-template',
+			array(
+				'type'    => 'template-part',
+				'slug'    => 'header',
+				'content' => '<!-- wp:image -->' . "\n" . '<figure class="wp-block-image"><img src="' . $url . '" alt=""/></figure>' . "\n" . '<!-- /wp:image -->',
+			)
+		);
+		remove_action( 'before_delete_post', $throw );
+
+		$this->assertWPError( $updated );
+		$this->assertStringContainsString( 'Thrown while the customization was removed.', $updated->get_error_message() );
+		$this->assertSame( array(), glob( $this->theme_dir . '/patterns/template-media-*.php' ) );
+		$this->assertSame( array(), (array) glob( $this->theme_dir . '/assets/images/*' ) );
+	}
+
+	/**
 	 * A picture that is not on this site's disk is the one thing that cannot be moved.
 	 */
 	public function test_create_refuses_a_picture_that_is_not_there_and_leaves_nothing() {

@@ -522,6 +522,8 @@ class Pattern_Builder_Template_Abilities {
 	 *                                                empty for a new one.
 	 * @return array|WP_Error What the store answered, with `written`, the markup it was
 	 *                        given, and a `template_media_moved` warning for each move.
+	 * @throws \Throwable What the store threw, once the patterns made for the template
+	 *                    are taken back.
 	 */
 	private function save_with_media_in_patterns( $store, $type, $slug, $content, $meta, $title, $before ) {
 		$moved = Pattern_Builder_Save_To_Theme::with_media_in_patterns( $content, $type, $slug, $title, $before );
@@ -529,7 +531,13 @@ class Pattern_Builder_Template_Abilities {
 			return $moved;
 		}
 
-		$saved = $store->save( $type, $slug, $moved['content'], $meta );
+		try {
+			$saved = $store->save( $type, $slug, $moved['content'], $meta );
+		} catch ( \Throwable $thrown ) {
+			Pattern_Builder_Save_To_Theme::undo_media_patterns( $moved['undo'] );
+
+			throw $thrown;
+		}
 		if ( is_wp_error( $saved ) ) {
 			Pattern_Builder_Save_To_Theme::undo_media_patterns( $moved['undo'] );
 
