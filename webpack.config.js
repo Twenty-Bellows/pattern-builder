@@ -30,6 +30,9 @@ module.exports = [
 		entry: {
 			'site-editor/pattern-actions':
 				'./src/site-editor/pattern-actions.js',
+			'site-editor/pattern-fields': './src/site-editor/pattern-fields.js',
+			'site-editor/core-pattern-actions':
+				'./src/site-editor/core-pattern-actions.js',
 			'site-editor/template-actions':
 				'./src/site-editor/template-actions.js',
 		},
@@ -42,7 +45,12 @@ module.exports = [
 			...moduleConfig.plugins.filter(
 				( plugin ) => ! isDependencyExtraction( plugin )
 			),
-			new ScriptModuleExternalsPlugin(),
+			new ScriptModuleExternalsPlugin( {
+				// Core's own entity modules, which WordPress registers but the stock list does not know.
+				requestToExternalModule: ( request ) =>
+					/^@wordpress\/core-(fields|actions)\//.test( request ) ||
+					undefined,
+			} ),
 		],
 	},
 ];
