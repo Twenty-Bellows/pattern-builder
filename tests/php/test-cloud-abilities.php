@@ -425,4 +425,29 @@ class Test_Cloud_Abilities extends WP_UnitTestCase {
 		$this->assertSame( 'Kept in C:\temp.', $post->post_excerpt );
 		$this->assertSame( $content, $post->post_content );
 	}
+
+	/**
+	 * A collection's category is a term, and a term's name is written from slashed data.
+	 */
+	public function test_an_installed_pattern_s_category_keeps_its_backslash() {
+		$this->connect();
+		$collection = array_merge( $this->collection(), array( 'title' => 'Starter\Sections' ) );
+
+		$this->mock_service(
+			function ( $path ) use ( $collection ) {
+				if ( '/directory/patterns/101/download' === $path ) {
+					return $this->package( 101, 'Bold Hero' );
+				}
+				if ( '/directory/patterns/101' === $path ) {
+					return array( 'id' => 101, 'title' => 'Bold Hero', 'collection' => $collection );
+				}
+				return array();
+			}
+		);
+
+		$result = $this->abilities->execute_install_cloud_pattern( array( 'id' => 101, 'destination' => 'user', 'tokens' => 'skip' ) );
+		$terms  = wp_get_object_terms( $result['pattern']['id'], 'wp_pattern_category', array( 'fields' => 'names' ) );
+
+		$this->assertSame( array( 'Starter\Sections' ), $terms );
+	}
 }

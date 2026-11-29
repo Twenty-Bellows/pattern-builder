@@ -5,6 +5,7 @@
  * @package PatternBuilder
  */
 
+use TwentyBellows\PatternBuilder\Pattern_Builder_Theme_Json;
 use TwentyBellows\PatternBuilder\Pattern_Builder_Theme_Styles;
 
 class Test_Theme_Styles extends WP_UnitTestCase {
@@ -209,5 +210,50 @@ class Test_Theme_Styles extends WP_UnitTestCase {
 
 		$this->assertWPError( $result );
 		$this->assertSame( 'pb_cloud_no_theme_json', $result->get_error_code() );
+	}
+
+	/**
+	 * Before WordPress 7.0 a theme with no theme.json has no Site styles either, so each
+	 * destination's refusal would send the caller to the other. Neither is recommended, and
+	 * the refusal is the caller's to act on rather than a server error.
+	 */
+	public function test_with_nowhere_to_write_neither_destination_is_recommended() {
+		if ( ! Pattern_Builder_Theme_Json::site_styles_need_a_theme_json() ) {
+			$this->markTestSkipped( 'From WordPress 7.0 a theme with no theme.json still has Site styles.' );
+		}
+
+		wp_clean_theme_json_cache();
+		$this->assertFileDoesNotExist( Pattern_Builder_Theme_Json::theme_json_path() );
+
+		$codes = array(
+			'user'  => 'pb_cloud_no_global_styles',
+			'theme' => 'pb_cloud_no_theme_json',
+		);
+
+		foreach ( $codes as $destination => $code ) {
+			$result = Pattern_Builder_Theme_Styles::apply( array( 'color' => array( 'background' => '#ffffff' ) ), $destination );
+
+			$this->assertWPError( $result, $destination );
+			$this->assertSame( $code, $result->get_error_code() );
+			$this->assertSame( 400, $result->get_error_data()['status'], $destination );
+			$this->assertStringContainsString( 'Add a theme.json to the theme, or update WordPress', $result->get_error_message() );
+			$this->assertStringNotContainsString( 'instead', $result->get_error_message() );
+		}
+	}
+
+	/**
+	 * Where Site styles exist without a theme.json, they are where the refusal sends a
+	 * write the theme cannot take.
+	 */
+	public function test_a_theme_without_a_theme_json_is_sent_to_site_styles_where_they_exist() {
+		if ( Pattern_Builder_Theme_Json::site_styles_need_a_theme_json() ) {
+			$this->markTestSkipped( 'Before WordPress 7.0 a theme with no theme.json has no Site styles.' );
+		}
+
+		$result = Pattern_Builder_Theme_Styles::apply( array( 'color' => array( 'background' => '#ffffff' ) ), 'theme' );
+
+		$this->assertWPError( $result );
+		$this->assertStringContainsString( 'write to Site styles instead', $result->get_error_message() );
+		$this->assertNotWPError( Pattern_Builder_Theme_Styles::apply( array( 'color' => array( 'background' => '#ffffff' ) ), 'user' ) );
 	}
 }

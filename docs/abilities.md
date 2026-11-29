@@ -190,6 +190,13 @@ because the right string is not guessable: a theme pattern is a PHP file whose
 assets are composed at render, and a hard-coded URL breaks the moment the theme
 moves.
 
+Each of these takes a `destination`: the theme's `theme.json`, or Global
+Styles. A theme with no theme.json is refused for the first and sent to the
+second — from WordPress 7.0. Before it such a theme has no Global Styles
+storage either (`site_styles_need_a_theme_json()`), so both refusals say that
+there is nowhere to write and that the way out is a theme.json or a newer
+WordPress, rather than each recommending the other.
+
 ### Why the design-system writers are separate
 
 They behave differently and folding them together would have meant an ability
