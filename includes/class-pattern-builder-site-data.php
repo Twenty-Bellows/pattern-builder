@@ -671,6 +671,19 @@ class Pattern_Builder_Site_Data {
 	}
 
 	/**
+	 * What a theme write removed, in the shape every answer carries it in.
+	 *
+	 * @param array[] $removed What update_theme_pattern() reported.
+	 * @return array { attributes: array[], messages: string[] }
+	 */
+	public static function report( array $removed ) {
+		return array(
+			'attributes' => array_values( $removed ),
+			'messages'   => self::messages( $removed ),
+		);
+	}
+
+	/**
 	 * What a person should be told of what a theme write did to their blocks: a sentence
 	 * for each kind of block that can show something else now, and one for what still
 	 * points at this site. Removals that change nothing say nothing.

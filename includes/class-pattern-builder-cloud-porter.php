@@ -1362,15 +1362,27 @@ class Pattern_Builder_Cloud_Porter {
 			)
 		);
 
-		$saved = $this->store->update_theme_pattern( $pattern );
+		// The post a package's `core/block` names was its author's, and is not on this site
+		// whatever post has that number here: the theme write would name the wrong pattern.
+		if ( Pattern_Builder_Site_Data::site_pattern_references( $content ) ) {
+			return new WP_Error(
+				'pb_cloud_pattern_did_not_travel',
+				__( 'This pattern places a pattern that was kept in its author’s site database and did not travel with it, so it can’t be installed into the theme. It can still be installed as a user pattern, where that part will show nothing.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$removed = array();
+		$saved   = $this->store->update_theme_pattern( $pattern, array(), $removed );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
 
 		return array(
-			'type'  => 'theme',
-			'id'    => $saved->name,
-			'title' => $saved->title,
+			'type'    => 'theme',
+			'id'      => $saved->name,
+			'title'   => $saved->title,
+			'removed' => Pattern_Builder_Site_Data::report( $removed ),
 		);
 	}
 }

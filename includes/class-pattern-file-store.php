@@ -373,6 +373,8 @@ class Pattern_File_Store {
 	 * unresolved: string[] }
 	 */
 	public function copy_plugin_pattern( Abstract_Pattern $pattern, $overrides = array() ) {
+		$this->copy_removed = array();
+
 		$copied     = array();
 		$unresolved = array();
 
@@ -393,6 +395,7 @@ class Pattern_File_Store {
 			'created'    => $copy['created'],
 			'copied'     => $copied,
 			'unresolved' => array_values( array_unique( $unresolved ) ),
+			'removed'    => $this->copy_removed,
 		);
 	}
 
@@ -489,7 +492,10 @@ class Pattern_File_Store {
 		}
 
 		$copy->id = $copy->name;
-		$saved    = $this->update_theme_pattern( $copy );
+		$removed = array();
+		$saved   = $this->update_theme_pattern( $copy, array(), $removed );
+
+		$this->copy_removed = array_merge( $this->copy_removed, $removed );
 
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
@@ -853,9 +859,13 @@ class Pattern_File_Store {
 	 * @param Abstract_Pattern $pattern The pattern to duplicate.
 	 * @param string           $title The copy's title, or '' for the one WordPress gives a
 	 * duplicate.
+	 * @param array|null       $removed Set to what the write of a theme copy removed, as
+	 * update_theme_pattern() reports it.
 	 * @return Abstract_Pattern|WP_Error The new pattern.
 	 */
-	public function duplicate_pattern( Abstract_Pattern $pattern, $title = '' ) {
+	public function duplicate_pattern( Abstract_Pattern $pattern, $title = '', &$removed = null ) {
+		$removed = array();
+
 		if ( 'plugin' === $pattern->source ) {
 			return new WP_Error(
 				'pattern_builder_plugin_pattern_is_copied',
@@ -921,7 +931,8 @@ class Pattern_File_Store {
 				// A copy holds what its original holds.
 				'carried_site_patterns' => $this->site_patterns_held_by( $pattern ),
 				'localize'              => 1 === preg_match( '/<\?php\s+echo\s+(?:' . implode( '|', Abstract_Pattern::LOCALIZED_STRING_FUNCTIONS ) . ')\s*\(/', $source ),
-			)
+			),
+			$removed
 		);
 	}
 
@@ -983,6 +994,13 @@ class Pattern_File_Store {
 
 		return $names;
 	}
+
+	/**
+	 * What the writes of the running plugin copy removed, across the patterns it brought.
+	 *
+	 * @var array[]
+	 */
+	private $copy_removed = array();
 
 	/**
 	 * The guard's refusal of an image the running save tried to bring into the theme.
@@ -2257,7 +2275,7 @@ class Pattern_File_Store {
 	 * @return string Block markup with newlines added.
 	 */
 	private function add_new_lines_to_block_markup( $block_markup ) {
-		$block_markup = preg_replace_callback(
+		$with_lines = preg_replace_callback(
 			'/<!--(.*?)-->/s',
 			function ( $matches ) {
 				$content = trim( $matches[1] );
@@ -2268,7 +2286,13 @@ class Pattern_File_Store {
 			},
 			$block_markup
 		);
-		$block_markup = str_replace( '/ -->', '/-->', $block_markup );
+
+		// A comment too long for the match is left as it came.
+		if ( ! is_string( $with_lines ) ) {
+			return $block_markup;
+		}
+
+		$block_markup = str_replace( '/ -->', '/-->', $with_lines );
 		$block_markup = preg_replace( '/\n{2,}/', "\n", $block_markup );
 		$block_markup = preg_replace( '/^\s*[\r\n]/m', '', $block_markup );
 
