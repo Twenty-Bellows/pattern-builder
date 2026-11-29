@@ -141,17 +141,23 @@ class Test_Site_Editor extends Pattern_Test_Case {
 
 		$this->assertFalse( has_action( 'init', array( $absent, 'register_script_modules' ) ) );
 		$this->assertFalse( has_action( 'wp_entity_actions_api_init', array( $absent, 'register_actions' ) ) );
-		$this->assertFalse( has_filter( 'rest_request_after_callbacks', array( $absent, 'mark_theme_patterns' ) ) );
+		$this->assertFalse( has_action( 'wp_entity_actions_api_init', array( $absent, 'narrow_core_duplicate' ) ) );
+		$this->assertFalse( has_action( 'wp_entity_fields_api_init', array( $absent, 'update_fields' ) ) );
+		$this->assertFalse( has_filter( 'rest_request_after_callbacks', array( $absent, 'mark_pattern_sources' ) ) );
 
 		$present = new Pattern_Builder_Site_Editor( true );
 
 		$this->assertSame( 10, has_action( 'init', array( $present, 'register_script_modules' ) ) );
-		$this->assertSame( 10, has_action( 'wp_entity_actions_api_init', array( $present, 'register_actions' ) ) );
-		$this->assertSame( 20, has_filter( 'rest_request_after_callbacks', array( $present, 'mark_theme_patterns' ) ) );
+		$this->assertSame( -1, has_action( 'wp_entity_actions_api_init', array( $present, 'register_actions' ) ) );
+		$this->assertSame( 10, has_action( 'wp_entity_actions_api_init', array( $present, 'narrow_core_duplicate' ) ) );
+		$this->assertSame( 10, has_action( 'wp_entity_fields_api_init', array( $present, 'update_fields' ) ) );
+		$this->assertSame( 20, has_filter( 'rest_request_after_callbacks', array( $present, 'mark_pattern_sources' ) ) );
 
 		remove_action( 'init', array( $present, 'register_script_modules' ) );
-		remove_action( 'wp_entity_actions_api_init', array( $present, 'register_actions' ) );
-		remove_filter( 'rest_request_after_callbacks', array( $present, 'mark_theme_patterns' ), 20 );
+		remove_action( 'wp_entity_actions_api_init', array( $present, 'register_actions' ), -1 );
+		remove_action( 'wp_entity_actions_api_init', array( $present, 'narrow_core_duplicate' ) );
+		remove_action( 'wp_entity_fields_api_init', array( $present, 'update_fields' ) );
+		remove_filter( 'rest_request_after_callbacks', array( $present, 'mark_pattern_sources' ), 20 );
 	}
 
 	/**
@@ -214,30 +220,331 @@ class Test_Site_Editor extends Pattern_Test_Case {
 	}
 
 	/**
-	 * Edit is registered on the entity the Patterns list reads, beside core's actions, as a
-	 * primary action — which is what puts it first in a row's menu — and points at the module
-	 * that gives it a callback.
+	 * The actions of patterns as the registry would hold them in a request that began now:
+	 * for the current user, with whatever is hooked. The registry fills itself once, so it is
+	 * emptied first.
+	 *
+	 * @return array[] The registered definitions, in order.
 	 */
-	public function test_registers_edit_as_a_primary_action() {
+	private function fresh_actions(): array {
+		$instance = new ReflectionProperty( WP_Entity_Actions_Registry::class, 'instance' );
+		$instance->setAccessible( true );
+		$instance->setValue( null, null );
+
+		return wp_get_registered_entity_actions( 'postType', 'wp_block' );
+	}
+
+	/**
+	 * The module each registered action of patterns points at, by action id.
+	 *
+	 * @return array<string, string> Module ids.
+	 */
+	private function action_modules(): array {
+		$module_of = array();
+		foreach ( wp_get_registered_entity_action_modules( 'postType', 'wp_block' ) as $module ) {
+			$module_of += array_fill_keys( $module['actions'], $module['id'] );
+		}
+
+		return $module_of;
+	}
+
+	/**
+	 * The plugin's actions lead the list in the order a menu shows them, three of them
+	 * primary — which is what puts each first on its own kind of row — and all point at
+	 * the module that gives them a callback.
+	 */
+	public function test_registers_its_actions_ahead_of_cores() {
 		$this->require_entity_apis();
 		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::ACTIONS_MODULE ] );
 
-		$actions = array_column( wp_get_registered_entity_actions( 'postType', 'wp_block' ), null, 'id' );
+		$actions = $this->fresh_actions();
+		$ours    = array(
+			'pattern-builder-move-to-theme',
+			'pattern-builder-copy-to-theme',
+			'pattern-builder-edit',
+			'pattern-builder-rename',
+			'pattern-builder-duplicate',
+			'pattern-builder-move-to-site',
+			'pattern-builder-delete',
+		);
 
-		$this->assertArrayHasKey( 'duplicate-pattern', $actions, 'Core’s actions are still there.' );
+		$this->assertSame( $ours, array_slice( array_column( $actions, 'id' ), 0, count( $ours ) ) );
+
+		$by_id = array_column( $actions, null, 'id' );
 		$this->assertSame(
 			array(
 				'id'        => 'pattern-builder-edit',
 				'label'     => 'Edit',
 				'isPrimary' => true,
+				'context'   => 'list',
 				'origin'    => array( 'registeredBy' => 'pattern-builder' ),
 			),
-			$actions['pattern-builder-edit']
+			$by_id['pattern-builder-edit']
+		);
+		$this->assertTrue( $by_id['pattern-builder-move-to-theme']['isPrimary'] );
+		$this->assertTrue( $by_id['pattern-builder-copy-to-theme']['isPrimary'] );
+		$this->assertArrayNotHasKey( 'isPrimary', $by_id['pattern-builder-delete'] );
+		$this->assertSame( 'Rename', $by_id['pattern-builder-rename']['modalHeader'] );
+		$this->assertSame( 'Duplicate pattern', $by_id['pattern-builder-duplicate']['modalHeader'] );
+
+		$this->assertSame( $ours, array_keys( $this->action_modules(), Pattern_Builder_Site_Editor::ACTIONS_MODULE, true ) );
+	}
+
+	/**
+	 * Every one of the plugin's actions belongs to the list and nowhere else: without
+	 * `context`, WordPress also offers an action in the menu of a pattern open in an editor,
+	 * where Move to theme would delete the post under the editor.
+	 */
+	public function test_every_action_is_for_the_list_only() {
+		update_user_meta( get_current_user_id(), \TwentyBellows\PatternBuilder\Pattern_Builder_Cloud::META_TOKEN, 'a-token' );
+
+		$actions = Pattern_Builder_Site_Editor::action_definitions();
+
+		$this->assertCount( 8, $actions );
+		foreach ( $actions as $action ) {
+			$this->assertSame( 'list', $action['context'], $action['id'] );
+		}
+	}
+
+	/**
+	 * Someone who cannot manage the theme is offered none of the plugin's actions: every one
+	 * of them would be refused.
+	 */
+	public function test_offers_nothing_to_someone_who_cannot_manage_the_theme() {
+		$this->require_entity_apis();
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
+
+		$this->assertSame( array(), Pattern_Builder_Site_Editor::action_definitions() );
+
+		$ids = array_column( $this->fresh_actions(), 'id' );
+
+		$this->assertSame( array(), preg_grep( '/^pattern-builder-/', $ids ) );
+		$this->assertContains( 'duplicate-pattern', $ids, 'Core’s are all still there.' );
+		$this->assertContains( 'rename-post', $ids );
+	}
+
+	/**
+	 * Where the theme cannot be written, only what does not write it is offered.
+	 */
+	public function test_offers_only_what_does_not_write_a_theme_that_cannot_be_written() {
+		add_filter( 'file_mod_allowed', '__return_false' );
+		$ids = array_column( Pattern_Builder_Site_Editor::action_definitions(), 'id' );
+		remove_filter( 'file_mod_allowed', '__return_false' );
+
+		$this->assertSame( array( 'pattern-builder-edit' ), $ids );
+	}
+
+	/**
+	 * Core's actions are left as core registered them — the same ones, in core's order, with
+	 * core's modules — but for Duplicate, which is put back at the end of them pointing at
+	 * the module that keeps it off theme and plugin rows.
+	 */
+	public function test_changes_only_cores_duplicate() {
+		$this->require_entity_apis();
+		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::CORE_ACTIONS_MODULE ] );
+
+		$actions = array_values(
+			array_filter(
+				$this->fresh_actions(),
+				static function ( $action ) {
+					return 'core' === $action['origin']['registeredBy'];
+				}
+			)
+		);
+		$ids     = array_column( $actions, 'id' );
+
+		// The order register_core_entity_actions() registers them in, Duplicate moved last.
+		$core_order = array( 'view-post', 'view-post-revisions', 'duplicate-post', 'duplicate-template-part', 'rename-post', 'order-pages', 'export-pattern', 'restore', 'reset-post', 'delete-post', 'move-to-trash', 'permanently-delete', 'set-as-homepage', 'set-as-posts-page', 'duplicate-pattern' );
+		$this->assertSame( array_values( array_intersect( $core_order, $ids ) ), $ids );
+		foreach ( array( 'duplicate-pattern', 'rename-post', 'export-pattern', 'delete-post' ) as $id ) {
+			$this->assertContains( $id, $ids );
+		}
+
+		$by_id = array_column( $actions, null, 'id' );
+		$this->assertSame(
+			array_merge(
+				array( 'id' => 'duplicate-pattern' ),
+				require ABSPATH . WPINC . '/build/scripts/core-actions/wp_block/duplicate-pattern/action.php',
+				array( 'origin' => array( 'registeredBy' => 'core' ) )
+			),
+			$by_id['duplicate-pattern'],
+			'Core’s definition, whole.'
 		);
 
-		$modules = array_column( wp_get_registered_entity_action_modules( 'postType', 'wp_block' ), 'actions', 'id' );
+		$module_of = $this->action_modules();
 
-		$this->assertSame( array( 'pattern-builder-edit' ), $modules[ Pattern_Builder_Site_Editor::ACTIONS_MODULE ] );
+		$this->assertSame( Pattern_Builder_Site_Editor::CORE_ACTIONS_MODULE, $module_of['duplicate-pattern'] );
+		$this->assertSame( '@wordpress/core-actions/wp_block', $module_of['export-pattern'] );
+		$this->assertSame( '@wordpress/core-actions/post_type_supports', $module_of['rename-post'] );
+		$this->assertSame( '@wordpress/core-actions/post_type_supports', $module_of['delete-post'] );
+	}
+
+	/**
+	 * Another plugin's actions are not touched at all: not their definitions, not their
+	 * modules, not where they sit among core's.
+	 */
+	public function test_leaves_another_plugins_actions_exactly_as_registered() {
+		$this->require_entity_apis();
+
+		wp_register_script_module( '@third-party/actions', 'https://example.org/actions.js' );
+
+		$with_module    = array(
+			'id'                => 'third-party-everything',
+			'label'             => 'Everything',
+			'isPrimary'         => true,
+			'isDestructive'     => true,
+			'supportsBulk'      => true,
+			'context'           => 'list',
+			'modalHeader'       => 'A header',
+			'modalSize'         => 'large',
+			'modalFocusOnMount' => 'firstContentElement',
+			'hideModalHeader'   => false,
+			'disabled'          => false,
+			'custom'            => array( 'nested' => array( 1, 'two', null ) ),
+		);
+		$another        = array(
+			'id'    => 'third-party-plain',
+			'label' => 'Plain',
+		);
+		$without_module = array(
+			'id'    => 'third-party-no-module',
+			'label' => 'No module',
+		);
+		$register       = static function () use ( $with_module, $another, $without_module ) {
+			wp_register_entity_actions( 'third-party', 'postType', 'wp_block', array( $with_module, $another ), '@third-party/actions' );
+			wp_register_entity_actions( 'third-party', 'postType', 'wp_block', array( $without_module ) );
+		};
+		add_action( 'wp_entity_actions_api_init', $register, 5 );
+
+		$actions   = $this->fresh_actions();
+		$module_of = $this->action_modules();
+		$modules   = array_column( wp_get_registered_entity_action_modules( 'postType', 'wp_block' ), 'actions', 'id' );
+
+		remove_action( 'wp_entity_actions_api_init', $register, 5 );
+
+		$origin = array( 'origin' => array( 'registeredBy' => 'third-party' ) );
+		$by_id  = array_column( $actions, null, 'id' );
+		$this->assertSame( array_merge( $with_module, $origin ), $by_id['third-party-everything'] );
+		$this->assertSame( array_merge( $another, $origin ), $by_id['third-party-plain'] );
+		$this->assertSame( array_merge( $without_module, $origin ), $by_id['third-party-no-module'] );
+
+		$this->assertSame( array( 'third-party-everything', 'third-party-plain' ), $modules['@third-party/actions'] );
+		$this->assertArrayNotHasKey( 'third-party-no-module', $module_of );
+
+		// Registered after core's, and still after them: only core's Duplicate moved.
+		$ids = array_column( $actions, 'id' );
+		$this->assertSame(
+			array( 'third-party-everything', 'third-party-plain', 'third-party-no-module', 'duplicate-pattern' ),
+			array_slice( $ids, -4 )
+		);
+		$this->assertLessThan( array_search( 'third-party-everything', $ids, true ), array_search( 'delete-post', $ids, true ) );
+
+		wp_deregister_script_module( '@third-party/actions' );
+		$this->fresh_actions();
+	}
+
+	/**
+	 * The actions of template parts, which share the screen, are not touched.
+	 */
+	public function test_leaves_template_part_actions_alone() {
+		$this->require_entity_apis();
+		$this->fresh_actions();
+
+		foreach ( wp_get_registered_entity_actions( 'postType', 'wp_template_part' ) as $action ) {
+			$this->assertSame( 'core', $action['origin']['registeredBy'], $action['id'] );
+		}
+		foreach ( array_column( wp_get_registered_entity_action_modules( 'postType', 'wp_template_part' ), 'id' ) as $module ) {
+			$this->assertStringStartsWith( '@wordpress/', $module );
+		}
+	}
+
+	/**
+	 * Saving to a collection is offered to someone connected to the cloud and to nobody else:
+	 * the plugin works disconnected, and then there is nowhere to save to.
+	 */
+	public function test_offers_save_to_my_collection_only_when_connected() {
+		$ids = static function () {
+			return array_column( Pattern_Builder_Site_Editor::action_definitions(), 'id' );
+		};
+
+		$this->assertNotContains( 'pattern-builder-save-to-collection', $ids() );
+
+		update_user_meta( get_current_user_id(), \TwentyBellows\PatternBuilder\Pattern_Builder_Cloud::META_TOKEN, 'a-token' );
+
+		$this->assertTrue( \TwentyBellows\PatternBuilder\Pattern_Builder_Cloud::is_connected() );
+		$this->assertSame(
+			array( 'pattern-builder-move-to-site', 'pattern-builder-save-to-collection', 'pattern-builder-delete' ),
+			array_slice( $ids(), -3 ),
+			'Between Move to site and Delete, which stays last.'
+		);
+	}
+
+	/**
+	 * The module that narrows core's Duplicate holds nothing but core's own module and the
+	 * reading of a row, so the only thing it can fail for is core's module.
+	 */
+	public function test_the_core_actions_module_depends_only_on_cores() {
+		$this->require_entity_apis();
+		$asset = $this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::CORE_ACTIONS_MODULE ] );
+
+		$this->assertSame( array(), $asset['dependencies'] );
+		$this->assertSame( array( '@wordpress/core-actions/wp_block' ), array_column( $asset['module_dependencies'], 'id' ) );
+		$this->assertIsArray( wp_script_modules()->get_registered( '@wordpress/core-actions/wp_block' ) );
+	}
+
+	/**
+	 * Core's title and sync status fields are updated, not replaced: every property core
+	 * gave them is still there and nothing is added that would need the plugin's module to
+	 * work, and that module is listed after core's, which is what lets its parts win.
+	 */
+	public function test_updates_cores_title_and_sync_status_fields() {
+		$this->require_entity_apis();
+		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::FIELDS_MODULE ] );
+
+		$fields = array_column( wp_get_registered_entity_fields( 'postType', 'wp_block' ), null, 'id' );
+
+		$this->assertSame( 'Title', $fields['title']['label'] );
+		$this->assertContains( 'pattern-builder', $fields['title']['origin']['updatedBy'] );
+
+		$status = $fields['sync-status'];
+		$this->assertFalse( $status['enableSorting'], 'Sorting would need a value only the module could give.' );
+		$this->assertSame( 'Sync status', $status['label'] );
+		$this->assertSame( array( 'fully', 'unsynced' ), array_column( $status['elements'], 'value' ), 'Core’s filter keeps its two choices.' );
+		$this->assertSame( array( 'is' ), $status['filterBy']['operators'] );
+		$this->assertContains( 'pattern-builder', $status['origin']['updatedBy'] );
+		$this->assertNotContains( 'pattern-builder', $fields['excerpt']['origin']['updatedBy'] ?? array() );
+
+		$modules = wp_get_registered_entity_field_modules( 'postType', 'wp_block' );
+		$ids     = array_column( $modules, 'id' );
+		$ours    = array_search( Pattern_Builder_Site_Editor::FIELDS_MODULE, $ids, true );
+
+		$this->assertNotFalse( $ours );
+		$this->assertSame( array( 'title', 'sync-status' ), $modules[ $ours ]['fields'] );
+		$this->assertLessThan( $ours, array_search( '@wordpress/core-fields/wp_block', $ids, true ), 'Core’s module is merged first.' );
+	}
+
+	/**
+	 * The fields module wraps core's own, so it names it as a dependency WordPress has.
+	 */
+	public function test_the_fields_module_depends_on_cores() {
+		$this->require_entity_apis();
+		$asset = $this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::FIELDS_MODULE ] );
+
+		$this->assertSame( array( '@wordpress/core-fields/wp_block' ), array_column( $asset['module_dependencies'], 'id' ) );
+		$this->assertIsArray( wp_script_modules()->get_registered( '@wordpress/core-fields/wp_block' ) );
+	}
+
+	/**
+	 * The fields of template parts, which share the screen, are not touched.
+	 */
+	public function test_leaves_template_part_fields_alone() {
+		$this->require_entity_apis();
+
+		foreach ( wp_get_registered_entity_fields( 'postType', 'wp_template_part' ) as $field ) {
+			$this->assertNotContains( 'pattern-builder', $field['origin']['updatedBy'] ?? array(), $field['id'] );
+		}
+		$this->assertNotContains( Pattern_Builder_Site_Editor::FIELDS_MODULE, array_column( wp_get_registered_entity_field_modules( 'postType', 'wp_template_part' ), 'id' ) );
 	}
 
 	/**
@@ -313,6 +620,7 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$this->assertSame( admin_url( 'themes.php?page=pattern-builder' ), $data['adminEditorUrl'] );
 		$this->assertSame( 'pattern-builder/v1', $data['restNamespace'] );
 		$this->assertSame( get_stylesheet(), $data['stylesheet'] );
+		$this->assertSame( \TwentyBellows\PatternBuilder\Pattern_Builder_Security::theme_write_status(), $data['themeWrite'] );
 
 		if ( Pattern_Builder_Site_Editor::has_module( Pattern_Builder_Site_Editor::ACTIONS_MODULE ) ) {
 			$this->assertSame( $data, array_merge( array( 'kept' => true ), apply_filters( 'script_module_data_' . Pattern_Builder_Site_Editor::ACTIONS_MODULE, array() ) ) );
@@ -320,22 +628,38 @@ class Test_Site_Editor extends Pattern_Test_Case {
 	}
 
 	/**
-	 * A pattern file in the theme is marked, under its own name and under the name of the
-	 * entry that inserts a synced one; a pattern something else registered is not.
+	 * Every registered pattern says where it comes from: a theme file, under its own name and
+	 * under the name of the entry that inserts a synced one, with whether it is synced; or
+	 * one the theme asked the pattern directory for; or something else's registration. One
+	 * of WordPress's own says nothing.
 	 */
-	public function test_marks_the_patterns_that_are_theme_files() {
+	public function test_says_where_each_pattern_comes_from() {
 		$this->require_entity_apis();
 
 		$this->add_theme_pattern( 'acme/hero' );
 		$this->add_theme_pattern( 'acme/footer', true );
 		$this->register_pattern( 'shop/banner', '<!-- wp:paragraph --><p>Sale</p><!-- /wp:paragraph -->' );
+		$this->register_pattern( 'core/own', '<!-- wp:paragraph --><p>Core</p><!-- /wp:paragraph -->', array( 'source' => 'core' ) );
+		$this->register_pattern( 'directory/featured', '<!-- wp:paragraph --><p>Directory</p><!-- /wp:paragraph -->', array( 'source' => 'pattern-directory/featured' ) );
+		$this->register_pattern( 'directory/asked-for', '<!-- wp:paragraph --><p>Directory</p><!-- /wp:paragraph -->', array( 'source' => 'pattern-directory/theme' ) );
 
-		$patterns = $this->request_patterns();
+		$patterns  = $this->request_patterns();
+		$companion = Synced_Patterns::get_inserter_slug( 'acme/footer' );
 
 		$this->assertSame( 'theme', $patterns['acme/hero']['pattern_builder_source'] );
+		$this->assertFalse( $patterns['acme/hero']['pattern_builder_synced'] );
 		$this->assertSame( 'theme', $patterns['acme/footer']['pattern_builder_source'] );
-		$this->assertSame( 'theme', $patterns[ Synced_Patterns::get_inserter_slug( 'acme/footer' ) ]['pattern_builder_source'] );
-		$this->assertArrayNotHasKey( 'pattern_builder_source', $patterns['shop/banner'] );
+		$this->assertTrue( $patterns['acme/footer']['pattern_builder_synced'] );
+		$this->assertSame( 'theme', $patterns[ $companion ]['pattern_builder_source'] );
+		$this->assertTrue( $patterns[ $companion ]['pattern_builder_synced'] );
+
+		$this->assertSame( 'plugin', $patterns['shop/banner']['pattern_builder_source'] );
+		$this->assertArrayNotHasKey( 'pattern_builder_synced', $patterns['shop/banner'] );
+
+		$this->assertArrayNotHasKey( 'pattern_builder_source', $patterns['core/own'] );
+		$this->assertArrayNotHasKey( 'pattern_builder_source', $patterns['directory/featured'] );
+		$this->assertSame( 'theme-directory', $patterns['directory/asked-for']['pattern_builder_source'] );
+		$this->assertArrayNotHasKey( 'pattern_builder_synced', $patterns['directory/asked-for'] );
 	}
 
 	/**
@@ -403,7 +727,7 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$this->add_theme_pattern( 'acme/hero' );
 
 		$response = new WP_REST_Response( array( array( 'name' => 'acme/hero' ) ) );
-		$result   = ( new Pattern_Builder_Site_Editor( false ) )->mark_theme_patterns( $response, array(), new WP_REST_Request( 'GET', '/wp/v2/block-patterns/categories' ) );
+		$result   = ( new Pattern_Builder_Site_Editor( false ) )->mark_pattern_sources( $response, array(), new WP_REST_Request( 'GET', '/wp/v2/block-patterns/categories' ) );
 
 		$this->assertSame( array( array( 'name' => 'acme/hero' ) ), $result->get_data() );
 	}

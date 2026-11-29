@@ -836,6 +836,24 @@ JSON;
 		$this->assertSame( $before, $this->kept() );
 	}
 
+	public function test_where_nobody_set_the_switch_a_file_that_cannot_be_written_leaves_the_save_to_core() {
+		if ( function_exists( 'posix_geteuid' ) && 0 === posix_geteuid() ) {
+			$this->markTestSkipped( 'Root writes a read-only file.' );
+		}
+
+		delete_option( Pattern_Builder_Save_To_Theme::OPTION );
+		chmod( $this->theme_dir . '/theme.json', 0444 );
+		clearstatcache();
+		$this->assertTrue( Pattern_Builder_Save_To_Theme::is_enabled() );
+
+		$response = $this->save( array( 'styles' => array( 'typography' => array( 'lineHeight' => '1.6' ) ) ) );
+		chmod( $this->theme_dir . '/theme.json', 0644 );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( self::THEME_JSON, $this->file() );
+		$this->assertSame( '1.6', $this->kept()['styles']['typography']['lineHeight'] );
+	}
+
 	public function test_a_save_that_fails_after_the_file_was_written_puts_the_file_back() {
 		$before = get_post( $this->post_id() )->post_content;
 		add_filter( 'wp_insert_post_empty_content', array( $this, 'refuse_the_post' ) );

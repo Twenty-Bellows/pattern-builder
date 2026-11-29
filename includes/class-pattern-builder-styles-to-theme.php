@@ -72,8 +72,9 @@ class Pattern_Builder_Styles_To_Theme {
 	 *
 	 * @param WP_REST_Global_Styles_Controller $controller Core's controller.
 	 * @param WP_REST_Request                  $request    The request.
-	 * @return WP_REST_Response|WP_Error|null Null for a request that changes neither settings
-	 * nor styles, which is core's to answer.
+	 * @return WP_REST_Response|WP_Error|null Null for a request that is core's to answer: one
+	 * that changes neither settings nor styles, and one whose file cannot be written on a
+	 * site where nobody has set the switch.
 	 */
 	public function save( $controller, $request ) {
 		$checks = new Pattern_Builder_Global_Styles_Checks();
@@ -104,6 +105,12 @@ class Pattern_Builder_Styles_To_Theme {
 		$plan = self::plan( $user );
 		if ( is_wp_error( $plan ) ) {
 			self::undo( null );
+
+			// Nobody chose the switch and the file cannot be written: the save is core's, as
+			// a template's is on a theme whose folders cannot be.
+			if ( Pattern_Builder_Security::is_guard_error( $plan ) && ! in_array( get_option( Pattern_Builder_Save_To_Theme::OPTION, '' ), array( 'yes', 'no' ), true ) ) {
+				return null;
+			}
 
 			return self::refusal( $plan );
 		}
