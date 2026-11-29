@@ -2520,6 +2520,7 @@ class Pattern_Builder_Abilities {
 							'description' => 'References nothing on this site answers to, left as they are. The plugin\'s own pattern renders them no better.',
 							'items'       => array( 'type' => 'string' ),
 						),
+						'unregisteredCategories' => $this->unregistered_categories_schema(),
 					),
 				),
 				'execute_callback'    => array( $this, 'execute_copy_plugin_pattern' ),

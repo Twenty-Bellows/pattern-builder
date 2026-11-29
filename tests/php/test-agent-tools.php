@@ -56,6 +56,13 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 		remove_all_filters( 'file_mod_allowed' );
 		remove_all_filters( 'wp_insert_post_empty_content' );
 		remove_all_filters( 'wp_revisions_to_keep' );
+		remove_all_filters( 'wp_save_post_revision_check_for_changes' );
+		remove_all_actions( 'pre_post_update' );
+		remove_filter( 'map_meta_cap', array( $this, 'deny_unfiltered_html' ), 10 );
+		kses_init();
+		if ( post_type_exists( 'pb_locked' ) ) {
+			unregister_post_type( 'pb_locked' );
+		}
 		parent::tear_down();
 	}
 
@@ -1587,5 +1594,433 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 			)
 		);
 		$this->assertStringEndsWith( 'themes.php?page=pattern-builder&pattern=' . $user['pattern']['id'] . '&type=user', $user['editUrl'] );
+	}
+
+	// What the review found.
+
+	/**
+	 * Takes unfiltered_html from everyone, as multisite takes it from administrators.
+	 *
+	 * @param string[] $caps The primitive capabilities asked for.
+	 * @param string   $cap  The capability being mapped.
+	 * @return string[]
+	 */
+	public function deny_unfiltered_html( $caps, $cap ) {
+		return 'unfiltered_html' === $cap ? array( 'do_not_allow' ) : $caps;
+	}
+
+	/**
+	 * Makes the current user one whose saves WordPress filters.
+	 */
+	private function filter_saves() {
+		add_filter( 'map_meta_cap', array( $this, 'deny_unfiltered_html' ), 10, 2 );
+		kses_init();
+		$this->assertNotFalse( has_filter( 'content_save_pre', 'wp_filter_post_kses' ) );
+	}
+
+	/**
+	 * A user who manages the theme and has an author's rights over posts.
+	 *
+	 * @return int User ID.
+	 */
+	private function designer() {
+		$user = self::factory()->user->create( array( 'role' => 'author' ) );
+		get_userdata( $user )->add_cap( 'edit_theme_options' );
+
+		return $user;
+	}
+
+	/**
+	 * The theme write takes time. A save of the page made during it has to be found before
+	 * the page is written, not written over with markup built from the older read.
+	 */
+	public function test_a_page_saved_while_the_pattern_was_being_written_is_not_written_over() {
+		$landing = $this->landing_page();
+		$page    = $landing['page'];
+		$saved   = false;
+
+		// Asked inside the write, once the pattern's file exists and before the post is saved.
+		add_filter(
+			'wp_revisions_to_keep',
+			function ( $keep ) use ( &$saved, $page ) {
+				global $wpdb;
+
+				if ( ! $saved && array( 'card.php' ) === $this->pattern_files() ) {
+					$saved = true;
+					$wpdb->update( $wpdb->posts, array( 'post_content' => 'SOMEONE ELSE SAVED THIS' ), array( 'ID' => $page ) );
+				}
+
+				return $keep;
+			}
+		);
+
+		$refused = $this->run_ability(
+			'POST',
+			'create-pattern-from-page',
+			array(
+				'postId' => $page,
+				'title'  => 'Card',
+				'blocks' => $landing['card'],
+			)
+		);
+		clean_post_cache( $page );
+
+		$this->assertTrue( $saved, 'the other save happened during the call' );
+		$this->assertSame( 409, $refused->get_status(), (string) wp_json_encode( $refused->get_data() ) );
+		$this->assertSame( 'pb_page_changed', $refused->get_data()['code'] );
+		$this->assertSame( hash( 'sha256', 'SOMEONE ELSE SAVED THIS' ), $refused->get_data()['data']['currentHash'] );
+		$this->assertStringContainsString( 'get-page-blocks', $refused->get_data()['message'] );
+		$this->assertSame( 'SOMEONE ELSE SAVED THIS', get_post( $page )->post_content );
+		$this->assertSame( array(), $this->pattern_files(), 'the pattern written for the page is removed again' );
+	}
+
+	public function test_an_exception_during_the_page_save_leaves_no_pattern_behind() {
+		$landing = $this->landing_page();
+		$this->filter_saves();
+		add_action(
+			'pre_post_update',
+			static function () {
+				throw new RuntimeException( 'A plugin fell over.' );
+			}
+		);
+
+		$data = $this->assertRefused( $landing, array( 'blocks' => $landing['card'] ), 'pb_page_not_updated', 500 );
+
+		$this->assertStringContainsString( 'has been removed again', $data['message'] );
+		$this->assertStringNotContainsString( 'fell over', $data['message'], 'what a plugin threw is not passed on' );
+		$this->assertNotFalse( has_filter( 'content_save_pre', 'wp_filter_post_kses' ), 'the filters are back on' );
+	}
+
+	/**
+	 * A fragment copied with other whitespace used to be searched for with one pattern built
+	 * from all of it, which stops compiling at a few tens of kilobytes.
+	 */
+	public function test_a_long_fragment_with_other_whitespace_is_found() {
+		$blocks = array();
+		for ( $index = 0; $index < 1500; $index++ ) {
+			$blocks[] = $this->group( $this->paragraph( str_repeat( 'word' . $index . ' ', 12 ) ), ' {"style":{"spacing":{"padding":{"top":"' . $index . 'px"}}}}' );
+		}
+		$content  = implode( "\n\n", $blocks );
+		$taken    = implode( "\n\n", array_slice( $blocks, 200, 1000 ) );
+		$fragment = "\n" . str_replace( array( "\n\n", "\n" ), array( "\n", "\r\n\t" ), $taken ) . "  \n";
+		$this->assertGreaterThan( 200000, strlen( $fragment ) );
+		$this->assertStringNotContainsString( $fragment, $content );
+
+		$selection = Pattern_Builder_Page_Blocks::select( $content, $fragment );
+		$this->assertNotWPError( $selection );
+		$this->assertCount( 1000, $selection['blocks'] );
+		$this->assertSame( $taken, $selection['content'] );
+		$this->assertSame( strpos( $content, $taken ), $selection['start'] );
+
+		$page = $this->page( $content );
+		$made = $this->execute(
+			'create-pattern-from-page',
+			array(
+				'postId' => $page,
+				'title'  => 'A thousand',
+				'blocks' => $fragment,
+			)
+		);
+		$this->assertNotWPError( $made );
+		$this->assertSame( 1000, $made['replaced'] );
+		$this->assertSame(
+			str_replace( $taken, '<!-- wp:pattern {"slug":"pb-template-test/a-thousand"} /-->', $content ),
+			get_post( $page )->post_content
+		);
+
+		// update-pattern's edits share the search.
+		$edited = \TwentyBellows\PatternBuilder\Pattern_Builder_Abilities::apply_edits(
+			$content,
+			array(
+				array(
+					'old' => $fragment,
+					'new' => 'GONE',
+				),
+			)
+		);
+		$this->assertSame( str_replace( $taken, 'GONE', $content ), $edited );
+	}
+
+	public function test_the_search_with_other_whitespace_finds_what_the_pattern_it_replaced_found() {
+		$markup = "a  b\n\tc a b c\n\na\nb c";
+		$search = array( '\TwentyBellows\PatternBuilder\Pattern_Builder_Abilities', 'fragment_matches' );
+
+		$this->assertSame( array( array( 0, 7 ), array( 8, 5 ), array( 15, 5 ) ), $search( $markup, "a b\nc" ) );
+		$this->assertSame( array( array( 3, 4 ), array( 10, 3 ), array( 17, 3 ) ), $search( $markup, "b\n \n c" ), 'a match begins and ends on the fragment, inside the markup' );
+		$this->assertSame( array( array( 1, 5 ) ), $search( 'xa  bcx', 'a bc' ), 'and inside words' );
+		$this->assertSame( array( array( 8, 5 ) ), $search( $markup, 'a b c' ), 'exactly, when it is there exactly' );
+		$this->assertSame( array(), $search( $markup, 'a c' ) );
+		$this->assertSame( array(), $search( $markup, 'ab' ), 'whitespace stands for whitespace, never for none' );
+		$this->assertSame( array(), $search( $markup, " \n " ) );
+		$this->assertSame( array( array( 0, 2 ) ), $search( 'xxx', 'xx' ), 'an edit replaces matches that do not overlap' );
+		$this->assertSame( array( array( 0, 2 ), array( 1, 2 ) ), $search( 'xxx', 'xx', true ) );
+	}
+
+	public function test_two_of_three_identical_blocks_are_ambiguous() {
+		$same    = $this->paragraph( 'Same' );
+		$content = $same . "\n\n" . $same . "\n\n" . $same;
+		$landing = array(
+			'page'    => $this->page( $content ),
+			'content' => $content,
+		);
+
+		$data = $this->assertRefused( $landing, array( 'blocks' => $same . "\n\n" . $same ), 'pb_blocks_ambiguous', 400 );
+		$this->assertSame( array( 1, 5 ), $data['data']['lines'] );
+
+		// And with other whitespace than the page holds.
+		$this->assertRefused( $landing, array( 'blocks' => $same . "\n" . $same ), 'pb_blocks_ambiguous', 400 );
+	}
+
+	public function test_someone_elses_user_pattern_is_not_renamed_or_updated_by_someone_who_may_not_edit_it() {
+		$markup = '<!-- wp:paragraph {"x":"a \u0026 b"} -->' . "\n<p>Theirs</p>\n<!-- /wp:paragraph -->";
+		$block  = self::factory()->post->create(
+			array(
+				'post_type'    => 'wp_block',
+				'post_status'  => 'publish',
+				'post_author'  => self::factory()->user->create( array( 'role' => 'editor' ) ),
+				'post_title'   => 'Theirs',
+				'post_content' => wp_slash( $markup ),
+			)
+		);
+		wp_set_current_user( $this->designer() );
+		$this->assertTrue( current_user_can( 'edit_theme_options' ) );
+		$this->assertFalse( current_user_can( 'edit_post', $block ) );
+
+		$calls = array(
+			'a rename' => array( 'title' => 'Mine now' ),
+			'content'  => array( 'content' => $this->paragraph( 'Overwritten' ) ),
+			'edits'    => array(
+				'expectedHash' => 'anything',
+				'edits'        => array(
+					array(
+						'old' => 'Theirs',
+						'new' => 'Mine',
+					),
+				),
+			),
+		);
+
+		foreach ( $calls as $what => $input ) {
+			$refused = $this->run_ability( 'POST', 'update-pattern', array_merge( array( 'id' => $block ), $input ) );
+
+			$this->assertSame( 403, $refused->get_status(), $what . ' ' . wp_json_encode( $refused->get_data() ) );
+			$this->assertSame( 'insufficient_permissions', $refused->get_data()['code'], $what );
+		}
+
+		$this->assertSame( 'Theirs', get_post( $block )->post_title );
+		$this->assertSame( $markup, get_post( $block )->post_content );
+
+		// Their own they may change.
+		$own = $this->user_pattern();
+		wp_update_post(
+			array(
+				'ID'          => $own,
+				'post_author' => get_current_user_id(),
+			)
+		);
+		$this->assertNotWPError(
+			$this->execute(
+				'update-pattern',
+				array(
+					'id'    => $own,
+					'title' => 'Mine',
+				)
+			)
+		);
+	}
+
+	/**
+	 * A save writes the whole row. For someone whose saves are filtered, that used to put
+	 * the markup already there through the filters again, on a call that sent a title.
+	 */
+	public function test_a_rename_by_someone_whose_saves_are_filtered_leaves_the_markup_as_it_is() {
+		$markup = '<!-- wp:html {"x":"a & b"} -->' . "\n" . '<div onclick="go()" style="position:fixed">a & b <script>go()</script></div>' . "\n" . '<!-- /wp:html -->';
+		$block  = $this->user_pattern( $markup );
+		$this->assertSame( $markup, get_post( $block )->post_content );
+		$this->filter_saves();
+
+		$renamed = $this->execute(
+			'update-pattern',
+			array(
+				'id'    => $block,
+				'title' => 'Renamed <script>alert(1)</script><em>well</em> \ "so"',
+			)
+		);
+
+		$this->assertNotWPError( $renamed );
+		$this->assertSame( $markup, get_post( $block )->post_content );
+		$this->assertStringNotContainsString( '<script', get_post( $block )->post_title, 'the title is the caller\'s, and is filtered as theirs' );
+		$this->assertStringEndsWith( '<em>well</em> \ "so"', get_post( $block )->post_title );
+		$this->assertNotFalse( has_filter( 'content_save_pre', 'wp_filter_post_kses' ), 'the filters are back on' );
+	}
+
+	public function test_the_filters_lifted_for_a_write_are_put_back_as_they_were() {
+		$references = '\TwentyBellows\PatternBuilder\Pattern_Builder_References';
+		$is_on      = static function () {
+			return false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' );
+		};
+		$during     = null;
+		$write      = static function () use ( &$during, $is_on ) {
+			$during = $is_on();
+
+			return 'written';
+		};
+
+		// An administrator's saves are not filtered, unless something has turned that on.
+		$this->assertFalse( $is_on() );
+		$this->assertSame( 'written', $references::unfiltered( $write ) );
+		$this->assertFalse( $during );
+		$this->assertFalse( $is_on(), 'off stays off' );
+
+		kses_init_filters();
+		$references::unfiltered( $write );
+		$this->assertFalse( $during );
+		$this->assertTrue( $is_on(), 'on comes back on, though this user may save unfiltered HTML' );
+
+		try {
+			$references::unfiltered(
+				static function () {
+					throw new RuntimeException( 'Thrown mid-write.' );
+				}
+			);
+			$this->fail( 'The exception is the caller\'s to see.' );
+		} catch ( RuntimeException $thrown ) {
+			$this->assertTrue( $is_on(), 'and after an exception' );
+		}
+
+		// Through the ability, and through a conversion's rewrite of the posts that place a pattern.
+		$landing = $this->landing_page();
+		$made    = $this->execute(
+			'create-pattern-from-page',
+			array(
+				'postId' => $landing['page'],
+				'title'  => 'Card',
+				'blocks' => $landing['card'],
+			)
+		);
+		$this->assertNotWPError( $made );
+		$this->assertTrue( $is_on() );
+
+		$block     = $this->user_pattern();
+		$repointed = $references::repoint_everywhere( 'slug:pb-template-test/card', 'ref:' . $block );
+		$this->assertNotWPError( $repointed );
+		$this->assertSame( array( $landing['page'] ), wp_list_pluck( $repointed['posts'], 'id' ) );
+		$this->assertStringContainsString( '<!-- wp:block {"ref":' . $block . '} /-->', get_post( $landing['page'] )->post_content );
+		$this->assertTrue( $is_on() );
+
+		kses_remove_filters();
+		$repointed = $references::repoint_everywhere( 'ref:' . $block, 'slug:pb-template-test/card' );
+		$this->assertNotWPError( $repointed );
+		$this->assertFalse( $is_on() );
+	}
+
+	public function test_a_site_that_keeps_one_revision_is_not_told_the_post_keeps_none() {
+		$landing = $this->landing_page();
+		add_filter(
+			'wp_revisions_to_keep',
+			static function () {
+				return 1;
+			}
+		);
+
+		$made = $this->execute(
+			'create-pattern-from-page',
+			array(
+				'postId' => $landing['page'],
+				'title'  => 'Card',
+				'blocks' => $landing['card'],
+			)
+		);
+
+		$this->assertNotWPError( $made );
+		$this->assertNull( $made['post']['previousRevision'] );
+		$this->assertStringContainsString( 'keeps too few revisions', $made['note'] );
+		$this->assertStringNotContainsString( 'keeps no revisions', $made['note'] );
+		foreach ( wp_get_post_revisions( $landing['page'] ) as $revision ) {
+			$this->assertNotSame( $landing['content'], $revision->post_content, 'and it is true: no revision holds what the page held' );
+		}
+	}
+
+	public function test_a_post_type_locked_to_its_template_takes_no_pattern() {
+		register_post_type(
+			'pb_locked',
+			array(
+				'public'        => true,
+				'show_in_rest'  => true,
+				'supports'      => array( 'editor', 'title' ),
+				'template'      => array( array( 'core/group' ) ),
+				'template_lock' => 'all',
+			)
+		);
+		$landing = $this->landing_page();
+		set_post_type( $landing['page'], 'pb_locked' );
+
+		$data = $this->assertRefused( $landing, array( 'blocks' => $landing['card'] ), 'pb_pattern_not_allowed_here', 400 );
+		$this->assertStringContainsString( 'pb_locked', $data['message'] );
+
+		// Inside a container that lifts the lock, the blocks are free again.
+		$free    = $this->group( $this->paragraph( 'Free' ) . "\n\n" . $this->paragraph( 'Also free' ), ' {"templateLock":false}' );
+		$content = $this->paragraph( 'Intro' ) . "\n\n" . $free;
+		$page    = $this->page( $content, array( 'post_type' => 'pb_locked' ) );
+		$made    = $this->execute(
+			'create-pattern-from-page',
+			array(
+				'postId' => $page,
+				'title'  => 'Free line',
+				'blocks' => $this->paragraph( 'Free' ),
+			)
+		);
+		$this->assertNotWPError( $made );
+	}
+
+	public function test_an_answer_that_names_unregistered_categories_declares_them() {
+		foreach ( array( 'create-pattern', 'update-pattern', 'copy-plugin-pattern', 'create-pattern-from-page' ) as $ability ) {
+			$properties = wp_get_ability( 'pattern-builder/' . $ability )->get_output_schema()['properties'];
+
+			$this->assertSame( 'array', $properties['unregisteredCategories']['type'], $ability );
+		}
+
+		$landing = $this->landing_page();
+		$made    = $this->execute(
+			'create-pattern-from-page',
+			array(
+				'postId'     => $landing['page'],
+				'title'      => 'Card',
+				'blocks'     => $landing['card'],
+				'categories' => array( 'nobody-registered-this' ),
+			)
+		);
+
+		$this->assertSame( array( 'nobody-registered-this' ), $made['unregisteredCategories'] );
+		$this->assertStringContainsString( 'nobody-registered-this', $made['note'] );
+		$this->assertDeclaredShape( 'create-pattern-from-page', $made );
+	}
+
+	public function test_an_update_with_no_edits_and_a_title_is_a_rename() {
+		$pattern = $this->theme_pattern();
+		$before  = file_get_contents( $pattern->filePath );
+
+		$renamed = $this->execute(
+			'update-pattern',
+			array(
+				'id'    => 'pb-template-test/hero',
+				'title' => 'Renamed',
+				'edits' => array(),
+			)
+		);
+
+		$this->assertNotWPError( $renamed );
+		$this->assertSame( str_replace( ' * Title: Hero', ' * Title: Renamed', $before ), file_get_contents( $pattern->filePath ) );
+
+		// An empty content never reaches the callback: the schema asks for a character.
+		$refused = $this->execute(
+			'update-pattern',
+			array(
+				'id'      => 'pb-template-test/hero',
+				'title'   => 'Again',
+				'content' => '',
+			)
+		);
+		$this->assertSame( 'ability_invalid_input', $refused->get_error_code() );
 	}
 }
