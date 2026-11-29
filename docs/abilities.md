@@ -15,7 +15,7 @@ Registration is conditional on `function_exists( 'wp_register_ability' )`: the
 API postdates the plugin's 6.8 floor and nothing depends on it, so the REST
 controller remains the baseline.
 
-## Three behaviors of core's that are load-bearing
+## Four behaviors of core's that are load-bearing
 
 - `meta.show_in_rest` must be true, or the ability registers but is
   unreachable over REST.
@@ -25,7 +25,15 @@ controller remains the baseline.
   means delete-like here, not "changes data". `delete-template` is the one
   ability marked both, and core accepts it over DELETE and nothing else.
 - Input arrives under an `input` key, not at the top level: `input[key]=value`
-  query args on a GET, `{"input":{…}}` in the body on a POST.
+  query args on a GET or a DELETE, `{"input":{…}}` in the body on a POST.
+- From WordPress 7.2 core sanitizes the input against the schema once it has
+  validated, and the callback gets the result: `"false"` and `"2"` from a query
+  string arrive as a boolean and an integer, where before they arrived as the
+  strings they were. A string is left alone unless its schema names a `format`,
+  and none here does — a format on `content` would rewrite markup on its way
+  in. The REST route also answers `{}` for an empty array the output schema
+  types as an object; MCP does not, so a callback whose object can be empty
+  still casts it.
 
 Agents authenticate with an Application Password, which core only offers over
 HTTPS or when `WP_ENVIRONMENT_TYPE` is `local` (which is why `.wp-env.json`
@@ -71,7 +79,9 @@ assets route as a request body, and the validator, which runs where the agent
 runs. An agent with a shell reaches both with curl and an Application Password,
 as before.
 
-`tests/php/test-mcp.php` talks to the server over its REST route, as a client
+`tests/php/test-abilities-rest.php` calls the abilities through core's run
+route, as a REST client does, which is where the method, the query-string
+types and core's handling of input and output are. `tests/php/test-mcp.php` talks to the server over its REST route, as a client
 does, so it runs where the adapter plugin is installed — wp-env installs a
 pinned release — and skips elsewhere. Every tool call it makes checks the
 answer against the `outputSchema` its tool declares, because a client may
@@ -150,6 +160,11 @@ name this site does not have comes back under `unknown`.
 | `set-layout` | `settings.layout.contentSize`, `wideSize`, `useRootPaddingAwareAlignments`. |
 | `add-asset`, `add-placeholder-image`, `add-font` | Put a file where a pattern can reach it. |
 | `create-template`, `update-template`, `delete-template` | Write, change and remove the active theme's templates and template parts. |
+
+A user pattern is a post, and WordPress writes a post from slashed data, so
+both writes slash what they store: block attributes are JSON, where `&`, `<` and
+`"` are written as backslash escapes, and an unslashed write stores them with
+the backslash gone.
 
 Every asset answer carries a **`reference`** — the string to put in the markup —
 because the right string is not guessable: a theme pattern is a PHP file whose

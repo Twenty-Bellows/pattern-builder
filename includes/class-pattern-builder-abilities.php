@@ -2580,13 +2580,16 @@ class Pattern_Builder_Abilities {
 		}
 
 		if ( 'user' === $source ) {
+			// wp_insert_post() takes slashed data, and block attributes are full of backslashes.
 			$post_id = wp_insert_post(
-				array(
-					'post_type'    => 'wp_block',
-					'post_status'  => 'publish',
-					'post_title'   => (string) $input['title'],
-					'post_content' => (string) $input['content'],
-					'post_excerpt' => isset( $input['description'] ) ? (string) $input['description'] : '',
+				wp_slash(
+					array(
+						'post_type'    => 'wp_block',
+						'post_status'  => 'publish',
+						'post_title'   => (string) $input['title'],
+						'post_content' => (string) $input['content'],
+						'post_excerpt' => isset( $input['description'] ) ? (string) $input['description'] : '',
+					)
 				),
 				true
 			);
@@ -2674,12 +2677,15 @@ class Pattern_Builder_Abilities {
 		}
 
 		if ( 'user' === $existing->source ) {
+			// wp_update_post() takes slashed data, as wp_insert_post() does.
 			$post_id = wp_update_post(
-				array(
-					'ID'           => (int) $existing->id,
-					'post_title'   => isset( $input['title'] ) ? (string) $input['title'] : $existing->title,
-					'post_content' => (string) $input['content'],
-					'post_excerpt' => isset( $input['description'] ) ? (string) $input['description'] : $existing->description,
+				wp_slash(
+					array(
+						'ID'           => (int) $existing->id,
+						'post_title'   => isset( $input['title'] ) ? (string) $input['title'] : $existing->title,
+						'post_content' => (string) $input['content'],
+						'post_excerpt' => isset( $input['description'] ) ? (string) $input['description'] : $existing->description,
+					)
 				),
 				true
 			);

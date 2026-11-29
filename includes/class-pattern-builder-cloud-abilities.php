@@ -613,12 +613,15 @@ class Pattern_Builder_Cloud_Abilities {
 				$type = 'theme';
 			}
 		} elseif ( ! empty( $input['title'] ) && ! empty( $input['content'] ) ) {
+			// wp_insert_post() takes slashed data, and block attributes are full of backslashes.
 			$post_id = wp_insert_post(
-				array(
-					'post_type'    => 'wp_block',
-					'post_status'  => 'publish',
-					'post_title'   => sanitize_text_field( (string) $input['title'] ),
-					'post_content' => (string) $input['content'],
+				wp_slash(
+					array(
+						'post_type'    => 'wp_block',
+						'post_status'  => 'publish',
+						'post_title'   => sanitize_text_field( (string) $input['title'] ),
+						'post_content' => (string) $input['content'],
+					)
 				),
 				true
 			);

@@ -309,6 +309,41 @@ class Test_Cloud_Abilities extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'name="collection"', end( $this->seen )['body'] );
 	}
 
+	/**
+	 * A post is written from slashed data, and block attributes are full of backslashes.
+	 */
+	public function test_upload_pattern_stores_markup_as_it_was_sent() {
+		$this->connect();
+		$this->mock_service(
+			function () {
+				return array(
+					'id'         => 43,
+					'title'      => 'Escaped',
+					'slug'       => 'escaped',
+					'namespace'  => 'studio/personal/escaped',
+					'collection' => array(
+						'id'       => 9,
+						'owner'    => 7,
+						'slug'     => 'personal',
+						'personal' => true,
+					),
+				);
+			}
+		);
+
+		$content = '<!-- wp:group {"metadata":{"name":"Salt \u0026 pepper"}} --><div class="wp-block-group"><!-- wp:paragraph --><p>C:\temp</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
+		$this->assertStringContainsString( chr( 92 ) . 'u0026', $content );
+
+		$result = $this->abilities->execute_upload_pattern(
+			array(
+				'title'   => 'Escaped',
+				'content' => $content,
+			)
+		);
+
+		$this->assertSame( $content, get_post( $result['local']['id'] )->post_content );
+	}
+
 	public function test_create_collection_is_always_private_and_relays_the_refusal() {
 		$this->connect();
 		$this->mock_service(
