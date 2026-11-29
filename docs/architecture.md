@@ -559,8 +559,8 @@ direct one and has no connection details for it, that fails however the
 folders are owned. The guard sets the filesystem up and answers
 `pattern_builder_filesystem_unavailable` when it can't.
 
-`safe_file_write()`, `safe_file_delete()` and `safe_file_move()` are the only
-functions that touch a theme file or make a theme folder, and each asks the
+`safe_file_write()`, `safe_file_replace()`, `safe_file_delete()` and
+`safe_file_move()` are the only functions that touch a theme file or make a theme folder, and each asks the
 guard itself, so no caller can go around it. A path in neither theme (a
 temporary file, the uploads folder) isn't the guard's business and passes. An operation of several steps
 also asks before its first, so it can't stop half-way for a reason that was
@@ -628,8 +628,13 @@ copy changed by hand is left alone, and to register a category of your own
 from `functions.php` instead; and the usual `ABSPATH` check.
 
 - **It is made from data, never from anyone's code.** A slug goes through
-  `sanitize_title()`. A label has its line breaks and control characters
-  turned into spaces. Each then lands inside a single-quoted PHP string, where
+  `sanitize_title()`, and a name that isn't a slug of its own after that (an
+  empty one, `0`, one a filter keeps changing) is dropped. A label has its line
+  breaks and control characters turned into spaces and is kept to 200
+  characters, since one can come from another site as a collection's title. A
+  category with no label gets its slug in words. Cleaning a value that was
+  already cleaned changes nothing, which is what lets the file be read back.
+  Each value then lands inside a single-quoted PHP string, where
   a backslash and a quote are the only characters PHP reads, and both are
   escaped. Nothing is written into a comment. A label of `?>`, `*/`, `<?php`,
   `$var` or `' ); evil(); //` comes out as those characters in a string.
@@ -658,7 +663,10 @@ file byte for byte. Anything else, down to a changed space, was changed by
 hand, and `plan()` and `add()` answer `pattern_builder_categories_file_edited`
 without writing: the file is never half-rewritten, and a person who has taken
 it over keeps it. The refusal says to register the category there or in
-`functions.php`. Parsing arbitrary PHP was the alternative, and it can't be
+`functions.php`. A file that couldn't be read, or a line the matcher failed on
+rather than didn't match, is a different answer,
+`pattern_builder_categories_file_unreadable`: it says nothing about whether
+anyone changed the file, and the next attempt may succeed. Parsing arbitrary PHP was the alternative, and it can't be
 done reliably; a second copy of the list in an option was the other, and it
 would have been a mirror.
 
@@ -690,9 +698,32 @@ does one of four things:
 | The file | What happens |
 |---|---|
 | Missing, empty, or only white space | A minimal one is written: the opening tag and the line. |
-| Already has a statement that loads the file | Nothing. `require`, `require_once`, `include` or `include_once` of a path ending in `inc/pattern-categories.php`, however the path is built (`__DIR__`, `dirname( __FILE__ )`, `get_stylesheet_directory()`, `get_template_directory()`, `get_theme_file_path()`). A comment isn't a statement, so a line that was commented out doesn't count. In a child theme, a path built on `get_template_directory()` or `get_parent_theme_file_path()` loads the parent's file, and doesn't count either. |
+| Already has a statement that loads the file | Nothing. See below for what counts. |
+| Larger than 256 KB (`MAX_BYTES`) | Nothing is changed, and the person is given the line to add: tokenizing costs many times a file's size in memory. |
 | Anything else that parses | The line is added, on a line of its own, and nothing else changes. |
 | A file the line can't be placed in with certainty | Nothing is changed, and the person is given the line to add. |
+
+**What counts as already loading it** is deliberately narrow, because the two
+mistakes aren't alike. A line wrongly taken for one that loads the file costs
+the category on the next request, with nothing said. A line wrongly not taken
+for one costs a second load of a file that is harmless to load twice. So it has
+to be a `require`, `require_once`, `include` or `include_once` that is a
+statement of its own at the top level of the file (not inside a function or a
+condition, which may never run, and not after a top-level `return` or `exit`),
+whose path is this theme's own folder followed by exactly
+`/inc/pattern-categories.php`: `__DIR__`, `dirname( __FILE__ )`,
+`get_stylesheet_directory()`, `STYLESHEETPATH`, or `get_theme_file_path()` with
+the path as its argument. `get_template_directory()`, `TEMPLATEPATH` and
+`get_parent_theme_file_path()` count too, except in a child theme, where they
+name the parent's folder. A comment isn't a statement. A path in pieces, in a
+variable or in another folder doesn't count.
+
+One case reading can't settle is settled by what happened: when the file has
+such a line, `functions.php` ran in this request, the generated file was there
+before this request wrote anything, and it still wasn't loaded, the line isn't
+one that runs. `add()` then answers `manual` with the instruction, as for a
+file it left alone. On the very first add there is nothing yet to have been
+loaded, so that case falls to the standing notice on the next page.
 
 **Where the line goes.** At the top: after the opening tag, the file's header
 comment, and any `declare`, `namespace` and `use` lines, which PHP requires
@@ -711,11 +742,17 @@ contain a statement that loads the file; and its tokens, white space aside,
 have to be the original's with the line's five tokens added at the one place
 and nothing else different.
 
+The parser is not the compiler, and one thing parses that doesn't compile: a
+statement above `declare( strict_types=1 )`. So the line is never placed above
+a `declare`, whatever else is true of the file.
+
 **What is left alone**, with `pattern_builder_functions_php_left_alone` as the
 reason: a file with a syntax error, one that doesn't begin with `<?php`, one
 whose code is inside `namespace { }` brackets (where a statement outside them
 is a fatal error, and which block it belongs in isn't Pattern Builder's to
-choose), and one whose opening lines share a line with other code. The
+choose), one whose `declare`, `namespace` or `use` line ends in `?>` or a block
+rather than a semicolon, one whose opening lines share a line with other code,
+and one over the size limit. The
 generated file is still written, so the category is there the moment the line
 is. `add()` answers with `functions` set to `manual` and the message as
 `notice`, which the Categories control shows; and until something loads the
@@ -730,9 +767,17 @@ have been loaded, the line is added anyway: `require_once` skips a file the
 loop already loaded, and if the loop comes second the file runs twice, which is
 harmless by construction.
 
-Both writes go through `safe_file_write()` and so through
+Both writes go through `safe_file_replace()` and so through
 `guard_theme_write()`, and `plan()` asks the guard about both files before
-either is written. They go into the active theme only: under a child theme, the
+either is written. `functions.php` runs on every request, so half of one is a
+site that is down: the new contents are written to a file beside it and renamed
+over it, which a reader sees as the old file or the new and never part of
+either, and the file keeps the permissions it had. Where the rename can't be
+done (the folder can't be written, the file belongs to another user, the host
+writes over FTP) the file is written in place, read back, and put back as it
+was if what is there isn't what was written. Either way the bytes are read
+back and compared. `add()` holds a lock for the length of an add, so two at
+once don't each read the list before the other has written it. They go into the active theme only: under a child theme, the
 child's `inc/pattern-categories.php` and the child's `functions.php`. The
 parent's are never read for this, and WordPress loads both `functions.php`
 files, so a parent's own generated file keeps working.
@@ -755,8 +800,16 @@ files, so a parent's own generated file keeps working.
 - **Copy to theme.** A plugin pattern's categories are registered by that
   plugin and would go when it does, so `copy_plugin_pattern()` declares them in
   the theme with the labels the registry has, for the pattern and for each one
-  it places. WordPress's own categories are left to WordPress, and a slug
-  nothing registered has no label to bring.
+  it places. Three kinds are not brought: WordPress's own; one the active theme
+  or its parent registers in its own files, which `registered_by_the_theme()`
+  finds by reading them for literal `register_block_pattern_category()` calls;
+  and one nothing registered, which has no label to bring. A category
+  registered under a name that isn't a slug can't be carried by the file, and
+  the copy answers with those under `categoriesLeft`.
+
+Each of these asks `plan()` before its first write and calls `add()` only once
+the pattern is written, so a pattern that couldn't be stored leaves no category
+behind.
 - **A collection installed into the theme**
   ([`collections.md`](collections.md)).
 - **An agent**, through `newCategories` on `create-pattern` and
@@ -765,6 +818,14 @@ files, so a parent's own generated file keeps working.
 `lacking()` is what the first two ask: the slugs nothing registers, plus those
 only this plugin registers on a collection's behalf, which a theme has to
 declare to keep.
+
+**On multisite** a theme's files are shared by every site that uses the theme.
+A category one site's administrator adds is declared in that shared file and so
+registered on every one of those sites, and the line in `functions.php` is
+theirs too. That is what a theme file is, and the same is true of a pattern
+saved into it, but a category shows in each site's inserter once a pattern uses
+it. `edit_theme_options` is a site-level capability, so this reach doesn't need
+a network administrator.
 
 ## Converting between theme and user
 
@@ -1302,10 +1363,13 @@ edited it first, or check the theme's pattern files afterwards.
 A site already on 2.x runs one step per version instead, keyed on
 `PATTERN_BUILDER_VERSION`. The step for 2.4 declares in the theme the collection
 categories earlier versions registered themselves
-([`collections.md`](collections.md)). It writes to the theme, so it waits for a
-request from someone who may edit it, and the stored version stays where it was
-until then. Where the theme can't be written the step does nothing and isn't
-repeated: the plugin goes on registering those categories, as it did before.
+([`collections.md`](collections.md)). It writes to the theme, so it runs under
+the same terms as the upgrade above: when someone who may edit the theme opens
+an admin screen, never on an AJAX, cron or REST request, and no more often than
+every five minutes. Where the theme can't take it the stored version stays, the
+plugin goes on registering those categories as it did before, and a notice on
+every admin screen names them, says they would go with the plugin, and gives
+the reason, until a later attempt succeeds or the theme registers them itself.
 
 ## Code map
 
