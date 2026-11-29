@@ -56,6 +56,50 @@ class PatternBuilder {
 	}
 
 	/**
+	 * One pattern in the Site Editor's Patterns list on WordPress 7.2, by its
+	 * whole title: the cell of the grid that holds it.
+	 *
+	 * @param {string} title The pattern's title.
+	 * @return {import('@playwright/test').Locator} The cell.
+	 */
+	siteEditorPattern( title ) {
+		return this.siteEditorPatterns.getByRole( 'gridcell' ).filter( {
+			has: this.page.getByText( title, { exact: true } ),
+		} );
+	}
+
+	/**
+	 * Opens the Actions menu of a pattern in the Site Editor's Patterns list
+	 * on WordPress 7.2.
+	 *
+	 * @param {string} title The pattern's title.
+	 * @return {Promise<import('@playwright/test').Locator>} The open menu.
+	 */
+	async openSiteEditorPatternActions( title ) {
+		const menu = this.page.getByRole( 'menu', { name: 'Actions' } );
+
+		await this.siteEditorPattern( title )
+			.getByRole( 'button', { name: 'Actions', exact: true } )
+			.click();
+		await menu.waitFor();
+
+		return menu;
+	}
+
+	/**
+	 * Chooses one of a pattern's actions in the Site Editor's Patterns list
+	 * on WordPress 7.2.
+	 *
+	 * @param {string} title The pattern's title.
+	 * @param {string} name  The action's label.
+	 */
+	async siteEditorPatternAction( title, name ) {
+		const menu = await this.openSiteEditorPatternActions( title );
+
+		await menu.getByRole( 'menuitem', { name, exact: true } ).click();
+	}
+
+	/**
 	 * Opens Appearance → Pattern Builder and waits for the grid.
 	 */
 	async visit() {

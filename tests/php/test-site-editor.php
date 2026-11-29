@@ -78,6 +78,8 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$file = dirname( PATTERN_BUILDER_FILE ) . '/build/' . $path . '.asset.php';
 
 		if ( ! file_exists( $file ) ) {
+			// A skip nobody reads would let a module ship unchecked, so the workflow fails instead.
+			$this->assertFalse( (bool) getenv( 'CI' ), "The plugin is not built: {$file} is missing." );
 			$this->markTestSkipped( 'The plugin is not built: run `npm run build`.' );
 		}
 
@@ -144,11 +146,11 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$present = new Pattern_Builder_Site_Editor( true );
 
 		$this->assertSame( 10, has_action( 'init', array( $present, 'register_script_modules' ) ) );
-		$this->assertSame( -1, has_action( 'wp_entity_actions_api_init', array( $present, 'register_actions' ) ) );
+		$this->assertSame( 10, has_action( 'wp_entity_actions_api_init', array( $present, 'register_actions' ) ) );
 		$this->assertSame( 20, has_filter( 'rest_request_after_callbacks', array( $present, 'mark_theme_patterns' ) ) );
 
 		remove_action( 'init', array( $present, 'register_script_modules' ) );
-		remove_action( 'wp_entity_actions_api_init', array( $present, 'register_actions' ), -1 );
+		remove_action( 'wp_entity_actions_api_init', array( $present, 'register_actions' ) );
 		remove_filter( 'rest_request_after_callbacks', array( $present, 'mark_theme_patterns' ), 20 );
 	}
 
@@ -212,19 +214,26 @@ class Test_Site_Editor extends Pattern_Test_Case {
 	}
 
 	/**
-	 * Edit is registered on the entity the Patterns list reads, ahead of core's own actions,
-	 * and points at the module that gives it a callback.
+	 * Edit is registered on the entity the Patterns list reads, beside core's actions, as a
+	 * primary action — which is what puts it first in a row's menu — and points at the module
+	 * that gives it a callback.
 	 */
-	public function test_registers_edit_ahead_of_cores_actions() {
+	public function test_registers_edit_as_a_primary_action() {
 		$this->require_entity_apis();
 		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::ACTIONS_MODULE ] );
 
-		$actions = wp_get_registered_entity_actions( 'postType', 'wp_block' );
+		$actions = array_column( wp_get_registered_entity_actions( 'postType', 'wp_block' ), null, 'id' );
 
-		$this->assertSame( 'pattern-builder-edit', $actions[0]['id'] );
-		$this->assertSame( 'Edit', $actions[0]['label'] );
-		$this->assertSame( array( 'registeredBy' => 'pattern-builder' ), $actions[0]['origin'] );
-		$this->assertContains( 'duplicate-pattern', array_column( $actions, 'id' ), 'Core’s actions are still there.' );
+		$this->assertArrayHasKey( 'duplicate-pattern', $actions, 'Core’s actions are still there.' );
+		$this->assertSame(
+			array(
+				'id'        => 'pattern-builder-edit',
+				'label'     => 'Edit',
+				'isPrimary' => true,
+				'origin'    => array( 'registeredBy' => 'pattern-builder' ),
+			),
+			$actions['pattern-builder-edit']
+		);
 
 		$modules = array_column( wp_get_registered_entity_action_modules( 'postType', 'wp_block' ), 'actions', 'id' );
 
@@ -287,6 +296,64 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$this->assertSame( 'theme', $patterns['acme/footer']['pattern_builder_source'] );
 		$this->assertSame( 'theme', $patterns[ Synced_Patterns::get_inserter_slug( 'acme/footer' ) ]['pattern_builder_source'] );
 		$this->assertArrayNotHasKey( 'pattern_builder_source', $patterns['shop/banner'] );
+	}
+
+	/**
+	 * Marking reads the headers and nothing else: a pattern file is a program, and running
+	 * every one of them again on each load of an editor is what core already did once.
+	 */
+	public function test_marking_runs_no_pattern_file() {
+		$this->require_entity_apis();
+
+		file_put_contents(
+			$this->theme_dir . '/patterns/counted.php',
+			"<?php\n/**\n * Title: Counted\n * Slug: acme/counted\n */\n\$GLOBALS['pattern_builder_test_included'] = ( \$GLOBALS['pattern_builder_test_included'] ?? 0 ) + 1;\n?>\n<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->\n"
+		);
+		$this->register_pattern( 'acme/counted', '<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->' );
+		unset( $GLOBALS['pattern_builder_test_included'] );
+
+		$patterns = $this->request_patterns();
+
+		$this->assertSame( 'theme', $patterns['acme/counted']['pattern_builder_source'] );
+		$this->assertArrayNotHasKey( 'pattern_builder_test_included', $GLOBALS );
+	}
+
+	/**
+	 * A child theme's list holds its parent's patterns too, and a slug both have is listed once.
+	 */
+	public function test_slugs_come_from_the_theme_and_its_parent() {
+		$parent = sys_get_temp_dir() . '/pattern-builder-site-editor-parent';
+		if ( ! is_dir( $parent . '/patterns/nested' ) ) {
+			mkdir( $parent . '/patterns/nested', 0777, true );
+		}
+		$header = static function ( $slug ) {
+			return "<?php\n/**\n * Title: T\n * Slug: {$slug}\n */\n?>\n<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->\n";
+		};
+		file_put_contents( $this->theme_dir . '/patterns/hero.php', $header( 'acme/hero' ) );
+		file_put_contents( $parent . '/patterns/hero.php', $header( 'acme/hero' ) );
+		file_put_contents( $parent . '/patterns/nested/footer.php', $header( 'base/footer' ) );
+		file_put_contents( $parent . '/patterns/no-slug.php', "<?php\n/**\n * Title: T\n */\n?>\n" );
+
+		remove_filter( 'template_directory', array( $this, 'theme_dir' ) );
+		$parent_dir = static function () use ( $parent ) {
+			return $parent;
+		};
+		add_filter( 'template_directory', $parent_dir );
+
+		$store = new \TwentyBellows\PatternBuilder\Pattern_File_Store();
+		$slugs = $store->get_theme_pattern_slugs();
+		$names = wp_list_pluck( $store->get_theme_patterns(), 'name' );
+
+		remove_filter( 'template_directory', $parent_dir );
+		unlink( $parent . '/patterns/nested/footer.php' );
+		unlink( $parent . '/patterns/hero.php' );
+		unlink( $parent . '/patterns/no-slug.php' );
+		rmdir( $parent . '/patterns/nested' );
+		rmdir( $parent . '/patterns' );
+		rmdir( $parent );
+
+		$this->assertSame( array( 'acme/hero', 'base/footer' ), $slugs );
+		$this->assertSame( $names, $slugs, 'The same patterns, in the same order, as the full read.' );
 	}
 
 	/**

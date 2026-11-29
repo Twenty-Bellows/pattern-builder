@@ -84,8 +84,7 @@ The editor script imports that module on demand through the page's import map.
 touches those APIs. `Pattern_Builder_Site_Editor::is_available()` is true when
 `wp_register_entity_actions()` and `wp_update_entity_fields()` both exist, and
 when it is false the constructor hooks nothing: no module is registered, no
-action, and no response is changed. `window.patternBuilderSettings.siteEditor`
-carries the same answer to the classic bundles.
+action, and no response is changed.
 
 **Where things register.** Script modules on `init`, from the constants in
 `Pattern_Builder_Site_Editor::MODULES` and each module's built `.asset.php`,
@@ -93,10 +92,20 @@ with `wp_set_script_module_translations()` pointing them at the plugin's text
 domain. Actions on `wp_entity_actions_api_init`, the only time
 `wp_register_entity_actions()` accepts them, for `postType` / `wp_block` — the
 entity the Patterns list reads for user patterns and registered patterns alike.
-The hook runs at priority -1, ahead of core's own registrations at 0, because
-the menu lists actions in registration order and Edit leads it. A definition
-points at its module by id, `Pattern_Builder_Site_Editor::ACTIONS_MODULE`, and
-is skipped by the editor if that module gives it no `callback`.
+The hook runs at the default priority, as core's documentation asks, which is
+after core has registered its own actions at priority 0 — so the same callback
+can unregister or replace one of core's. A definition points at its module by
+id, `Pattern_Builder_Site_Editor::ACTIONS_MODULE`, and is skipped by the editor
+if that module gives it no `callback`.
+
+**What decides the order of a row's menu.** Not the priority of the hook alone:
+the menu lists the actions marked `isPrimary` first and the rest after them,
+each group in registration order. Edit is primary, which is what puts it at
+the top of a theme pattern's menu ahead of core's Duplicate, and what makes it
+the action a table or list layout shows on the row itself. Core's own primary
+actions are not offered on a registered pattern, so nothing comes before it.
+An action that has to lead without being primary would need a callback at a
+negative priority, where core's actions do not exist yet to be unregistered.
 
 **How a module reaches the data stores.** Through `window.wp`, exactly as
 core's own `@wordpress/core-actions/*` modules do. WordPress ships
@@ -105,7 +114,9 @@ only as classic scripts; a module that bundled its own copy would get a second
 registry with nothing in it. `scripts/script-module-externals-plugin.js` turns
 each such import into a read of its global at build time, so `select( coreStore )`
 in a module is the editor's own store and a notice it dispatches appears in the
-editor's own snackbar list. Nothing loads those classic scripts on the module's
+editor's own snackbar list. It asks the stock plugin for a script module first
+and for the classic global whenever that yields nothing, and it fails the build
+if a file of a classic package is bundled all the same. Nothing loads those classic scripts on the module's
 behalf — `wp_register_script_module()` has no way to say so — which is safe
 because the module is only ever imported by `wp-editor`: a module may use any
 package that script depends on, and a test holds every module's asset file to
@@ -116,11 +127,17 @@ wiring.
 **What a module is told.** `script_module_data_{id}` is answered with the same
 settings for every module — the editor's admin URL, the REST namespace, the
 stylesheet — and `getSettings()` in `src/site-editor/settings.js` reads them.
+WordPress asks that filter only for a module in the page's import map, so the
+settings are printed where the editor script is and nowhere else. A module
+reads nothing a classic bundle leaves on `window`: whether one is enqueued
+beside it is not something it can count on.
 
 **Which rows are theme patterns.** The list shows every registered pattern as
 an item of type `pattern`, whoever registered it, and the item carries no
 source. So `mark_theme_patterns()` adds `pattern_builder_source: theme` to the
-entries of `/wp/v2/block-patterns/patterns` that are files in the theme; core
+entries of `/wp/v2/block-patterns/patterns` that are files in the theme — found
+by `Pattern_File_Store::get_theme_pattern_slugs()`, which reads headers and
+runs no pattern file, since this happens on every load of an editor; core
 copies every property of an entry onto its row, camel-cased, and
 `isThemePatternItem()` reads it there. The mark travels with the row, so a row
 that appears after the page loaded is judged like any other.
@@ -135,8 +152,8 @@ passes around. Every action and field goes through those two rather than
 reading `item.name`.
 
 The one action so far is **Edit**, offered on theme pattern rows only, which
-opens the pattern through `navigateToPattern()` — the same edit mode every
-other surface uses. Core's own Edit is not offered on those rows, so a row has
+opens the pattern at the address `getAdminEditorUrl()` builds — the same edit
+mode every other surface uses. Core's own Edit is not offered on those rows, so a row has
 exactly one.
 
 ## Pattern bindings
@@ -1113,8 +1130,8 @@ A module entry is a line in that configuration's `entry` and a line in
 classic one, because the classic build empties the build directory before it emits and
 would otherwise take the modules with it. It swaps the stock dependency
 extraction for `scripts/script-module-externals-plugin.js`, since
-`@wordpress/scripts` refuses a classic WordPress package in a module build
-outright; the asset file it writes has the shape of core's own module asset
+`@wordpress/scripts` has no way to give a module a classic WordPress package;
+the asset file it writes has the shape of core's own module asset
 files — classic handles under `dependencies`, script modules under
 `module_dependencies`, and a `version`.
 
@@ -1122,7 +1139,9 @@ Supporting modules: `src/site-editor/` (`pattern-item`, `settings`), `src/admin/
 `src/cloud/` (see [`cloud.md`](cloud.md)), `src/components/`, `src/objects/`,
 `src/utils/` (`tileKey`, `patternTree`, `blockValidity`, `patternExport`,
 `telemetry`, `bindings`, `patternConversion`, `repointBlocks`,
-`patternDeletion`), and
+`patternDeletion`, and `patternEditorUrl`, which is apart from
+`patternNavigation` so a script module can build an address without the data
+stores), and
 `src/runtime/` (vendored; keep identical to the companion's `src/`).
 
 State comes from the core data stores (`core`, `core/editor`,

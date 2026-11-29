@@ -178,8 +178,9 @@ The things that bite. Each is expanded in the document beside it.
   ([dependencies](docs/dependencies.md))
 - **Everything that uses WordPress 7.2's entity actions and fields lives in
   `Pattern_Builder_Site_Editor`**, behind `is_available()`. Below 7.2 it hooks
-  nothing. A script module reaches WordPress's packages through `window.wp`,
-  never through a bundled copy, which would be a second set of data stores.
+  nothing. In a script module, a package WordPress ships as a classic script
+  is reached through `window.wp`, never bundled: a bundled copy would be a
+  second set of data stores. The build fails on one.
   ([architecture](docs/architecture.md#the-site-editors-patterns-list))
 - **Block validity is decided in the browser and nowhere else.** `save()` is
   JavaScript; no server can re-run it. ([architecture](docs/architecture.md))
