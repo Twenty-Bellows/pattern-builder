@@ -2059,6 +2059,72 @@ test.describe( 'A picture of the media library placed in a template', () => {
 		expect( await site.posts( 'wp_template' ) ).toEqual( [] );
 		expect( await site.debugLog() ).toBe( '' );
 	} );
+
+	test( 'in a fixed or a repeated Cover, opens again with every block valid', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const media = await requestUtils.uploadMedia(
+			join(
+				__dirname,
+				'../fixtures/simple-theme/assets/images/twenty_bellows_logo.png'
+			)
+		);
+		const index = 'simple-theme//index';
+		const cover = ( setting, words ) => ( {
+			name: 'core/cover',
+			attributes: {
+				url: media.source_url,
+				id: media.id,
+				dimRatio: 30,
+				[ setting ]: true,
+			},
+			innerBlocks: [
+				{ name: 'core/paragraph', attributes: { content: words } },
+			],
+		} );
+
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await editor.insertBlock( cover( 'hasParallax', 'Fixed words' ) );
+		await editor.insertBlock( cover( 'isRepeated', 'Repeated words' ) );
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · templates/index.html' )
+		).toBeVisible();
+
+		const text = await themeText( site );
+		const made = Object.keys( text ).filter( ( file ) =>
+			file.startsWith( 'patterns/template-media-index-cover' )
+		);
+		expect( made ).toHaveLength( 2 );
+		for ( const file of made ) {
+			expect( text[ file ], file ).toContain(
+				'wp-block-cover__image-background'
+			);
+			expect( text[ file ], file ).not.toContain( 'wp-image-' );
+			expect( text[ file ], file ).not.toContain( '"id":' );
+		}
+
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await expect(
+			editor.canvas.getByText( 'Repeated words' )
+		).toBeVisible();
+		const invalid = await page.evaluate( () => {
+			const blocks = window.wp.data.select( 'core/block-editor' );
+
+			return blocks
+				.getClientIdsWithDescendants()
+				.map( ( id ) => blocks.getBlock( id ) )
+				.filter( ( block ) => block && block.isValid === false )
+				.map( ( block ) => block.name );
+		} );
+		expect( invalid ).toEqual( [] );
+		expect( await site.debugLog() ).toBe( '' );
+	} );
 } );
 
 test.describe( 'A pattern that holds a picture, edited in a template part', () => {

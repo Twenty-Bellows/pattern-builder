@@ -800,6 +800,43 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	}
 
 	/**
+	 * Every place WordPress writes an attachment's class beside its ID: an Image, a Cover
+	 * as an image, a fixed and a repeated Cover, whose picture is a background on a div,
+	 * Media & Text, and the images of a Gallery. The ID goes, so the class goes with it, or
+	 * the block would not be valid when the template is opened again.
+	 */
+	public function test_the_attachment_s_class_goes_wherever_wordpress_writes_it() {
+		$id    = $this->upload();
+		$url   = wp_get_attachment_url( $id );
+		$cover = static function ( $attribute, $class ) use ( $id, $url ) {
+			return '<!-- wp:cover {"url":"' . $url . '","id":' . $id . ',"' . $attribute . '":true,"dimRatio":50,"alt":"Canola"} -->' . "\n"
+				. '<div class="wp-block-cover ' . $class . '"><div role="img" aria-label="Canola" class="wp-block-cover__image-background wp-image-' . $id . ' ' . $class . '" style="background-position:50% 50%;background-image:url(' . $url . ')"></div><span aria-hidden="true" class="wp-block-cover__background has-background-dim"></span><div class="wp-block-cover__inner-container"><!-- wp:paragraph -->' . "\n<p>On it</p>\n" . '<!-- /wp:paragraph --></div></div>' . "\n" . '<!-- /wp:cover -->';
+		};
+		$blocks = array(
+			$this->image( $id ),
+			'<!-- wp:cover {"url":"' . $url . '","id":' . $id . ',"dimRatio":50,"sizeSlug":"full"} -->' . "\n" . '<div class="wp-block-cover"><img class="wp-block-cover__image-background wp-image-' . $id . ' size-full" alt="" src="' . $url . '" data-object-fit="cover"/><span aria-hidden="true" class="wp-block-cover__background has-background-dim"></span><div class="wp-block-cover__inner-container"><!-- wp:paragraph -->' . "\n<p>On it</p>\n" . '<!-- /wp:paragraph --></div></div>' . "\n" . '<!-- /wp:cover -->',
+			$cover( 'hasParallax', 'has-parallax' ),
+			$cover( 'isRepeated', 'is-repeated' ),
+			'<!-- wp:media-text {"mediaId":' . $id . ',"mediaType":"image"} -->' . "\n" . '<div class="wp-block-media-text is-stacked-on-mobile"><figure class="wp-block-media-text__media"><img src="' . $url . '" alt="" class="wp-image-' . $id . ' size-full"/></figure><div class="wp-block-media-text__content"><!-- wp:paragraph -->' . "\n<p>Beside it</p>\n" . '<!-- /wp:paragraph --></div></div>' . "\n" . '<!-- /wp:media-text -->',
+			'<!-- wp:gallery {"linkTo":"none"} -->' . "\n" . '<figure class="wp-block-gallery has-nested-images columns-default is-cropped">' . $this->image( $id ) . '</figure>' . "\n" . '<!-- /wp:gallery -->',
+		);
+
+		$response = $this->save( implode( "\n\n", $blocks ) );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertCount( count( $blocks ), $this->patterns() );
+		foreach ( $this->patterns() as $pattern ) {
+			$content = $this->file( 'patterns/' . $pattern );
+			$this->assertStringContainsString( 'get_theme_file_uri(', $content, $pattern );
+			$this->assertStringNotContainsString( 'wp-image-', $content, $pattern );
+			$this->assertDoesNotMatchRegularExpression( '/"(id|mediaId)":/', $content, $pattern );
+		}
+		$fixed = $this->file( 'patterns/template-media-header-cover-2.php' );
+		$this->assertStringContainsString( '<div role="img" aria-label="Canola" class="wp-block-cover__image-background has-parallax" style=', $fixed );
+		$this->assertStringContainsString( '"hasParallax":true', $fixed );
+	}
+
+	/**
 	 * A cover holds a picture in itself and may hold more inside: all of it goes into the
 	 * one pattern, addressed in full first.
 	 */

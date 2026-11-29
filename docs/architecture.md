@@ -1691,7 +1691,7 @@ and a list of what it took out.
 
 | Removed | From |
 |---|---|
-| The attachment: `id`, `mediaId`, `ids`, and the `wp-image-N` class of that attachment on the block's own image | Image, Cover, Media & Text, Video, Audio, File, Playlist Track, Gallery |
+| The attachment: `id`, `mediaId`, `ids`, and the `wp-image-N` class of that attachment on the block's own image, or on the `div` a fixed or repeated Cover shows its picture on | Image, Cover, Media & Text, Video, Audio, File, Playlist Track, Gallery |
 | `mediaLink`, and the image's `size-…` class | Media & Text |
 | `data-id` and `wp-image-N` on the images of a gallery saved before galleries nested Image blocks | Gallery with `ids` |
 | `style.background.backgroundImage.id` | Any block with a background image |
@@ -1740,8 +1740,10 @@ written back as `[]`.
 in the browser, by comparing the stored markup with what the block's `save()`
 writes for the stored attributes, so taking an attribute away means taking away
 what `save()` wrote because of it. Three blocks write the attachment into their
-markup: Image and Cover as `wp-image-N` on the `img`, and Media & Text as that
-class and a `size-…` class it writes only while it has a `mediaId`. Every other
+markup: Image and Cover as `wp-image-N` on the `img`, a fixed or repeated Cover
+as the same class on the `div` whose background is the picture, and Media &
+Text as that class and a `size-…` class it writes only while it has a
+`mediaId`. Every other
 attribute in the table is read by PHP at render or by the editor, and leaves no
 mark. `tests/php/fixtures/site-data-cases.json` holds each case as exact markup
 before and after; the PHP suite holds `strip()` to it, and
