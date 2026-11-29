@@ -9,7 +9,6 @@ import { __, _x } from '@wordpress/i18n';
 import { useDispatch, useSelect } from '@wordpress/data';
 import { useEffect, useRef } from '@wordpress/element';
 import { addAction, removeAction } from '@wordpress/hooks';
-import { store as preferencesStore } from '@wordpress/preferences';
 import { store as coreStore } from '@wordpress/core-data';
 
 import { PatternSettingsPanel } from './PatternSettingsPanel';
@@ -258,6 +257,11 @@ function PatternCloud( { patternPost, postType } ) {
 		</PluginDocumentSettingPanel>
 	);
 }
+
+/**
+ * The store WordPress keeps a person's preferences in.
+ */
+const preferencesStore = 'core/preferences';
 
 /**
  * The settings of a site pattern that WordPress 7.2 shows in the editor's own settings

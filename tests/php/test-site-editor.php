@@ -142,15 +142,21 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$this->assertFalse( has_action( 'init', array( $absent, 'register_script_modules' ) ) );
 		$this->assertFalse( has_action( 'wp_entity_actions_api_init', array( $absent, 'register_actions' ) ) );
 		$this->assertFalse( has_filter( 'rest_request_after_callbacks', array( $absent, 'mark_theme_patterns' ) ) );
+		$this->assertFalse( has_action( 'wp_entity_fields_api_init', array( $absent, 'register_pattern_settings' ) ) );
+		$this->assertFalse( has_filter( 'get_entity_view_config_posttype_pb_pattern', array( $absent, 'pattern_settings_form' ) ) );
 
 		$present = new Pattern_Builder_Site_Editor( true );
 
 		$this->assertSame( 10, has_action( 'init', array( $present, 'register_script_modules' ) ) );
 		$this->assertSame( 10, has_action( 'wp_entity_actions_api_init', array( $present, 'register_actions' ) ) );
 		$this->assertSame( 20, has_filter( 'rest_request_after_callbacks', array( $present, 'mark_theme_patterns' ) ) );
+		$this->assertSame( 10, has_action( 'wp_entity_fields_api_init', array( $present, 'register_pattern_settings' ) ) );
+		$this->assertSame( 10, has_filter( 'get_entity_view_config_posttype_pb_pattern', array( $present, 'pattern_settings_form' ) ) );
 
 		remove_action( 'init', array( $present, 'register_script_modules' ) );
 		remove_action( 'wp_entity_actions_api_init', array( $present, 'register_actions' ) );
+		remove_action( 'wp_entity_fields_api_init', array( $present, 'register_pattern_settings' ) );
+		remove_filter( 'get_entity_view_config_posttype_pb_pattern', array( $present, 'pattern_settings_form' ) );
 		remove_filter( 'rest_request_after_callbacks', array( $present, 'mark_theme_patterns' ), 20 );
 	}
 
@@ -366,5 +372,147 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$result   = ( new Pattern_Builder_Site_Editor( false ) )->mark_theme_patterns( $response, array(), new WP_REST_Request( 'GET', '/wp/v2/block-patterns/categories' ) );
 
 		$this->assertSame( array( array( 'name' => 'acme/hero' ) ), $result->get_data() );
+	}
+
+	/**
+	 * The settings of a theme pattern, in the order the editor's sidebar lists them: the
+	 * main six, then the ones folded under Advanced.
+	 */
+	const PATTERN_SETTINGS = array( 'title', 'description', 'categories', 'synced', 'inserter', 'postTypes', 'keywords', 'viewportWidth', 'blockTypes', 'templateTypes', 'pattern-slug', 'additionalMetadata' );
+
+	/**
+	 * On an older WordPress a theme pattern's settings are the plugin's own panel, and the
+	 * pages say so.
+	 */
+	public function test_a_theme_patterns_settings_are_not_the_editors_fields_on_an_older_wordpress() {
+		if ( Pattern_Builder_Site_Editor::is_available() ) {
+			$this->markTestSkipped( 'This WordPress has the entity APIs.' );
+		}
+
+		$this->assertFalse( Pattern_Builder_Site_Editor::shows_pattern_settings() );
+	}
+
+	/**
+	 * A theme pattern's settings are the fields of its entity, every one of them and nothing
+	 * else: the fields WordPress gives any post type describe a row a file does not have.
+	 */
+	public function test_a_theme_patterns_settings_are_the_fields_of_its_entity() {
+		$this->require_entity_apis();
+		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::FIELDS_MODULE ] );
+
+		$this->assertTrue( Pattern_Builder_Site_Editor::shows_pattern_settings() );
+
+		$fields = array_column( wp_get_registered_entity_fields( 'postType', 'pb_pattern' ), null, 'id' );
+
+		$this->assertSame( self::PATTERN_SETTINGS, array_keys( $fields ) );
+		foreach ( $fields as $id => $field ) {
+			$this->assertSame( 'pattern-builder', $field['origin']['registeredBy'], "{$id} is the plugin's." );
+			$this->assertNotSame( '', $field['label'], "{$id} has a label." );
+		}
+
+		$this->assertSame( 'Name', $fields['title']['label'] );
+		$this->assertSame( 'Show in inserter', $fields['inserter']['label'] );
+		$this->assertSame( 'Starter pattern for', $fields['postTypes']['label'] );
+		$this->assertSame( 'Nothing', $fields['postTypes']['placeholder'] );
+		$this->assertSame( 'toggle', $fields['synced']['Edit'] );
+		$this->assertSame( 'toggle', $fields['inserter']['Edit'] );
+		$this->assertContains(
+			array(
+				'value' => 'page',
+				'label' => 'Page',
+			),
+			$fields['postTypes']['elements']
+		);
+		$this->assertNotContains( 'pb_pattern', array_column( $fields['postTypes']['elements'], 'value' ), 'Only a post type a person writes in.' );
+
+		$modules = array_column( wp_get_registered_entity_field_modules( 'postType', 'pb_pattern' ), 'fields', 'id' );
+
+		$this->assertSame( array( Pattern_Builder_Site_Editor::FIELDS_MODULE => self::PATTERN_SETTINGS ), $modules );
+	}
+
+	/**
+	 * Every field but the slug edits the property of a theme pattern's record it is named
+	 * after, which is how an edit in the sidebar reaches the pattern's file.
+	 */
+	public function test_each_field_is_named_after_what_a_save_writes() {
+		$this->require_entity_apis();
+
+		$writable = array_keys( ( new \TwentyBellows\PatternBuilder\Pattern_Builder_REST_Patterns_Controller() )->get_item_schema()['properties'] );
+
+		foreach ( array_column( Pattern_Builder_Site_Editor::pattern_settings_fields(), 'id' ) as $id ) {
+			if ( 'pattern-slug' === $id ) {
+				continue;
+			}
+
+			$this->assertContains( $id, $writable, "{$id} is a property of a theme pattern's record." );
+		}
+	}
+
+	/**
+	 * The form lists the main settings in the design's order and folds the rest away, and
+	 * names no field that is not registered.
+	 */
+	public function test_the_form_lays_out_the_main_settings_and_folds_the_rest_under_advanced() {
+		$this->require_entity_apis();
+		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::FIELDS_MODULE ] );
+
+		$form = wp_get_entity_view_config( 'postType', 'pb_pattern' )['form'];
+		$ids  = array_map(
+			static function ( $field ) {
+				return is_array( $field ) ? $field['id'] : $field;
+			},
+			$form['fields']
+		);
+
+		$this->assertSame( array( 'type' => 'panel' ), $form['layout'] );
+		$this->assertSame( array( 'title', 'description', 'categories', 'synced', 'inserter', 'postTypes', 'advanced' ), $ids );
+
+		$advanced = end( $form['fields'] );
+
+		$this->assertSame( 'Advanced', $advanced['label'] );
+		$this->assertSame( 'details', $advanced['layout']['type'] );
+		$this->assertSame( array( 'keywords', 'viewportWidth', 'blockTypes', 'templateTypes', 'pattern-slug', 'additionalMetadata' ), $advanced['children'] );
+		$this->assertSame( self::PATTERN_SETTINGS, array_merge( array_slice( $ids, 0, 6 ), $advanced['children'] ) );
+	}
+
+	/**
+	 * Another post type's form is left as WordPress built it.
+	 */
+	public function test_no_other_post_types_form_is_changed() {
+		$this->require_entity_apis();
+
+		$ids = array_map(
+			static function ( $field ) {
+				return is_array( $field ) ? $field['id'] : $field;
+			},
+			wp_get_entity_view_config( 'postType', 'wp_block' )['form']['fields']
+		);
+
+		$this->assertContains( 'sync-status', $ids );
+		$this->assertNotContains( 'inserter', $ids );
+	}
+
+	/**
+	 * A theme pattern's own menu holds the plugin's actions, and none of the ones WordPress
+	 * gives a post: its Trash would delete the file without asking where the pattern is used.
+	 */
+	public function test_a_theme_patterns_menu_holds_the_plugins_actions_only() {
+		$this->require_entity_apis();
+		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::ACTIONS_MODULE ] );
+
+		$actions = array_column( wp_get_registered_entity_actions( 'postType', 'pb_pattern' ), 'label', 'id' );
+
+		$this->assertSame(
+			array(
+				'pattern-builder-duplicate'     => 'Duplicate',
+				'pattern-builder-export-json'   => 'Export JSON',
+				'pattern-builder-export-markup' => 'Export markup',
+				'pattern-builder-convert'       => 'Convert to User Pattern',
+				'pattern-builder-delete'        => 'Delete',
+			),
+			$actions
+		);
+		$this->assertSame( array(), array_intersect( Pattern_Builder_Site_Editor::ROWLESS_ACTIONS, array_keys( $actions ) ) );
+		$this->assertArrayHasKey( 'move-to-trash', array_column( wp_get_registered_entity_actions( 'postType', 'page' ), null, 'id' ), 'A page keeps its own.' );
 	}
 }
