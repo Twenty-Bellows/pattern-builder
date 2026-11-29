@@ -185,6 +185,16 @@ would have one test's reset delete the file another is reading.
 
 - The fixture's Localization Test Pattern holds one block the editor reports as
   invalid.
+- Recording a trace makes Chromium log an error for every tile on the browse
+  screen: "Blocked script execution in '…pattern_builder_tile=…' because the
+  document's frame is sandboxed". A trace with snapshots evaluates a script in
+  each frame at every action, and a tile is a sandboxed frame that runs none.
+  The tile's own document holds no script. The pull request workflow records a
+  trace on every run and a local run does not, so `--trace on` is how to see
+  locally what the workflow sees. `browserErrors` leaves these out
+  (`tests/e2e/support/browser-errors.js`), and because a script in a tile would be
+  reported in the same words, the documents are checked directly instead: "a
+  tile carries nothing a browser would run", in `tests/e2e/specs/browse-screen.spec.js`.
 
 ## Running
 
