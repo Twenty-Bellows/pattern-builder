@@ -229,8 +229,12 @@ class Pattern_Builder_Migration {
 
 		$overridden = array();
 		if ( isset( $directories['parent'] ) ) {
-			foreach ( ( new Pattern_File_Store() )->get_theme_patterns() as $pattern ) {
-				if ( isset( $pattern->filePath ) && 'active' === Pattern_Builder_Security::theme_of( $pattern->filePath ) ) {
+			$store = new Pattern_File_Store();
+
+			foreach ( $store->get_theme_patterns() as $pattern ) {
+				$path = $store->get_pattern_filepath( $pattern );
+
+				if ( ! is_wp_error( $path ) && 'active' === Pattern_Builder_Security::theme_of( $path ) ) {
 					$overridden[ $pattern->name ] = true;
 				}
 			}

@@ -412,8 +412,8 @@ site renders.
 
 ## Writing to the theme
 
-Three things are true of every file Pattern Builder writes, deletes or rewrites,
-and one guard holds all three: `Pattern_Builder_Security::guard_theme_write()`.
+Four things are true of every file Pattern Builder writes, deletes or rewrites,
+and one guard holds all four: `Pattern_Builder_Security::guard_theme_write()`.
 
 **The file is the active theme's.** Under a child theme the parent's files are
 read (a child lists, renders and references the parent's patterns, templates
@@ -433,8 +433,11 @@ something of the parent's follows from that:
   pattern's own only when its `Slug:` says so, which `get_pattern_filepath()`
   checks for every caller that names a pattern without carrying its file.
 - *Renaming a parent's pattern* (a new title) writes the parent's file into the
-  active theme with the one line changed. *Duplicating* one writes the copy
-  into the active theme, as it does for any pattern.
+  active theme with the one line changed, unless that file is a program, which
+  is refused as any other edit of one is: copying it would put its PHP into the
+  active theme unchecked, and move the folder its `__DIR__` and relative
+  includes are read from. *Duplicating* one writes the copy into the active
+  theme, as it does for any pattern.
 - *Recording a `Cloud:` reference* on a parent's pattern, which an upload does,
   is an edit like any other, so uploading a parent's pattern leaves a copy of it
   in the active theme carrying the reference.
@@ -443,8 +446,9 @@ something of the parent's follows from that:
   before anyone is asked about the places that use it, by `delete_pattern()`
   and by the instances route alike (`guard_deletion()`). Deleting the active
   theme's copy of one gives the parent's back. The REST controller gives a
-  pattern a new slug by writing the new name and deleting the old, so doing
-  that to a parent's pattern leaves the parent's in place beside the new one.
+  pattern a new slug by writing the new name and deleting the old, so a new
+  slug for a parent's pattern is refused too, before anything is written
+  (`guard_slug_change()`), rather than leaving both behind a success.
 - *Converting a parent's pattern to a user pattern* is refused for the same
   reason, since a conversion ends by deleting the file.
 - *A reference in a parent's file* can't be rewritten, so it stops a conversion
@@ -461,26 +465,37 @@ with the context `pattern_builder_theme_write`, which honours
 nearest folder that does, and the folder as well when the file is to be
 removed. The refusal, `pattern_builder_theme_not_writable`, names the place.
 
+**WordPress can write files at all.** Every write goes through
+`WP_Filesystem()`, and on a host where WordPress picks a method other than the
+direct one and has no connection details for it, that fails however the
+folders are owned. The guard sets the filesystem up and answers
+`pattern_builder_filesystem_unavailable` when it can't.
+
 `safe_file_write()`, `safe_file_delete()` and `safe_file_move()` are the only
 functions that touch a theme file or make a theme folder, and each asks the
-guard itself, so no caller can go around it. A path in neither theme (a temporary file, the uploads
-folder) isn't the guard's business and passes. An operation of several steps
+guard itself, so no caller can go around it. A path in neither theme (a
+temporary file, the uploads folder) isn't the guard's business and passes. An operation of several steps
 also asks before its first, so it can't stop half-way for a reason that was
 knowable at the start: a save before it imports the pattern's images, a
 conversion before it writes the file or creates the post, a plugin copy before
 the first of its files, a font before it fetches a face, a template before a
 customization is folded, a cloud install into the theme before anything is
 downloaded. A cloud install as a *user* pattern still lands where the theme
-can't be written; a style variation it carries is reported as refused.
+can't be written; a style variation it carries is reported as refused. An
+image a save could not bring into the theme because the guard refused it
+refuses the save, where one that could not be fetched is left pointing where it
+was.
 
 The same answer reaches a person before they do the work.
 `theme_write_status()` is printed into `patternBuilderSettings` as
 `themeWrite`. It asks about the `patterns` folder, or the nearest folder above
 it when the theme has none yet, since that is all a pattern save needs: a
 theme whose own folder belongs to the deploy can still keep a `patterns` folder
-that is written to. The browse page shows it as a notice, and the editor shows it
-across the top of a theme pattern and locks Save (`ThemeWriteNotice`), as it
-does for a pattern file that is a program. When a save is refused anyway,
+that is written to. When patterns can be saved and something else can't, its
+`note` names what: `theme.json`, or the folder a template, part, style, font or
+image would go into. The browse page shows the refusal or the note as a notice,
+and the editor shows the refusal across the top of a theme pattern and locks
+Save (`ThemeWriteNotice`), as it does for a pattern file that is a program. When a save is refused anyway,
 `PatternSaveMonitor` puts the server's message in place of the editor's own
 notice, which since WordPress 7.2 says only that updating failed and to try
 again. It does that for a refusal only: this plugin's own, or another 4xx that
@@ -662,12 +677,25 @@ pattern on disk is its title goes through `update_theme_pattern()` with
 byte of the file alone. A whole write would do more than rename: it re-renders
 the file, so it would flatten localized strings unless asked to localize, and
 import the images the pattern points at. It is also why a file that is a
-program can be renamed though it can't be saved, since the one line changed is
-inside the header comment and `header_value()` keeps the title there. A user
-pattern is renamed through core's route, which leaves its slug alone. An
-update that changes anything else is a whole write as before, and one that
-sends a different `name` still moves the file, as the Metadata panel offers,
-and repoints nothing.
+program can be renamed though it can't be saved.
+
+What keeps the title inside the header is a comparison of the file before and
+after, token by token (`token_get_all()`): the two must be the same program
+but for the text of one block comment, which must still be a closed block
+comment. `header_value()` alone would not do. `get_file_data()`, and so the
+rename, reads `Title:` from a `//` or `#` line as readily as from a docblock,
+and on such a line `?>` ends the PHP and whatever follows it is the file's
+output or its code; and a title sharing a line with the comment's closing would
+take the closing with it. Either way the comparison fails, the rename falls to
+the whole write, and that writes the header afresh or refuses the file as a
+program.
+
+A user pattern is renamed through core's route, which leaves its slug alone. An
+update that changes anything else is a whole write as before. One that sends a
+different `name` still moves the file, as the Metadata panel offers, and
+repoints nothing; it is asked for first (`guard_slug_change()`), because the
+old file has to be one that can be deleted and must not be a program, of which
+the new file would hold one run's output while the code was deleted.
 
 ## Names
 
@@ -976,15 +1004,33 @@ post content and the active theme's pattern files, *while the mirror rows still
 exist as the ID→slug map*, then deletes the rows and the old capabilities.
 
 The mirror rows are the only record of what each reference should become, so
-the upgrade asks the guard ([above](#writing-to-the-theme)) about every file of
-the active theme's it would rewrite before it changes anything. If one can't be
-written it does nothing: the report carries `blocked`, the stored version stays
-where it was, a notice says so on every admin screen, and the upgrade finishes
-by itself on the first admin request after the files can be written. A parent
-theme's file is never rewritten. Each is recorded in the report's `left_files`
-with the references it holds and the slug each becomes, and named that way in
-a notice that stays until someone follows its dismiss link, so the parent can
-be corrected at its source.
+they go last, and only once every file of the active theme's that holds one has
+been written. The upgrade asks the guard ([above](#writing-to-the-theme)) about
+each such file, writes them, and holds itself back if the guard refuses one or
+a write fails after all: the report carries `blocked`, the reason, and
+`blocked_files`, each file with its references and the slug each becomes; the
+mirror rows and the stored version stay; and a notice says so on every admin
+screen, with those changes spelled out so the theme can be corrected where it
+is edited and deployed. Post content is rewritten either way, since a row needs
+no file and rewriting one twice changes nothing. A held upgrade tries again
+when an administrator opens an admin screen, no more often than every five
+minutes and never on an AJAX, cron or REST request, and stores its report again
+only when it differs.
+
+A parent theme's file is never rewritten. Each is recorded in the report's
+`left_files` with the references it holds and the slug each becomes, and named
+that way in a notice that stays until someone follows its dismiss link, so the
+parent can be corrected at its source. One whose pattern the active theme has
+its own file for is left out, since that file is the one in use.
+
+On multisite the theme's files are shared and the mirror rows are not: each
+site has its own, with its own IDs. Each site's upgrade applies its own map to
+the shared files, so a reference one site's 1.x wrote into a file is rewritten
+correctly by that site's upgrade, and wrongly if another site upgrades first
+and happens to have a mirror row of the same ID. Nothing in a file says which
+site wrote a reference, so the upgrade can't tell. A network where more than
+one site edited the same theme under 1.x should upgrade from the site that
+edited it first, or check the theme's pattern files afterwards.
 
 ## Code map
 
