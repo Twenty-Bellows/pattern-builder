@@ -9,6 +9,7 @@
 use TwentyBellows\PatternBuilder\Abstract_Pattern;
 use TwentyBellows\PatternBuilder\Pattern_Builder_Abilities;
 use TwentyBellows\PatternBuilder\Pattern_Builder_Cloud;
+use TwentyBellows\PatternBuilder\Pattern_Builder_Cloud_Porter;
 use TwentyBellows\PatternBuilder\Pattern_Builder_Functions_File as Functions_File;
 use TwentyBellows\PatternBuilder\Pattern_Builder_Migration;
 use TwentyBellows\PatternBuilder\Pattern_Builder_Theme_Categories as Categories;
@@ -1025,6 +1026,100 @@ PHP;
 			"<?php\n/**\n * Title: $slug\n * Slug: pb-template-test/$slug\n * Categories: " . implode( ', ', $categories ) . "\n */\n?>\n<!-- wp:paragraph --><p>$slug</p><!-- /wp:paragraph -->\n"
 		);
 		( new Pattern_File_Store() )->flush_pattern_caches();
+	}
+
+	/**
+	 * A downloaded package.
+	 */
+	private function package() {
+		return array(
+			'format'             => 'pbp/1',
+			'title'              => 'Bold Hero',
+			'slug'               => 'bold-hero',
+			'namespace'          => 'studio/starter-sections/bold-hero',
+			'description'        => '',
+			'collection'         => 'starter-sections',
+			'inserterCategories' => array( 'banner' ),
+			'content'            => '<!-- wp:paragraph --><p>Bold</p><!-- /wp:paragraph -->',
+			'assets'             => array(),
+			'tokens'             => array(),
+			'origin'             => array( 'cloudId' => 101 ),
+		);
+	}
+
+	const COLLECTION = array(
+		'owner' => 2,
+		'slug'  => 'starter-sections',
+		'title' => 'Starter Sections',
+	);
+
+	public function test_a_collection_installed_into_the_theme_has_its_category_declared_there() {
+		mkdir( $this->theme . '/patterns' );
+
+		$installed = ( new Pattern_Builder_Cloud_Porter() )->import_pbp( $this->package(), 'theme', self::COLLECTION );
+
+		$this->assertNotWPError( $installed );
+		$this->assertSame( 'theme', $installed['type'] );
+		$this->assertSame( array( 'pbwp-2-starter-sections' => 'Starter Sections' ), Categories::declared() );
+		$this->assertSame( "<?php\n" . self::LINE . "\n", $this->functions_php() );
+		$this->assertSame( 'Starter Sections', $this->label_of( 'pbwp-2-starter-sections' ) );
+		$this->assertContains( 'pbwp-2-starter-sections', ( new Pattern_File_Store() )->find_theme_pattern( $installed['id'] )->categories );
+		$this->assertSame( array(), Pattern_Builder_Cloud::collection_categories(), 'Nothing is kept in the database for it.' );
+	}
+
+	public function test_a_collection_installed_as_user_patterns_leaves_the_theme_alone() {
+		$installed = ( new Pattern_Builder_Cloud_Porter() )->import_pbp( $this->package(), 'user', self::COLLECTION );
+
+		$this->assertSame( 'user', $installed['type'] );
+		$this->assertSame( 'Starter Sections', get_term_by( 'slug', 'pbwp-2-starter-sections', 'wp_pattern_category' )->name );
+		$this->assertNull( $this->generated() );
+		$this->assertNull( $this->functions_php() );
+		$this->assertNull( $this->label_of( 'pbwp-2-starter-sections' ) );
+	}
+
+	public function test_an_install_into_the_theme_stops_before_its_first_write_when_the_category_cannot_be_declared() {
+		mkdir( $this->theme . '/patterns' );
+		Categories::add( array( 'pricing' => 'Pricing' ) );
+		file_put_contents( Categories::path(), $this->generated() . "\n// Mine now.\n" );
+		update_user_meta( get_current_user_id(), Pattern_Builder_Cloud::META_TOKEN, 'pbwp_test-token' );
+
+		$package            = $this->package();
+		$package['tokens']  = array(
+			array(
+				'type'  => 'color',
+				'slug'  => 'never-written',
+				'name'  => 'Never written',
+				'value' => '#123456',
+			),
+		);
+		add_filter(
+			'pre_http_request',
+			static function () use ( $package ) {
+				return array(
+					'response' => array(
+						'code'    => 200,
+						'message' => 'OK',
+					),
+					'headers'  => array(),
+					'body'     => wp_json_encode( $package ),
+				);
+			}
+		);
+
+		$porter    = new Pattern_Builder_Cloud_Porter();
+		$installed = $porter->install_cloud_pattern( 101, 'theme', true, self::COLLECTION );
+
+		$this->assertWPError( $installed );
+		$this->assertSame( 'pattern_builder_categories_file_edited', $installed->get_error_code() );
+		$this->assertSame( array(), glob( $this->theme . '/patterns/*.php' ) );
+		$this->assertStringNotContainsString( 'never-written', file_get_contents( $this->theme . '/theme.json' ) );
+
+		// With the file as it was generated, the same install writes all of it.
+		file_put_contents( Categories::path(), Categories::generate( array( 'pricing' => 'Pricing' ), 'pb-template-test' ) );
+
+		$this->assertNotWPError( $porter->install_cloud_pattern( 101, 'theme', true, self::COLLECTION ) );
+		$this->assertStringContainsString( 'never-written', file_get_contents( $this->theme . '/theme.json' ) );
+		$this->assertArrayHasKey( 'pbwp-2-starter-sections', Categories::declared() );
 	}
 
 	public function test_an_upgrade_declares_the_collection_categories_the_themes_patterns_use() {
