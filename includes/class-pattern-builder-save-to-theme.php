@@ -869,8 +869,8 @@ class Pattern_Builder_Save_To_Theme {
 	 * written as the reference. A run that was changed is blocks, and stays blocks.
 	 *
 	 * What names a row of this site's database is taken out first, from what was saved and
-	 * from each pattern alike, so that what the editor adds on its own (a menu's ID on a
-	 * Navigation block) never reads as a change.
+	 * from each pattern alike, and a menu named by its ID is read as the menu, so that what
+	 * the editor adds on its own never reads as a change.
 	 *
 	 * @param string   $content   The markup the editor saved.
 	 * @param string[] $baselines Markup whose references are looked for: the file as it was,
@@ -883,10 +883,11 @@ class Pattern_Builder_Save_To_Theme {
 	 * @return string The markup to write.
 	 */
 	public static function restore_references( $content, $baselines = array(), $unmark = true, &$restored = array(), &$unclaimed = array() ) {
-		$stripped = Pattern_Builder_Site_Data::strip( (string) $content );
-		$content  = is_wp_error( $stripped ) ? (string) $content : $stripped['content'];
-		$changed  = false;
-		$blocks   = self::restore_blocks( parse_blocks( $content ), (array) $baselines, $changed, $restored, $unclaimed );
+		$baselines = array_values( (array) $baselines );
+		$prepared  = self::prepared( (string) $content, isset( $baselines[0] ) ? (string) $baselines[0] : '' );
+		$content   = is_wp_error( $prepared ) ? (string) $content : $prepared['content'];
+		$changed   = false;
+		$blocks    = self::restore_blocks( parse_blocks( $content ), $baselines, $changed, $restored, $unclaimed );
 
 		if ( $unmark ) {
 			$blocks = self::without_pattern_marks( $blocks, $changed );
@@ -1486,9 +1487,9 @@ class Pattern_Builder_Save_To_Theme {
 	/**
 	 * A piece of a block's HTML as its tags, text and comments.
 	 *
-	 * Evened out, and nothing else: a run of whitespace is one space, and none at all
-	 * beside the tag of a block-level element or the edge of the piece, which is how HTML
-	 * reads it; the order of a tag's attributes, of its classes and of its styles; how a
+	 * Evened out, and nothing else: whitespace beside the tag of a block-level element or
+	 * the edge of the piece, which is the indentation of a file written by hand and which
+	 * HTML does not show; the order of a tag's attributes, of its classes and of its styles; how a
 	 * character is written (`&amp;` and `&`); and the `wp-block-heading` class WordPress
 	 * adds to a heading written before it had one. Inside `pre`, `code` and `textarea`
 	 * whitespace is kept as it is.
@@ -1567,12 +1568,12 @@ class Pattern_Builder_Save_To_Theme {
 				continue;
 			}
 
-			$text = (string) preg_replace( '/[ \t\n\r\f]+/', ' ', $token[1] );
+			$text = $token[1];
 			if ( 0 === $position || self::is_block_tag( $raw[ $position - 1 ] ) ) {
-				$text = ltrim( $text, ' ' );
+				$text = ltrim( $text, " \t\n\r\f" );
 			}
 			if ( $count - 1 === $position || self::is_block_tag( $raw[ $position + 1 ] ) ) {
-				$text = rtrim( $text, ' ' );
+				$text = rtrim( $text, " \t\n\r\f" );
 			}
 			if ( '' !== $text ) {
 				$tokens[] = array( 'text', $text );

@@ -656,18 +656,23 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 
 	/**
 	 * A copy that was changed is blocks, and blocks in a template cannot reach the theme's
-	 * folder: the refusal names the pattern the copy was.
+	 * folder, so the copy would become a pattern of its own. Here its image is nowhere to be
+	 * fetched from, so the save is refused, and the pattern begun for it is taken back.
 	 */
-	public function test_a_changed_copy_that_holds_the_theme_s_images_refuses_the_save_and_names_the_pattern() {
+	public function test_a_changed_copy_whose_media_cannot_be_moved_refuses_the_save_and_leaves_nothing() {
 		$capture = $this->captured( '7.2' );
 		$this->use_the_captured_theme( $capture );
 		$capture['saves']['headerImage']['saved'] = str_replace( 'This is a Media and Text Block', 'Changed here', $capture['saves']['headerImage']['saved'] );
+		$patterns                                 = glob( $this->theme_dir . '/patterns/*.php' );
 
 		$response = $this->save_captured( $capture, 'headerImage' );
 
 		$this->assertSame( 400, $response->get_status() );
-		$this->assertStringContainsString( 'placed from the pattern simple-theme/theme-image-test no longer match it', $response->get_data()['message'] );
+		$this->assertSame( 'pattern_builder_site_data', $response->get_data()['code'] );
+		$this->assertStringContainsString( 'could not be moved into the theme', $response->get_data()['message'] );
 		$this->assertSame( $capture['saves']['headerImage']['fileContent'], $this->file( 'parts/header.html' ) );
+		$this->assertSame( $patterns, glob( $this->theme_dir . '/patterns/*.php' ) );
+		$this->assertSame( 0, $this->rows() );
 	}
 
 	public function test_an_attribute_s_value_changed_in_a_copy_is_a_change() {
