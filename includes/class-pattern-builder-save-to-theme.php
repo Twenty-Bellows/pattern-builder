@@ -763,23 +763,24 @@ class Pattern_Builder_Save_To_Theme {
 		$title   = isset( $meta['title'] ) ? $meta['title'] : ( null !== $record && '' !== (string) $record['title'] ? $record['title'] : $slug );
 		$folders = get_block_theme_folders( get_stylesheet() );
 		$work    = array(
-			'title'    => (string) $title,
-			'owner'    => array(
+			'title'     => (string) $title,
+			'owner'     => array(
 				'path'      => $folders[ Pattern_Builder_Template_Store::post_type( $type ) ] . '/' . $slug,
 				'post_type' => Pattern_Builder_Template_Store::post_type( $type ),
 				'slug'      => $slug,
 			),
-			'store'    => new Pattern_File_Store(),
-			'restored' => array_column( $restored, 'slug' ),
-			'notes'    => $notes,
-			'undo'     => array(),
-			'kept'     => array(),
-			'changed'  => $changed,
+			'store'     => new Pattern_File_Store(),
+			'restored'  => array_column( $restored, 'slug' ),
+			'baselines' => $baselines,
+			'notes'     => $notes,
+			'undo'      => array(),
+			'kept'      => array(),
+			'changed'   => $changed,
 		);
 		$moved   = self::media_as_patterns( $blocks, $unclaimed, $work );
 		$notes   = $work['notes'];
 		$undo    = $work['undo'];
-		$kept    = $work['kept'];
+		$kept    = array_merge( $work['kept'], isset( $work['copied'] ) ? $work['copied'] : array() );
 		$changed = $work['changed'];
 		$written = is_wp_error( $moved ) ? $moved : null;
 
@@ -1118,28 +1119,42 @@ class Pattern_Builder_Save_To_Theme {
 	 * a picture is never split from the group it came in. A copy that shows the same file
 	 * as the pattern is taken first, then one that only has the pattern's shape.
 	 *
-	 * @param array[]  $blocks Parsed blocks, the ones that hold media marked `pbMedia`.
-	 * @param string[] $lost   The patterns the file referenced and no longer does.
+	 * A block that holds the copy is not the copy: each block's inner blocks are looked at
+	 * before the block itself, and a block is never taken for a copy when it holds a block
+	 * the pattern's own block did not, or when it is a block the file had around the
+	 * pattern's reference.
+	 *
+	 * @param array[]  $blocks    Parsed blocks, the ones that hold media marked `pbMedia`.
+	 * @param string[] $lost      The patterns the file referenced and no longer does.
+	 * @param string[] $baselines The markup the references were lost from: the file, and
+	 *                            the customization when there is one.
 	 * @return array[]
 	 */
-	private static function media_by_lost_pattern( $blocks, $lost ) {
+	private static function media_by_lost_pattern( $blocks, $lost, $baselines = array() ) {
 		$registry = WP_Block_Patterns_Registry::get_instance();
 		$anchors  = array();
 
-		foreach ( $lost as $slug ) {
+		foreach ( $lost as $occurrence => $slug ) {
 			if ( ! $registry->is_registered( $slug ) ) {
 				continue;
 			}
 
-			$marked = false;
-			$own    = self::with_media_marked( self::expanded( array( self::reference( $slug ) ) ), $marked );
-			foreach ( $marked ? $own : array() as $top ) {
+			$marked     = false;
+			$own        = self::with_media_marked( self::expanded( array( self::reference( $slug ) ) ), $marked );
+			$containers = array();
+			foreach ( $baselines as $baseline ) {
+				$containers = array_merge( $containers, self::containers_of( parse_blocks( (string) $baseline ), $slug ) );
+			}
+			foreach ( $marked ? $own : array() as $position => $top ) {
 				foreach ( self::media_paths( $top ) as $reached ) {
 					$anchors[] = array(
-						'slug'  => $slug,
-						'title' => (string) $registry->get_registered( $slug )['title'],
-						'names' => $reached['names'],
-						'media' => $reached['media'],
+						'unit'       => $occurrence . '/' . $position,
+						'slug'       => $slug,
+						'title'      => (string) $registry->get_registered( $slug )['title'],
+						'names'      => $reached['names'],
+						'media'      => $reached['media'],
+						'top'        => $top,
+						'containers' => $containers,
 					);
 				}
 			}
@@ -1151,6 +1166,108 @@ class Pattern_Builder_Save_To_Theme {
 		}
 
 		return $blocks;
+	}
+
+	/**
+	 * The blocks some markup has around a reference to a pattern, each as its name, its
+	 * attributes and how deep it is: what a block that holds the pattern's copy now is,
+	 * where it stayed.
+	 *
+	 * @param array[] $blocks Parsed blocks.
+	 * @param string  $slug   The pattern.
+	 * @param int     $depth  How deep the blocks are.
+	 * @return string[] Each block's `container_key()`.
+	 */
+	private static function containers_of( $blocks, $slug, $depth = 0 ) {
+		$found = array();
+		foreach ( $blocks as $block ) {
+			if ( empty( $block['blockName'] ) || 'core/pattern' === $block['blockName'] || empty( $block['innerBlocks'] ) ) {
+				continue;
+			}
+
+			$inside = self::containers_of( $block['innerBlocks'], $slug, $depth + 1 );
+			$holds  = (bool) $inside;
+			foreach ( $block['innerBlocks'] as $inner ) {
+				$holds = $holds || ( self::is_plain_reference( $inner ) && $slug === $inner['attrs']['slug'] );
+			}
+			if ( $holds ) {
+				$found   = array_merge( $found, $inside );
+				$found[] = self::container_key( $block, $depth );
+			}
+		}
+
+		return $found;
+	}
+
+	/**
+	 * What a block is apart from what it holds: its name and its attributes as two writings
+	 * of it share them, and how deep it is.
+	 *
+	 * @param array $block A parsed block.
+	 * @param int   $depth How deep it is.
+	 * @return string
+	 */
+	private static function container_key( $block, $depth ) {
+		return md5( (string) wp_json_encode( array( (string) $block['blockName'], self::canonical_attributes( $block ), $depth ) ) );
+	}
+
+	/**
+	 * Whether a saved block can be a copy of a pattern's block by its shape: the same block,
+	 * holding no block the pattern's did not, each in the order the pattern has them. A copy
+	 * may have lost blocks; one that holds more is something else holding a copy.
+	 *
+	 * @param array $block   A saved block.
+	 * @param array $pattern The pattern's block, every reference followed.
+	 * @return bool
+	 */
+	private static function fits( $block, $pattern ) {
+		if ( (string) $block['blockName'] !== (string) $pattern['blockName'] ) {
+			return false;
+		}
+
+		$theirs = array_values( array_filter( self::expanded( isset( $pattern['innerBlocks'] ) ? (array) $pattern['innerBlocks'] : array() ), array( __CLASS__, 'is_named' ) ) );
+		$count  = count( $theirs );
+		$at     = 0;
+		foreach ( self::expanded( isset( $block['innerBlocks'] ) ? (array) $block['innerBlocks'] : array() ) as $inner ) {
+			if ( ! self::is_named( $inner ) ) {
+				continue;
+			}
+			while ( $at < $count && ! self::fits( $inner, $theirs[ $at ] ) ) {
+				++$at;
+			}
+			if ( $at >= $count ) {
+				return false;
+			}
+			++$at;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether a parsed block is a block rather than text between blocks.
+	 *
+	 * @param array $block A parsed block.
+	 * @return bool
+	 */
+	private static function is_named( $block ) {
+		return ! empty( $block['blockName'] );
+	}
+
+	/**
+	 * Whether a block or any block inside it was taken for a pattern's copy.
+	 *
+	 * @param array[] $blocks Parsed blocks.
+	 * @return bool
+	 */
+	private static function holds_a_copy( $blocks ) {
+		foreach ( $blocks as $block ) {
+			if ( ! empty( $block['pbCopy'] ) || ( ! empty( $block['innerBlocks'] ) && self::holds_a_copy( $block['innerBlocks'] ) ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -1192,15 +1309,29 @@ class Pattern_Builder_Save_To_Theme {
 	 * @param array[] $anchors   How the media of each lost pattern's block is reached; an
 	 *                           anchor that found its copy is taken out.
 	 * @param bool    $same_file Whether a copy has to show a file the pattern shows.
+	 * @param int     $depth     How deep the blocks are.
 	 * @return array[]
 	 */
-	private static function copies_marked( $blocks, &$anchors, $same_file ) {
+	private static function copies_marked( $blocks, &$anchors, $same_file, $depth = 0 ) {
 		foreach ( $blocks as $index => $block ) {
 			if ( empty( $block['blockName'] ) || ! empty( $block['pbCopy'] ) || 'core/pattern' === $block['blockName'] ) {
 				continue;
 			}
 
+			// What a block holds is looked at first: a block around a copy is not the copy.
+			if ( empty( $block['pbMedia'] ) && ! empty( $block['innerBlocks'] ) ) {
+				$block['innerBlocks'] = self::copies_marked( $block['innerBlocks'], $anchors, $same_file, $depth + 1 );
+				$blocks[ $index ]     = $block;
+				if ( self::holds_a_copy( $block['innerBlocks'] ) ) {
+					continue;
+				}
+			}
+
 			foreach ( $anchors as $at => $anchor ) {
+				if ( ! self::fits( $block, $anchor['top'] ) || in_array( self::container_key( $block, $depth ), $anchor['containers'], true ) ) {
+					continue;
+				}
+
 				foreach ( self::media_paths( $block ) as $reached ) {
 					if ( $reached['names'] !== $anchor['names'] || ( $same_file && ! array_intersect_key( $reached['media'], $anchor['media'] ) ) ) {
 						continue;
@@ -1216,13 +1347,15 @@ class Pattern_Builder_Save_To_Theme {
 						$block['pbWord'] = $anchor['title'];
 					}
 					$blocks[ $index ] = $block;
-					unset( $anchors[ $at ] );
+					// The block is the copy of that one block of the pattern, whichever of
+					// its pictures led to it.
+					foreach ( $anchors as $other => $same ) {
+						if ( $same['unit'] === $anchor['unit'] ) {
+							unset( $anchors[ $other ] );
+						}
+					}
 					continue 3;
 				}
-			}
-
-			if ( empty( $block['pbMedia'] ) && ! empty( $block['innerBlocks'] ) ) {
-				$blocks[ $index ]['innerBlocks'] = self::copies_marked( $block['innerBlocks'], $anchors, $same_file );
 			}
 		}
 
@@ -1301,15 +1434,17 @@ class Pattern_Builder_Save_To_Theme {
 	 *
 	 * @param array[]  $blocks    Parsed blocks, the ones to move marked `pbMedia`.
 	 * @param string[] $unclaimed The file's references nothing was found for.
-	 * @param array    $work      The save: `title`, `owner`, `store`, `restored`, and what
-	 *                            it collects: `notes`, `undo`, `kept` (the references
-	 *                            written over) and `changed`.
+	 * @param array    $work      The save: `title`, `owner`, `store`, `restored`,
+	 *                            `baselines`, and what it collects: `notes`, `undo`,
+	 *                            `kept` (the references written over), `copied` (the
+	 *                            patterns whose copy became a pattern) and `changed`.
 	 * @return array[]|WP_Error The blocks, or why a pattern could not be written.
 	 */
 	private static function media_as_patterns( $blocks, $unclaimed, &$work ) {
-		$work['own'] = array();
-		$lost        = array_values( array_diff( $unclaimed, $work['restored'] ) );
-		$blocks      = self::media_by_lost_pattern( self::media_by_copy( $blocks ), $lost );
+		$work['own']    = array();
+		$work['copied'] = array();
+		$lost           = array_values( array_diff( $unclaimed, $work['restored'] ) );
+		$blocks      = self::media_by_lost_pattern( self::media_by_copy( $blocks ), $lost, $work['baselines'] );
 
 		foreach ( array_unique( $unclaimed ) as $slug ) {
 			if ( in_array( $slug, $work['restored'], true ) ) {
@@ -1433,6 +1568,9 @@ class Pattern_Builder_Save_To_Theme {
 			if ( $existing ) {
 				$work['kept'][] = $saved->name;
 			}
+			if ( '' !== $copy ) {
+				$work['copied'][] = $copy;
+			}
 			$work['notes'][] = '' === $copy || $copy === $saved->name
 				? sprintf(
 					/* translators: 1: block name, 2: the pattern's title, in quotes. */
@@ -1534,18 +1672,19 @@ class Pattern_Builder_Save_To_Theme {
 
 		$folders = get_block_theme_folders( get_stylesheet() );
 		$work    = array(
-			'title'    => (string) $title,
-			'owner'    => array(
+			'title'     => (string) $title,
+			'owner'     => array(
 				'path'      => $folders[ Pattern_Builder_Template_Store::post_type( $type ) ] . '/' . $slug,
 				'post_type' => Pattern_Builder_Template_Store::post_type( $type ),
 				'slug'      => (string) $slug,
 			),
-			'store'    => new Pattern_File_Store(),
-			'restored' => array(),
-			'notes'    => array(),
-			'undo'     => array(),
-			'kept'     => array(),
-			'changed'  => false,
+			'store'     => new Pattern_File_Store(),
+			'restored'  => array(),
+			'baselines' => array( (string) $file ),
+			'notes'     => array(),
+			'undo'      => array(),
+			'kept'      => array(),
+			'changed'   => false,
 		);
 		$moved   = self::media_as_patterns( $blocks, $unclaimed, $work );
 		if ( is_wp_error( $moved ) ) {

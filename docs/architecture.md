@@ -2476,6 +2476,15 @@ same way is that block's copy; one that shows the same file is taken first,
 then one that only has the shape, which is the copy whose picture was changed.
 For a pattern of several blocks the unit is the top-level block of the pattern
 that holds the picture, and the pattern's other blocks are written as blocks.
+What a block holds is looked at before the block itself, and a block is never
+taken for a copy when it holds a block the pattern's own block did not (`fits()`),
+or when it is a block the file had around the reference, at the same depth with
+the same settings (`containers_of()`). So when a header group held the pattern
+beside a title and a tagline, and the pattern was taken out and a picture placed
+in the group instead, the group stays in the template, and the picture alone
+becomes a pattern. Each reference the file lost gets one note: that its copy
+became a pattern of the template's own, or that the file no longer references
+it, never both.
 
 **The pattern is read back, and one thing still refuses.** After the write the
 pattern file is read, and if any of the files' paths is still in it the file

@@ -2295,4 +2295,83 @@ test.describe( 'A pattern that holds a picture, edited in a template part', () =
 			)
 		).toEqual( [] );
 	} );
+
+	test( 'taken out, with a picture placed in its group instead, leaves the group in the part', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await site.writeThemeFile(
+			'patterns/hero.php',
+			header(
+				'hero',
+				'Hero',
+				`<!-- wp:group {"layout":{"type":"constrained"}} -->\n<div class="wp-block-group"><!-- wp:image -->\n<figure class="wp-block-image"><img src="${ call }" alt=""/></figure>\n<!-- /wp:image --></div>\n<!-- /wp:group -->`
+			)
+		);
+		await site.writeThemeFile(
+			'parts/headed.html',
+			'<!-- wp:group {"tagName":"header","layout":{"type":"constrained"}} -->\n<header class="wp-block-group"><!-- wp:site-title /-->\n\n<!-- wp:paragraph -->\n<p>Tagline stays here</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:pattern {"slug":"simple-theme/hero"} /--></header>\n<!-- /wp:group -->\n'
+		);
+		const media = await requestUtils.uploadMedia(
+			join(
+				__dirname,
+				'../fixtures/simple-theme/assets/images/twenty_bellows_logo.png'
+			)
+		);
+
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template_part',
+			'simple-theme//headed'
+		);
+		// The pattern's copy goes, and a picture is placed in the header group.
+		await page.evaluate( ( { id, url } ) => {
+			const { select, dispatch } = window.wp.data;
+			const blocks = select( 'core/block-editor' );
+			const [ headerGroup ] = blocks.getBlocks();
+			const inside = blocks.getBlocks( headerGroup.clientId );
+
+			dispatch( 'core/block-editor' ).removeBlock(
+				inside[ inside.length - 1 ].clientId,
+				false
+			);
+			dispatch( 'core/block-editor' ).insertBlock(
+				window.wp.blocks.createBlock( 'core/image', {
+					id,
+					url,
+					alt: 'Logo',
+				} ),
+				blocks.getBlocks( headerGroup.clientId ).length,
+				headerGroup.clientId,
+				false
+			);
+		}, { id: media.id, url: media.source_url } );
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · parts/headed.html' )
+		).toBeVisible();
+
+		const file = await site.themeFile( 'parts/headed.html' );
+		expect( file ).toContain( '<p>Tagline stays here</p>' );
+		expect( file ).toContain( '<!-- wp:site-title /-->' );
+		expect( file ).toContain(
+			'<!-- wp:pattern {"slug":"simple-theme/template-media-headed-image"} /-->'
+		);
+		expect( file ).not.toContain( 'simple-theme/hero' );
+		const made = ( await site.themeFiles() ).filter( ( path ) =>
+			path.startsWith( 'patterns/template-media-' )
+		);
+		expect( made ).toEqual( [ 'patterns/template-media-headed-image.php' ] );
+		expect(
+			await site.themeFile( 'patterns/template-media-headed-image.php' )
+		).not.toContain( 'Tagline' );
+		await expect(
+			notice( page, /The file no longer references simple-theme\/hero/ )
+		).toBeVisible();
+		await expect( notice( page, /placed from the pattern/ ) ).toHaveCount(
+			0
+		);
+	} );
 } );

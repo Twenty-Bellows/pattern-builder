@@ -559,6 +559,90 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	}
 
 	/**
+	 * A pattern that is a group around a picture, placed in a header group with a title and
+	 * a tagline beside it.
+	 *
+	 * @return string The pattern's slug.
+	 */
+	private function header_around_a_hero() {
+		mkdir( $this->theme_dir . '/assets/images', 0777, true );
+		copy( DIR_TESTDATA . '/images/canola.jpg', $this->theme_dir . '/assets/images/hero.jpg' );
+		$url     = get_theme_file_uri( 'assets/images/hero.jpg' );
+		$content = "<!-- wp:group -->\n<div class=\"wp-block-group\"><!-- wp:image -->\n<figure class=\"wp-block-image\"><img src=\"$url\" alt=\"\"/></figure>\n<!-- /wp:image --></div>\n<!-- /wp:group -->";
+		$slug    = $this->hidden_pattern( 'hero', 'Hero', $content, str_replace( $url, "<?php echo esc_url( get_theme_file_uri( 'assets/images/hero.jpg' ) ); ?>", $content ) );
+		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:group {\"tagName\":\"header\"} -->\n<header class=\"wp-block-group\"><!-- wp:site-title /-->\n\n<!-- wp:paragraph -->\n<p>Tagline stays</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:pattern {\"slug\":\"$slug\"} /--></header>\n<!-- /wp:group -->\n" );
+
+		return $slug;
+	}
+
+	/**
+	 * On WordPress 6.8 nothing marks a copy. Here the copy's picture was changed and another
+	 * picture placed in the header group beside it: the copy is the inner group, and the
+	 * header group around it stays in the part, each picture a pattern of its own.
+	 */
+	public function test_a_group_around_a_copy_is_not_taken_for_the_copy() {
+		$slug  = $this->header_around_a_hero();
+		$logo  = $this->upload();
+		$other = $this->upload( 'test-image.png' );
+		$saved = "<!-- wp:group {\"tagName\":\"header\"} -->\n<header class=\"wp-block-group\"><!-- wp:site-title /-->\n\n<!-- wp:paragraph -->\n<p>Tagline stays</p>\n<!-- /wp:paragraph -->\n\n" . $this->image( $logo ) . "\n\n<!-- wp:group -->\n<div class=\"wp-block-group\">" . $this->image( $other ) . "</div>\n<!-- /wp:group --></header>\n<!-- /wp:group -->";
+
+		$response = $this->save( $saved );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame(
+			"<!-- wp:group {\"tagName\":\"header\"} -->\n<header class=\"wp-block-group\"><!-- wp:site-title /-->\n\n<!-- wp:paragraph -->\n<p>Tagline stays</p>\n<!-- /wp:paragraph -->\n\n" . '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-header-image"} /-->' . "\n\n" . '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-header-hero"} /-->' . "</header>\n<!-- /wp:group -->\n",
+			$this->file( 'parts/header.html' )
+		);
+		$copy = $this->file( 'patterns/template-media-header-hero.php' );
+		$this->assertStringContainsString( basename( wp_get_attachment_url( $other ) ), $copy );
+		$this->assertStringNotContainsString( 'Tagline', $copy );
+		$this->assertStringNotContainsString( 'site-title', $copy );
+		// One message for each thing that happened, and none that says otherwise.
+		$said = $this->said( $response );
+		$this->assertSame( 1, substr_count( $said, 'The blocks placed from the pattern ' . $slug . ' are not that pattern' ) );
+		$this->assertStringNotContainsString( 'no longer references', $said );
+		$this->assertSame( 1, substr_count( $said, 'moved into the theme as the pattern “Header image”' ) );
+	}
+
+	/**
+	 * The copy was taken out and a picture placed in the header group instead. The header
+	 * group was in the file, and holds what the pattern never held: it stays in the part,
+	 * and the picture alone becomes a pattern.
+	 */
+	public function test_a_picture_placed_where_a_pattern_was_removed_does_not_take_its_group_along() {
+		$slug  = $this->header_around_a_hero();
+		$saved = "<!-- wp:group {\"tagName\":\"header\"} -->\n<header class=\"wp-block-group\"><!-- wp:site-title /-->\n\n<!-- wp:paragraph -->\n<p>Tagline stays</p>\n<!-- /wp:paragraph -->\n\n" . $this->image( $this->upload() ) . "</header>\n<!-- /wp:group -->";
+
+		$response = $this->save( $saved );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertStringContainsString( 'Tagline stays', $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-header-image"} /-->', $this->file( 'parts/header.html' ) );
+		$this->assertSame( array( 'hero.php', 'template-media-header-image.php' ), $this->patterns() );
+		$said = $this->said( $response );
+		$this->assertStringContainsString( 'The file no longer references ' . $slug, $said );
+		$this->assertStringNotContainsString( 'placed from the pattern', $said );
+	}
+
+	/**
+	 * The header group held nothing but the pattern, so by its shape alone it could be the
+	 * pattern's group. It is the block the file had around the reference, and stays so.
+	 */
+	public function test_the_block_the_file_had_around_a_removed_pattern_stays_in_the_part() {
+		$slug = $this->header_around_a_hero();
+		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:group {\"tagName\":\"header\"} -->\n<header class=\"wp-block-group\"><!-- wp:pattern {\"slug\":\"$slug\"} /--></header>\n<!-- /wp:group -->\n" );
+
+		$response = $this->save( "<!-- wp:group {\"tagName\":\"header\"} -->\n<header class=\"wp-block-group\">" . $this->image( $this->upload() ) . "</header>\n<!-- /wp:group -->" );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame(
+			"<!-- wp:group {\"tagName\":\"header\"} -->\n<header class=\"wp-block-group\">" . '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-header-image"} /-->' . "</header>\n<!-- /wp:group -->\n",
+			$this->file( 'parts/header.html' )
+		);
+		$this->assertSame( array( 'hero.php', 'template-media-header-image.php' ), $this->patterns() );
+	}
+
+	/**
 	 * A pattern of several blocks and no picture, edited: blocks, and the reference said gone.
 	 */
 	public function test_a_several_block_pattern_edited_is_written_as_blocks() {
