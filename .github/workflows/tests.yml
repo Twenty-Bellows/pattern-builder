@@ -1,0 +1,113 @@
+name: Tests
+
+# Every pull request, whatever branch it targets, and the default branch itself.
+on:
+    pull_request:
+    push:
+        branches:
+            - main
+
+concurrency:
+    group: tests-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+
+jobs:
+    # What the pre-push hook runs, and the JavaScript unit tests.
+    checks:
+        name: Lint, docs and unit tests
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: '20'
+                  cache: 'npm'
+
+            - uses: shivammathur/setup-php@v2
+              with:
+                  php-version: '8.3'
+                  tools: composer:v2
+                  coverage: none
+
+            - run: npm ci
+            - run: composer install --no-interaction --no-progress
+
+            - run: npm run lint:js
+            - run: npm run lint:css
+            - run: npm run check:docs
+            - run: vendor/bin/phpcs -q
+            - run: npm run test:unit
+
+    # The PHP suite, on the SQLite site that needs no database service.
+    php:
+        name: PHP tests (WordPress 7.2)
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: '20'
+                  cache: 'npm'
+
+            - uses: shivammathur/setup-php@v2
+              with:
+                  php-version: '8.3'
+                  tools: composer:v2
+                  coverage: none
+
+            - run: npm ci
+            - run: composer install --no-interaction --no-progress
+            - run: npm run build
+
+            - name: Build the site
+              run: bin/sqlite-site.sh 7.2 8720 "$RUNNER_TEMP/site"
+
+            - name: Run the PHP suite
+              run: '"$RUNNER_TEMP/site/run-phpunit.sh"'
+
+    # The browser tests, once on each WordPress in tests/e2e/wp-env/.
+    browser:
+        name: Browser tests (WordPress ${{ matrix.wp }})
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        strategy:
+            fail-fast: false
+            matrix:
+                wp: [ '7.2', '6.8' ]
+        steps:
+            - uses: actions/checkout@v4
+
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: '20'
+                  cache: 'npm'
+
+            - run: npm ci
+            - run: npm run build
+
+            - name: Install Chromium
+              run: npx playwright install --with-deps chromium
+
+            - name: Start WordPress ${{ matrix.wp }}
+              run: |
+                  npx wp-env start --config "tests/e2e/wp-env/${{ matrix.wp }}.json"
+                  echo "WP_BASE_URL=http://localhost:$(node -p "require('./tests/e2e/wp-env/${{ matrix.wp }}.json').port")" >> "$GITHUB_ENV"
+
+            - name: Run the browser tests
+              run: npm run test:e2e
+
+            - name: Keep the report and traces
+              if: ${{ failure() }}
+              uses: actions/upload-artifact@v4
+              with:
+                  name: browser-tests-wordpress-${{ matrix.wp }}
+                  path: |
+                      artifacts/playwright-report
+                      artifacts/test-results
+                  retention-days: 14
+                  if-no-files-found: ignore
