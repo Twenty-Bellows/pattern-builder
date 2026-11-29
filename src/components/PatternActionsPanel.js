@@ -1,5 +1,5 @@
 import apiFetch from '@wordpress/api-fetch';
-import { __, sprintf } from '@wordpress/i18n';
+import { __ } from '@wordpress/i18n';
 import { useState } from '@wordpress/element';
 import {
 	Button,
@@ -16,6 +16,12 @@ import {
 	downloadPatternJson,
 	downloadPatternMarkup,
 } from '../utils/patternExport';
+import {
+	hasInstances,
+	instancesFromError,
+	instancesPath,
+} from '../utils/patternDeletion';
+import { PatternDeleteDialog } from './PatternDeleteDialog';
 
 /**
  * Whole-pattern actions: duplicate, delete, and the two exports.
@@ -27,6 +33,8 @@ import {
  */
 export const PatternActionsPanel = ( { patternPost, postType, onChanged } ) => {
 	const [ busy, setBusy ] = useState( '' );
+	// Where the pattern is used, while the dialog asking about it is open.
+	const [ instances, setInstances ] = useState( null );
 	const { createSuccessNotice, createErrorNotice } =
 		useDispatch( noticesStore );
 	const { deleteEntityRecord } = useDispatch( coreStore );
@@ -59,42 +67,14 @@ export const PatternActionsPanel = ( { patternPost, postType, onChanged } ) => {
 
 	const duplicate = () => {
 		setBusy( 'duplicate' );
-		const copyTitle = sprintf(
-			/* translators: %s: pattern title. */
-			__( '%s (copy)', 'pattern-builder' ),
-			title
-		);
 
-		const request = isThemePattern
-			? {
-					path: '/pattern-builder/v1/patterns',
-					method: 'POST',
-					data: {
-						title: copyTitle,
-						content,
-						description: patternPost.description || '',
-						categories: patternPost.categories || [],
-						keywords: patternPost.keywords || [],
-						synced: !! patternPost.synced,
-					},
-			  }
-			: {
-					path: '/wp/v2/blocks',
-					method: 'POST',
-					data: {
-						title: copyTitle,
-						content,
-						status: 'publish',
-						meta: patternPost.meta?.wp_pattern_sync_status
-							? {
-									wp_pattern_sync_status:
-										patternPost.meta.wp_pattern_sync_status,
-							  }
-							: undefined,
-					},
-			  };
-
-		apiFetch( request )
+		// The server makes the copy, from the pattern as it was last saved: a theme
+		// pattern into a theme pattern, with every header its file carries.
+		apiFetch( {
+			path: '/pattern-builder/v1/patterns',
+			method: 'POST',
+			data: { duplicateOf: String( patternPost.id ) },
+		} )
 			.then( ( created ) => {
 				setBusy( '' );
 				createSuccessNotice(
@@ -107,7 +87,7 @@ export const PatternActionsPanel = ( { patternPost, postType, onChanged } ) => {
 				navigateToPattern( {
 					id: created.id,
 					name: created.name,
-					source: isThemePattern ? 'theme' : 'user',
+					source: created.source,
 				} );
 			} )
 			.catch( ( error ) =>
@@ -121,28 +101,18 @@ export const PatternActionsPanel = ( { patternPost, postType, onChanged } ) => {
 			);
 	};
 
-	const remove = () => {
-		const message = __(
-			'Delete this pattern? This cannot be undone.',
-			'pattern-builder'
-		);
-		// eslint-disable-next-line no-alert
-		const confirmed = window.confirm( message );
-
-		if ( ! confirmed ) {
-			return;
-		}
-
+	const remove = ( confirmed ) => {
 		setBusy( 'delete' );
 		deleteEntityRecord(
 			'postType',
 			postType,
 			patternPost.id,
-			{ force: true },
+			{ force: true, confirmed },
 			{ throwOnError: true }
 		)
 			.then( () => {
 				setBusy( '' );
+				setInstances( null );
 				createSuccessNotice(
 					__( 'Pattern deleted.', 'pattern-builder' ),
 					{ type: 'snackbar' }
@@ -156,6 +126,36 @@ export const PatternActionsPanel = ( { patternPost, postType, onChanged } ) => {
 				if ( onChanged ) {
 					onChanged();
 				}
+			} )
+			.catch( ( error ) => {
+				const found = instancesFromError( error );
+				if ( found ) {
+					setBusy( '' );
+					setInstances( found );
+					return;
+				}
+
+				setInstances( null );
+				fail(
+					error,
+					__( 'The pattern could not be deleted.', 'pattern-builder' )
+				);
+			} );
+	};
+
+	// Asks the server where the pattern is used. One nothing uses is deleted straight
+	// away; anything else is shown first.
+	const startRemoving = () => {
+		setBusy( 'delete' );
+		apiFetch( { path: instancesPath( postType, patternPost.id ) } )
+			.then( ( found ) => {
+				if ( hasInstances( found ) ) {
+					setBusy( '' );
+					setInstances( found );
+					return;
+				}
+
+				remove( false );
 			} )
 			.catch( ( error ) =>
 				fail(
@@ -200,10 +200,18 @@ export const PatternActionsPanel = ( { patternPost, postType, onChanged } ) => {
 				isDestructive
 				isBusy={ busy === 'delete' }
 				disabled={ !! busy }
-				onClick={ remove }
+				onClick={ startRemoving }
 			>
 				{ __( 'Delete', 'pattern-builder' ) }
 			</Button>
+			{ instances && (
+				<PatternDeleteDialog
+					instances={ instances }
+					isBusy={ busy === 'delete' }
+					onConfirm={ () => remove( true ) }
+					onCancel={ () => setInstances( null ) }
+				/>
+			) }
 		</VStack>
 	);
 };

@@ -183,6 +183,83 @@ class Pattern_Builder_References {
 	}
 
 	/**
+	 * How many posts an answer names before it only counts the rest.
+	 */
+	const NAMED_POSTS = 10;
+
+	/**
+	 * How many places there are.
+	 *
+	 * @param array $places What places() answered.
+	 * @return int
+	 */
+	public static function count_of( array $places ) {
+		return count( $places['files'] ) + count( $places['plugins'] ) + count( $places['posts'] );
+	}
+
+	/**
+	 * A pattern's instances as they leave the server: where it is placed, with no paths and
+	 * with only the first posts named. A post the current user may not read is counted and
+	 * not named.
+	 *
+	 * @param array $places What places() answered.
+	 * @return array {
+	 *     files:     array[] Theme files that place it: kind, file.
+	 *     plugins:   array[] Patterns a plugin registered that place it: name, title.
+	 *     posts:     array[] The first rows that place it: id, title, postType, status.
+	 *     postTotal: int     How many rows in all, named or not.
+	 * }
+	 */
+	public static function instances( array $places ) {
+		$named = array();
+
+		foreach ( $places['posts'] as $post ) {
+			if ( count( $named ) >= self::NAMED_POSTS ) {
+				break;
+			}
+			if ( current_user_can( 'read_post', $post['id'] ) ) {
+				$named[] = $post;
+			}
+		}
+
+		return array(
+			'files'     => self::without_paths( $places['files'] ),
+			'plugins'   => $places['plugins'],
+			'posts'     => $named,
+			'postTotal' => count( $places['posts'] ),
+		);
+	}
+
+	/**
+	 * The refusal for deleting a pattern that is placed somewhere, when the caller has not
+	 * said it knows.
+	 *
+	 * @param array $places What places() answered.
+	 * @return WP_Error
+	 */
+	public static function in_use_error( array $places ) {
+		$count = self::count_of( $places );
+
+		return new WP_Error(
+			'pattern_builder_pattern_in_use',
+			sprintf(
+				/* translators: %d: how many places use the pattern. */
+				_n(
+					'This pattern is used in %d place, which will show nothing once it is deleted. Confirm to delete it anyway.',
+					'This pattern is used in %d places, which will show nothing once it is deleted. Confirm to delete it anyway.',
+					$count,
+					'pattern-builder'
+				),
+				$count
+			),
+			array(
+				'status'    => 409,
+				'instances' => self::instances( $places ),
+			)
+		);
+	}
+
+	/**
 	 * Places as they leave the server: without the absolute path a file was found at.
 	 *
 	 * @param array[] $places Files, or blockers.

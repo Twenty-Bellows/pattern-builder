@@ -17,7 +17,7 @@ function describeThemePlace( place ) {
  * @param {Object} post `{ id, title, postType, status }`.
  * @return {string} What to show.
  */
-function describePost( post ) {
+export function describePost( post ) {
 	return sprintf(
 		/* translators: 1: a post's title, 2: its post type, e.g. page. */
 		__( '%1$s (%2$s)', 'pattern-builder' ),
