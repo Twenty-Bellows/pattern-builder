@@ -474,13 +474,23 @@ async function withEvidence( options ) {
 							slugs,
 							patterns,
 							parse,
-							serialize
+							serialize,
+							patternsWritten
 						),
 				  }
 				: {} ),
 		},
 	};
 }
+
+/**
+ * The patterns a save to the theme wrote while this page was open. The editor was given
+ * each as it was when the page loaded and does not read them again, so it no longer bears
+ * witness to them.
+ *
+ * @type {Set<string>}
+ */
+const patternsWritten = new Set();
 
 /**
  * The templates whose next save the person chose to send over a file that changed, by
@@ -730,6 +740,9 @@ export function installSaveToThemeMonitor() {
 
 				const save = themeSaveOf( body );
 				if ( save ) {
+					save.patterns.forEach( ( name ) =>
+						patternsWritten.add( name )
+					);
 					unannounced.push( save );
 
 					// WordPress says a new template was created, in a snackbar with no name

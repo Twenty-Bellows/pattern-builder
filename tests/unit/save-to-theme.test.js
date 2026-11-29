@@ -131,9 +131,14 @@ describe( 'themeSaveOf', () => {
 				pattern_builder_theme_save: {
 					path: 'parts/header.html',
 					notes: [ 'A note.' ],
+					patterns: [ 'acme/template-media-header-image' ],
 				},
 			} )
-		).toEqual( { path: 'parts/header.html', notes: [ 'A note.' ] } );
+		).toEqual( {
+			path: 'parts/header.html',
+			notes: [ 'A note.' ],
+			patterns: [ 'acme/template-media-header-image' ],
+		} );
 	} );
 
 	it( 'is null for a response that says nothing of the theme', () => {
@@ -144,12 +149,12 @@ describe( 'themeSaveOf', () => {
 		).toBeNull();
 	} );
 
-	it( 'gives a save without notes an empty list', () => {
+	it( 'gives a save without notes or patterns empty lists', () => {
 		expect(
 			themeSaveOf( {
 				pattern_builder_theme_save: { path: 'templates/index.html' },
 			} )
-		).toEqual( { path: 'templates/index.html', notes: [] } );
+		).toEqual( { path: 'templates/index.html', notes: [], patterns: [] } );
 	} );
 } );
 
@@ -450,6 +455,18 @@ describe( 'witnessesOf', () => {
 		expect(
 			witnessesOf( [ 'a/one' ], undefined, parse, serialize )
 		).toEqual( {} );
+	} );
+
+	it( 'leaves out a pattern a save wrote since the editor was given it', () => {
+		expect(
+			witnessesOf(
+				[ 'a/one', 'a/two' ],
+				patterns,
+				parse,
+				serialize,
+				new Set( [ 'a/one' ] )
+			)
+		).toEqual( { 'a/two': 'editor(TWO)' } );
 	} );
 } );
 

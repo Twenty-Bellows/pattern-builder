@@ -86,8 +86,9 @@ export function customizedMessage( postType ) {
  * What a response says about where its save went.
  *
  * @param {*} response The parsed body of a REST response.
- * @return {?{path: string, notes: string[]}} The file written and what a person should
- *                                            know about it, or null for any other response.
+ * @return {?{path: string, notes: string[], patterns: string[]}} The file written, what a
+ *     person should know about it and the patterns written with it, or null for any other
+ *     response.
  */
 export function themeSaveOf( response ) {
 	const save = response?.[ THEME_SAVE_FIELD ];
@@ -99,6 +100,7 @@ export function themeSaveOf( response ) {
 	return {
 		path: save.path,
 		notes: Array.isArray( save.notes ) ? save.notes : [],
+		patterns: Array.isArray( save.patterns ) ? save.patterns : [],
 	};
 }
 
@@ -312,17 +314,29 @@ export function candidatePatterns( record, content = '' ) {
  * editor can say what that comes to, so it says, and the server compares the saved blocks
  * with this instead of guessing at what the editor did.
  *
- * @param {string[]} slugs     The patterns to bear witness to.
- * @param {Object[]} patterns  The patterns the editor was given, each with a `name` and
- *                             its `content`.
- * @param {Function} parse     The editor's parser.
- * @param {Function} serialize The editor's serializer.
+ * @param {string[]}    slugs     The patterns to bear witness to.
+ * @param {Object[]}    patterns  The patterns the editor was given, each with a `name` and
+ *                                its `content`.
+ * @param {Function}    parse     The editor's parser.
+ * @param {Function}    serialize The editor's serializer.
+ * @param {Set<string>} written   The patterns a save wrote since the editor was given
+ *                                them, which it no longer has as they are.
  * @return {Object<string, string>} Markup by pattern slug, for the patterns that were found.
  */
-export function witnessesOf( slugs, patterns, parse, serialize ) {
+export function witnessesOf(
+	slugs,
+	patterns,
+	parse,
+	serialize,
+	written = new Set()
+) {
 	const witnesses = {};
 
 	for ( const slug of slugs ) {
+		if ( written.has( slug ) ) {
+			continue;
+		}
+
 		const pattern = ( patterns ?? [] ).find(
 			( candidate ) => candidate?.name === slug
 		);
