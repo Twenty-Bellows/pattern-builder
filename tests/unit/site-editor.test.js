@@ -14,6 +14,11 @@ import { getSettings, resetSettings } from '../../src/site-editor/settings';
 import actions from '../../src/site-editor/pattern-actions';
 import { getEditUrl } from '../../src/site-editor/edit-url';
 
+// The actions module reaches the data stores and the dialogs; neither is under test here.
+jest.mock( '@wordpress/core-data', () => ( { store: 'core' } ) );
+jest.mock( '../../src/utils/patternConversion', () => ( {} ) );
+jest.mock( '../../src/site-editor/dialogs', () => ( {} ) );
+
 const themeRow = {
 	type: 'pattern',
 	name: 'acme/hero',

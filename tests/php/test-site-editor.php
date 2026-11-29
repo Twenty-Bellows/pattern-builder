@@ -217,17 +217,28 @@ class Test_Site_Editor extends Pattern_Test_Case {
 	}
 
 	/**
-	 * Edit is registered on the entity the Patterns list reads, beside core's actions, as a
-	 * primary action — which is what puts it first in a row's menu — and points at the module
-	 * that gives it a callback.
+	 * The plugin's actions lead the list in the order a menu shows them, three of them
+	 * primary — which is what puts each first on its own kind of row — and all point at
+	 * the module that gives them a callback.
 	 */
-	public function test_registers_edit_as_a_primary_action() {
+	public function test_registers_its_actions_ahead_of_cores() {
 		$this->require_entity_apis();
 		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::ACTIONS_MODULE ] );
 
-		$actions = array_column( wp_get_registered_entity_actions( 'postType', 'wp_block' ), null, 'id' );
+		$actions = wp_get_registered_entity_actions( 'postType', 'wp_block' );
+		$ours    = array(
+			'pattern-builder-move-to-theme',
+			'pattern-builder-copy-to-theme',
+			'pattern-builder-edit',
+			'pattern-builder-rename',
+			'pattern-builder-duplicate',
+			'pattern-builder-move-to-site',
+			'pattern-builder-delete',
+		);
 
-		$this->assertArrayHasKey( 'duplicate-pattern', $actions, 'Core’s actions are still there.' );
+		$this->assertSame( $ours, array_slice( array_column( $actions, 'id' ), 0, count( $ours ) ) );
+
+		$by_id = array_column( $actions, null, 'id' );
 		$this->assertSame(
 			array(
 				'id'        => 'pattern-builder-edit',
@@ -235,12 +246,107 @@ class Test_Site_Editor extends Pattern_Test_Case {
 				'isPrimary' => true,
 				'origin'    => array( 'registeredBy' => 'pattern-builder' ),
 			),
-			$actions['pattern-builder-edit']
+			$by_id['pattern-builder-edit']
 		);
+		$this->assertTrue( $by_id['pattern-builder-move-to-theme']['isPrimary'] );
+		$this->assertTrue( $by_id['pattern-builder-copy-to-theme']['isPrimary'] );
+		$this->assertArrayNotHasKey( 'isPrimary', $by_id['pattern-builder-delete'] );
+		$this->assertSame( 'Rename', $by_id['pattern-builder-rename']['modalHeader'] );
+		$this->assertSame( 'Duplicate pattern', $by_id['pattern-builder-duplicate']['modalHeader'] );
 
 		$modules = array_column( wp_get_registered_entity_action_modules( 'postType', 'wp_block' ), 'actions', 'id' );
 
-		$this->assertSame( array( 'pattern-builder-edit' ), $modules[ Pattern_Builder_Site_Editor::ACTIONS_MODULE ] );
+		$this->assertSame( $ours, $modules[ Pattern_Builder_Site_Editor::ACTIONS_MODULE ] );
+	}
+
+	/**
+	 * Core's actions are put back after the plugin's exactly as they were: the same ones, in
+	 * core's order, under core's name and with core's modules — but for Duplicate, whose
+	 * module is the one that keeps it off theme and plugin rows.
+	 */
+	public function test_puts_cores_actions_back_as_they_were() {
+		$this->require_entity_apis();
+		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::CORE_ACTIONS_MODULE ] );
+
+		$actions = array_values(
+			array_filter(
+				wp_get_registered_entity_actions( 'postType', 'wp_block' ),
+				static function ( $action ) {
+					return 'core' === $action['origin']['registeredBy'];
+				}
+			)
+		);
+		$ids     = array_column( $actions, 'id' );
+
+		// The order register_core_entity_actions() registers them in.
+		$core_order = array( 'view-post', 'view-post-revisions', 'duplicate-post', 'duplicate-template-part', 'duplicate-pattern', 'rename-post', 'order-pages', 'export-pattern', 'restore', 'reset-post', 'delete-post', 'move-to-trash', 'permanently-delete', 'set-as-homepage', 'set-as-posts-page' );
+		$this->assertSame( array_values( array_intersect( $core_order, $ids ) ), $ids );
+		foreach ( array( 'duplicate-pattern', 'rename-post', 'export-pattern', 'delete-post' ) as $id ) {
+			$this->assertContains( $id, $ids );
+		}
+
+		$by_id = array_column( $actions, null, 'id' );
+		$this->assertSame( 'Duplicate pattern', $by_id['duplicate-pattern']['modalHeader'] );
+		$this->assertTrue( $by_id['delete-post']['isPrimary'] );
+		$this->assertTrue( $by_id['delete-post']['supportsBulk'] );
+
+		$module_of = array();
+		foreach ( wp_get_registered_entity_action_modules( 'postType', 'wp_block' ) as $module ) {
+			$module_of += array_fill_keys( $module['actions'], $module['id'] );
+		}
+
+		$this->assertSame( Pattern_Builder_Site_Editor::CORE_ACTIONS_MODULE, $module_of['duplicate-pattern'] );
+		$this->assertSame( '@wordpress/core-actions/wp_block', $module_of['export-pattern'] );
+		$this->assertSame( '@wordpress/core-actions/post_type_supports', $module_of['rename-post'] );
+		$this->assertSame( '@wordpress/core-actions/post_type_supports', $module_of['delete-post'] );
+	}
+
+	/**
+	 * The actions of template parts, which share the screen, are not touched.
+	 */
+	public function test_leaves_template_part_actions_alone() {
+		$this->require_entity_apis();
+
+		foreach ( wp_get_registered_entity_actions( 'postType', 'wp_template_part' ) as $action ) {
+			$this->assertSame( 'core', $action['origin']['registeredBy'], $action['id'] );
+		}
+		foreach ( array_column( wp_get_registered_entity_action_modules( 'postType', 'wp_template_part' ), 'id' ) as $module ) {
+			$this->assertStringStartsWith( '@wordpress/', $module );
+		}
+	}
+
+	/**
+	 * Saving to a collection is offered to someone connected to the cloud and to nobody else:
+	 * the plugin works disconnected, and then there is nowhere to save to.
+	 */
+	public function test_offers_save_to_my_collection_only_when_connected() {
+		$ids = static function () {
+			return array_column( Pattern_Builder_Site_Editor::action_definitions(), 'id' );
+		};
+
+		$this->assertNotContains( 'pattern-builder-save-to-collection', $ids() );
+
+		update_user_meta( get_current_user_id(), \TwentyBellows\PatternBuilder\Pattern_Builder_Cloud::META_TOKEN, 'a-token' );
+
+		$this->assertTrue( \TwentyBellows\PatternBuilder\Pattern_Builder_Cloud::is_connected() );
+		$this->assertSame(
+			array( 'pattern-builder-move-to-site', 'pattern-builder-save-to-collection', 'pattern-builder-delete' ),
+			array_slice( $ids(), -3 ),
+			'Between Move to site and Delete, which stays last.'
+		);
+	}
+
+	/**
+	 * The module that narrows core's Duplicate holds nothing but core's own module and the
+	 * reading of a row, so the only thing it can fail for is core's module.
+	 */
+	public function test_the_core_actions_module_depends_only_on_cores() {
+		$this->require_entity_apis();
+		$asset = $this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::CORE_ACTIONS_MODULE ] );
+
+		$this->assertSame( array(), $asset['dependencies'] );
+		$this->assertSame( array( '@wordpress/core-actions/wp_block' ), array_column( $asset['module_dependencies'], 'id' ) );
+		$this->assertIsArray( wp_script_modules()->get_registered( '@wordpress/core-actions/wp_block' ) );
 	}
 
 	/**

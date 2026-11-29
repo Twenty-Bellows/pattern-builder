@@ -1,0 +1,358 @@
+/**
+ * What the actions of the Site Editor's Patterns list ask of the server: the
+ * request each one makes, what it tells the person, and that the list is read
+ * again afterwards.
+ */
+
+import apiFetch from '@wordpress/api-fetch';
+import { dispatch } from '@wordpress/data';
+
+import {
+	copyPatternToTheme,
+	countTokens,
+	deletePattern,
+	duplicatePattern,
+	duplicateTitle,
+	getConversionPreview,
+	getInstances,
+	getThemeTokens,
+	movePatternToSite,
+	movePatternToTheme,
+	notifyError,
+	previewNeedsAsking,
+	renamePattern,
+} from '../../src/site-editor/operations';
+import { syncEditorAfterConversion } from '../../src/utils/patternConversion';
+
+jest.mock( '@wordpress/api-fetch', () => jest.fn() );
+jest.mock( '@wordpress/data', () => ( { dispatch: jest.fn() } ) );
+jest.mock( '@wordpress/core-data', () => ( { store: 'core' } ) );
+jest.mock( '@wordpress/notices', () => ( { store: 'core/notices' } ) );
+jest.mock( '../../src/utils/patternConversion', () => ( {
+	addressOf: ( pattern ) =>
+		pattern.source === 'theme'
+			? { type: 'slug', value: pattern.name }
+			: { type: 'ref', value: Number( pattern.id ) },
+	syncEditorAfterConversion: jest.fn(),
+} ) );
+
+const notices = {
+	createSuccessNotice: jest.fn(),
+	createErrorNotice: jest.fn(),
+};
+const core = { invalidateResolutionForStoreSelector: jest.fn() };
+const theme = {
+	id: 'acme/hero',
+	name: 'acme/hero',
+	title: 'Hero',
+	source: 'theme',
+};
+
+beforeEach( () => {
+	jest.clearAllMocks();
+	dispatch.mockImplementation( ( store ) =>
+		store === 'core' ? core : notices
+	);
+} );
+
+const expectListRefreshed = () => {
+	expect( core.invalidateResolutionForStoreSelector ).toHaveBeenCalledWith(
+		'getBlockPatterns'
+	);
+	expect( core.invalidateResolutionForStoreSelector ).toHaveBeenCalledWith(
+		'getEntityRecords'
+	);
+};
+
+describe( 'renamePattern', () => {
+	it( 'sends the title and nothing else, in WordPress’s words', async () => {
+		apiFetch.mockResolvedValue( {} );
+
+		await renamePattern( theme, 'Bigger hero' );
+
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/pattern-builder/v1/patterns/acme/hero',
+			method: 'PUT',
+			data: { title: 'Bigger hero' },
+		} );
+		expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
+			'Name updated',
+			{ type: 'snackbar' }
+		);
+		expectListRefreshed();
+	} );
+
+	it( 'leaves a refusal to whoever asked', async () => {
+		apiFetch.mockRejectedValue( { message: 'This file is a program.' } );
+
+		await expect( renamePattern( theme, 'x' ) ).rejects.toEqual( {
+			message: 'This file is a program.',
+		} );
+		expect( notices.createSuccessNotice ).not.toHaveBeenCalled();
+	} );
+} );
+
+describe( 'duplicatePattern', () => {
+	it( 'starts from the title WordPress gives a duplicate', () => {
+		expect( duplicateTitle( 'Hero' ) ).toBe( 'Hero (Copy)' );
+	} );
+
+	it( 'asks the server for a duplicate of the theme pattern', async () => {
+		apiFetch.mockResolvedValue( { id: 'acme/hero-copy' } );
+
+		await duplicatePattern( theme, 'Hero (Copy)' );
+
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/pattern-builder/v1/patterns',
+			method: 'POST',
+			data: { duplicateOf: 'acme/hero', title: 'Hero (Copy)' },
+		} );
+		expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
+			'"Hero (Copy)" duplicated.',
+			{ type: 'snackbar' }
+		);
+		expectListRefreshed();
+	} );
+} );
+
+describe( 'deletePattern', () => {
+	it( 'asks where the pattern is used first', () => {
+		getInstances( theme );
+
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/pattern-builder/v1/instances?type=theme&id=acme%2Fhero',
+		} );
+	} );
+
+	it( 'deletes one nothing uses without saying it was confirmed', async () => {
+		apiFetch.mockResolvedValue( {} );
+
+		await deletePattern( theme, false );
+
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/pattern-builder/v1/patterns/acme/hero?force=true',
+			method: 'DELETE',
+		} );
+		expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
+			'"Hero" deleted.',
+			{ type: 'snackbar' }
+		);
+		expectListRefreshed();
+	} );
+
+	it( 'says so when the person was shown where it is used', async () => {
+		apiFetch.mockResolvedValue( {} );
+
+		await deletePattern( theme, true );
+
+		expect( apiFetch.mock.calls[ 0 ][ 0 ].path ).toBe(
+			'/pattern-builder/v1/patterns/acme/hero?force=true&confirmed=true'
+		);
+	} );
+} );
+
+describe( 'moving between the theme and the site', () => {
+	it( 'asks what a move would touch', () => {
+		getConversionPreview( 'user', 12 );
+
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/pattern-builder/v1/conversion?type=user&id=12',
+		} );
+	} );
+
+	it( 'has something to ask only when the pattern is in use or cannot move', () => {
+		const nothing = { blockers: [], files: [], posts: [], postTotal: 0 };
+
+		expect( previewNeedsAsking( nothing ) ).toBe( false );
+		expect( previewNeedsAsking( { ...nothing, postTotal: 3 } ) ).toBe(
+			true
+		);
+		expect(
+			previewNeedsAsking( { ...nothing, files: [ { file: 'a' } ] } )
+		).toBe( true );
+		expect(
+			previewNeedsAsking( { ...nothing, blockers: [ { file: 'a' } ] } )
+		).toBe( true );
+	} );
+
+	it( 'moves a theme pattern to the site and brings the editor up to date', async () => {
+		const converted = { id: 40, source: 'user', synced: true };
+		apiFetch.mockResolvedValue( converted );
+
+		await movePatternToSite( theme );
+
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/pattern-builder/v1/patterns/acme/hero',
+			method: 'PUT',
+			data: { source: 'user' },
+		} );
+		expect( syncEditorAfterConversion ).toHaveBeenCalledWith(
+			{ type: 'slug', value: 'acme/hero' },
+			{ type: 'ref', value: 40 },
+			[],
+			true
+		);
+		expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
+			'"Hero" moved to the site.',
+			{ type: 'snackbar' }
+		);
+	} );
+
+	it( 'moves a site pattern to the theme, and says how many places followed it', async () => {
+		apiFetch.mockResolvedValue( {
+			id: 'acme/mine',
+			name: 'acme/mine',
+			source: 'theme',
+			repointed: {
+				posts: [ { id: 5, postType: 'page' } ],
+				files: [ 'a' ],
+			},
+		} );
+
+		await movePatternToTheme( { id: 12, title: 'Mine' } );
+
+		expect( apiFetch ).toHaveBeenCalledTimes( 1 );
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/pattern-builder/v1/patterns',
+			method: 'POST',
+			data: { fromWpBlock: 12 },
+		} );
+		expect( syncEditorAfterConversion ).toHaveBeenCalledWith(
+			{ type: 'ref', value: 12 },
+			{ type: 'slug', value: 'acme/mine' },
+			[ { id: 5, postType: 'page' } ],
+			false
+		);
+		expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
+			'"Mine" moved to the theme. 2 places that used it now point at it there.',
+			{ type: 'snackbar' }
+		);
+	} );
+
+	it( 'adds what the theme lacks before the pattern arrives, when asked to', async () => {
+		apiFetch.mockResolvedValue( { id: 'acme/mine', source: 'theme' } );
+
+		await movePatternToTheme(
+			{ id: 12, title: 'Mine' },
+			{ addTokens: true }
+		);
+
+		expect( apiFetch.mock.calls.map( ( [ call ] ) => call ) ).toEqual( [
+			{
+				path: '/pattern-builder/v1/theme-tokens',
+				method: 'POST',
+				data: { type: 'user', id: '12' },
+			},
+			{
+				path: '/pattern-builder/v1/patterns',
+				method: 'POST',
+				data: { fromWpBlock: 12 },
+			},
+		] );
+	} );
+
+	it( 'does not move a pattern whose colors could not be added', async () => {
+		apiFetch.mockRejectedValueOnce( {
+			message: 'The theme is read-only.',
+		} );
+
+		await expect(
+			movePatternToTheme( { id: 12, title: 'Mine' }, { addTokens: true } )
+		).rejects.toEqual( { message: 'The theme is read-only.' } );
+		expect( apiFetch ).toHaveBeenCalledTimes( 1 );
+	} );
+} );
+
+describe( 'copyPatternToTheme', () => {
+	const plugin = { name: 'shop/banner', title: 'Banner' };
+
+	it( 'asks what the theme lacks by the pattern’s registered name', () => {
+		getThemeTokens( 'plugin', 'shop/banner' );
+
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/pattern-builder/v1/theme-tokens?type=plugin&id=shop%2Fbanner',
+		} );
+	} );
+
+	it( 'copies it, and says how many patterns came with it', async () => {
+		apiFetch.mockResolvedValue( {
+			created: true,
+			copied: [ 'a', 'b', 'c' ],
+		} );
+
+		await copyPatternToTheme( plugin );
+
+		expect( apiFetch ).toHaveBeenCalledWith( {
+			path: '/pattern-builder/v1/patterns',
+			method: 'POST',
+			data: { fromPlugin: 'shop/banner' },
+		} );
+		expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
+			'Copied into your theme, with the 2 patterns it uses.',
+			{ type: 'snackbar' }
+		);
+		expectListRefreshed();
+	} );
+
+	it( 'says when the theme already has the copy', async () => {
+		apiFetch.mockResolvedValue( { created: false } );
+
+		await copyPatternToTheme( plugin );
+
+		expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
+			'Already in your theme.',
+			{ type: 'snackbar' }
+		);
+	} );
+
+	it( 'names the patterns the copy places that nothing registers', async () => {
+		apiFetch.mockResolvedValue( {
+			created: true,
+			copied: [ 'a' ],
+			unresolved: [ 'gone/one', 'gone/two' ],
+		} );
+
+		await copyPatternToTheme( plugin );
+
+		expect( notices.createErrorNotice ).toHaveBeenCalledWith(
+			'The copy places patterns nothing on this site registers, so they render as nothing: gone/one, gone/two',
+			{ type: 'snackbar' }
+		);
+	} );
+} );
+
+describe( 'countTokens', () => {
+	const of = ( ...types ) => types.map( ( type ) => ( { type } ) );
+
+	it( 'counts what the theme lacks in words', () => {
+		expect( countTokens( of( 'color' ) ) ).toBe( '1 color' );
+		expect( countTokens( of( 'color', 'color', 'fontSize' ) ) ).toBe(
+			'2 colors and 1 font size'
+		);
+		expect(
+			countTokens(
+				of( 'fontFamily', 'spacing', 'gradient', 'spacing', 'color' )
+			)
+		).toBe( '1 color, 1 gradient, 2 spacing sizes and 1 font family' );
+		expect( countTokens( [] ) ).toBe( '' );
+	} );
+} );
+
+describe( 'notifyError', () => {
+	it( 'uses the server’s message, and the fallback when it gave none worth showing', () => {
+		notifyError(
+			{ message: 'The parent theme owns this file.' },
+			'Failed.'
+		);
+		notifyError( { code: 'unknown_error', message: 'Unknown' }, 'Failed.' );
+		notifyError( undefined, 'Failed.' );
+
+		expect(
+			notices.createErrorNotice.mock.calls.map( ( [ text ] ) => text )
+		).toEqual( [
+			'The parent theme owns this file.',
+			'Failed.',
+			'Failed.',
+		] );
+	} );
+} );
