@@ -1125,6 +1125,16 @@ class Pattern_File_Store {
 			$pattern->id = $pattern->name;
 		}
 
+		// A name ending at its namespace has no file name of its own: the file would be named
+		// after the theme, and a rename to it would delete the pattern it was.
+		if ( '' === sanitize_file_name( basename( '/' . $pattern->name ) ) || '/' === substr( $pattern->name, -1 ) ) {
+			return new WP_Error(
+				'pattern_builder_invalid_name',
+				__( 'A theme pattern needs a slug: the last part of its name, which its file is named after.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
 		// Before the first write, which is a rename's or the import's.
 		$writable = Pattern_Builder_Security::guard_theme_write( $this->write_path( $pattern ) );
 		if ( is_wp_error( $writable ) ) {
@@ -1752,7 +1762,9 @@ class Pattern_File_Store {
 			);
 		}
 
-		$response = Pattern_Builder_Security::safe_file_write( $path, $file_content, array( get_stylesheet_directory() . '/patterns' ) );
+		// Renamed into place: WordPress reads every pattern file on every request, and one
+		// that found half a file would not register the pattern, and would say so in the log.
+		$response = Pattern_Builder_Security::safe_file_replace( $path, $file_content, array( get_stylesheet_directory() . '/patterns' ) );
 
 		if ( is_wp_error( $response ) ) {
 			return $response;

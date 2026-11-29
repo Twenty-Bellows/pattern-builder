@@ -20,6 +20,8 @@
  *                     `siteEditorPatternAction()`, and `snackbar()`.
  * - `browserErrors`   Every console error and uncaught exception the page has
  *                     raised so far, for a test that asserts there were none.
+ *                     It leaves out what recording a trace raises in a tile's
+ *                     frame; see `browser-errors.js`.
  *
  * Every test starts from a reset site without asking: a fresh copy of the
  * fixture theme, an empty database, an empty debug log.
@@ -27,6 +29,7 @@
 const base = require( '@wordpress/e2e-test-utils-playwright' );
 const { Site } = require( './site' );
 const { PatternBuilder } = require( './pattern-builder' );
+const { isTraceSnapshotNoise } = require( './browser-errors' );
 
 const test = base.test.extend( {
 	site: [
@@ -48,7 +51,10 @@ const test = base.test.extend( {
 		const errors = [];
 
 		page.on( 'console', ( message ) => {
-			if ( message.type() === 'error' ) {
+			if (
+				message.type() === 'error' &&
+				! isTraceSnapshotNoise( message.text() )
+			) {
 				errors.push(
 					`${ message.text() } (${ message.location().url })`
 				);
