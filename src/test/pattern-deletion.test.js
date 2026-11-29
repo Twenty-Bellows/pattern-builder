@@ -4,6 +4,7 @@
 
 import {
 	PATTERN_IN_USE,
+	describeFile,
 	fileKey,
 	hasInstances,
 	instancesFromError,
@@ -76,9 +77,24 @@ describe( 'fileKey', () => {
 	it( 'tells apart a file a child theme and its parent both hold', () => {
 		const files = [
 			{ kind: 'template', file: 'templates/index.html' },
-			{ kind: 'template', file: 'templates/index.html' },
+			{
+				kind: 'template',
+				file: 'templates/index.html',
+				theme: 'parent-theme',
+			},
 		];
 
 		expect( new Set( files.map( fileKey ) ).size ).toBe( 2 );
+	} );
+} );
+
+describe( 'describeFile', () => {
+	it( 'names a parent theme’s file under its theme', () => {
+		expect(
+			describeFile( { file: 'templates/index.html', theme: 'parent' } )
+		).toBe( 'parent/templates/index.html' );
+		expect( describeFile( { file: 'templates/index.html' } ) ).toBe(
+			'templates/index.html'
+		);
 	} );
 } );

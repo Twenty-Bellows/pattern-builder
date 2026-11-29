@@ -66,12 +66,36 @@ describe( 'saveFailureMessage', () => {
 		expect( saveFailureMessage( notice, undefined ) ).toBe( '' );
 	} );
 
-	it( 'leaves a lost connection to the editor, which says to try again', () => {
+	it( 'shows another refusal of the request that comes in plain words', () => {
 		expect(
 			saveFailureMessage( notice, {
-				code: 'fetch_error',
-				message: 'You are probably offline.',
+				code: 'rest_forbidden',
+				message: 'Sorry, you are not allowed to do that.',
+				data: { status: 403 },
 			} )
-		).toBe( '' );
+		).toBe( 'Sorry, you are not allowed to do that.' );
+	} );
+
+	it( 'leaves what is not a refusal to the editor and its details', () => {
+		const left = [
+			{ code: 'fetch_error', message: 'You are probably offline.' },
+			{ code: 'offline_error', message: 'Offline.' },
+			{
+				code: 'internal_server_error',
+				message: 'There has been a critical error.',
+				data: { status: 500 },
+			},
+			{ code: 'invalid_json', message: 'Not valid JSON.' },
+			{ code: 'unknown_error', message: 'An unknown error occurred.' },
+			{
+				code: 'rest_forbidden',
+				message: 'See <a href="#">this</a>.',
+				data: { status: 403 },
+			},
+		];
+
+		left.forEach( ( failed ) =>
+			expect( saveFailureMessage( notice, failed ) ).toBe( '' )
+		);
 	} );
 } );

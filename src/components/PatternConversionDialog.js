@@ -73,11 +73,11 @@ export function PatternConversionDialog( {
 				<p>
 					{ toTheme
 						? __(
-								'Pattern Builder changes only the active theme’s files, so these places would be left pointing at a pattern that is gone. Remove the pattern from them first, then convert it.',
+								'Pattern Builder changes only the active theme’s files, so these places would be left pointing at a pattern that is gone. They have to change at their source, in the parent theme or the plugin, before this pattern can be converted.',
 								'pattern-builder'
 						  )
 						: __(
-								'A user pattern lives in this site’s database, and a theme file can’t take a database ID with it to another site. Remove the pattern from these places first, then convert it.',
+								'A user pattern lives in this site’s database, and a theme file can’t take a database ID with it to another site. Remove the pattern from these places first, then convert it. A parent theme’s file or a plugin’s pattern has to change at its source.',
 								'pattern-builder'
 						  ) }
 				</p>

@@ -55,12 +55,22 @@ export function instancesFromError( error ) {
 /**
  * A list key for a theme file that places the pattern. The path alone will not do: it is
  * relative to its theme, and a child theme and its parent can each hold a file at the same
- * one.
+ * one. A parent theme's file says which theme it is in.
  *
- * @param {Object} place `{ kind, file }`.
- * @param {number} index Its position in the answer.
+ * @param {Object} place `{ kind, file }`, with `theme` for a parent theme's file.
  * @return {string} A key no other file in the answer has.
  */
-export function fileKey( place, index ) {
-	return `${ index }:${ place.file }`;
+export function fileKey( place ) {
+	return `${ place.theme ?? '' }:${ place.file }`;
+}
+
+/**
+ * What to call a theme file that places the pattern: its path, under its theme's name when
+ * it is the parent theme's.
+ *
+ * @param {Object} place `{ kind, file }`, with `theme` for a parent theme's file.
+ * @return {string} What to show.
+ */
+export function describeFile( place ) {
+	return place.theme ? `${ place.theme }/${ place.file }` : place.file;
 }

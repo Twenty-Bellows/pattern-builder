@@ -30,6 +30,7 @@ class Pattern_Builder_Migration {
 	 */
 	public function __construct() {
 		add_action( 'admin_init', array( $this, 'maybe_migrate' ) );
+		add_action( 'admin_init', array( $this, 'maybe_dismiss_left_files' ) );
 		add_action( 'admin_notices', array( $this, 'render_report_notice' ) );
 	}
 
@@ -56,13 +57,45 @@ class Pattern_Builder_Migration {
 		$report = $this->migrate();
 
 		update_option( self::REPORT_OPTION, $report, false );
-		update_option( self::VERSION_OPTION, PATTERN_BUILDER_VERSION );
+
+		// Held back: the version stays where it was, so the upgrade runs again and finishes
+		// once the theme's files can be written.
+		if ( empty( $report['blocked'] ) ) {
+			update_option( self::VERSION_OPTION, PATTERN_BUILDER_VERSION );
+		}
+	}
+
+	/**
+	 * Query argument that dismisses the notice naming the parent theme's files.
+	 */
+	const DISMISS_ARG = 'pattern_builder_dismiss_left_files';
+
+	/**
+	 * Records that the notice naming the parent theme's files was dismissed, which only a
+	 * person following its link does.
+	 *
+	 * @return void
+	 */
+	public function maybe_dismiss_left_files() {
+		if ( ! isset( $_GET[ self::DISMISS_ARG ] ) || ! current_user_can( 'edit_theme_options' ) ) {
+			return;
+		}
+
+		check_admin_referer( self::DISMISS_ARG );
+
+		$report = get_option( self::REPORT_OPTION );
+		if ( is_array( $report ) ) {
+			$report['left_dismissed'] = true;
+			update_option( self::REPORT_OPTION, $report, false );
+		}
 	}
 
 	/**
 	 * Performs the v1 → v2 migration.
 	 *
-	 * @return array Report of what was rewritten and removed.
+	 * @return array Report of what was rewritten and removed. With `blocked` set, to why,
+	 * nothing was: the active theme's files hold references that could not be rewritten,
+	 * and the mirror posts that say what to rewrite them to are still there.
 	 */
 	public function migrate() {
 		global $wpdb;
@@ -87,7 +120,20 @@ class Pattern_Builder_Migration {
 		}
 
 		if ( $ref_map ) {
-			$report['rewritten_files'] = $this->rewrite_theme_files( $ref_map, $report['left_files'] );
+			$plan = $this->plan_theme_files( $ref_map );
+
+			foreach ( array_keys( $plan['own'] ) as $file ) {
+				$writable = Pattern_Builder_Security::guard_theme_write( $file );
+
+				if ( is_wp_error( $writable ) ) {
+					$report['blocked'] = $writable->get_error_message();
+
+					return $report;
+				}
+			}
+
+			$report['left_files']      = $plan['parent'];
+			$report['rewritten_files'] = $this->rewrite_theme_files( $plan['own'] );
 			$report['rewritten_posts'] = $this->rewrite_post_content( $ref_map );
 
 			foreach ( array_keys( $ref_map ) as $mirror_id ) {
@@ -104,16 +150,20 @@ class Pattern_Builder_Migration {
 	}
 
 	/**
-	 * Rewrites mirror-post refs inside the active theme's pattern files.
+	 * Finds the theme pattern files that hold a mirror-post ref, and what each becomes.
 	 *
-	 * @param array    $ref_map Mirror post ID => pattern slug.
-	 * @param string[] $left Set to the files that hold such a ref and were not rewritten,
-	 * each as "{theme}/{path}": the parent theme's, which are read and never changed, and
-	 * any the host would not let be written.
-	 * @return string[] Paths of the files that changed.
+	 * @param array $ref_map Mirror post ID => pattern slug.
+	 * @return array {
+	 *     own:    array Active theme files to rewrite: path => new contents.
+	 *     parent: array Parent theme files, which are read and never changed:
+	 *                   "{theme}/patterns/{file}" => the refs it holds, ID => slug.
+	 * }
 	 */
-	private function rewrite_theme_files( array $ref_map, &$left = array() ) {
-		$rewritten   = array();
+	private function plan_theme_files( array $ref_map ) {
+		$plan        = array(
+			'own'    => array(),
+			'parent' => array(),
+		);
 		$directories = array( get_stylesheet_directory() . '/patterns' );
 
 		if ( get_template_directory() !== get_stylesheet_directory() ) {
@@ -123,11 +173,7 @@ class Pattern_Builder_Migration {
 		foreach ( array_filter( $directories, 'is_dir' ) as $directory ) {
 			$files = glob( $directory . '/*.php' );
 
-			if ( ! is_array( $files ) ) {
-				continue;
-			}
-
-			foreach ( $files as $file ) {
+			foreach ( is_array( $files ) ? $files : array() as $file ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 				$contents = file_get_contents( $file );
 
@@ -141,13 +187,40 @@ class Pattern_Builder_Migration {
 					continue;
 				}
 
-				$result = Pattern_Builder_Security::safe_file_write( $file, $updated, array( get_stylesheet_directory() . '/patterns' ) );
-
-				if ( ! is_wp_error( $result ) ) {
-					$rewritten[] = $file;
-				} else {
-					$left[] = basename( dirname( $directory ) ) . '/patterns/' . basename( $file );
+				if ( 'parent' !== Pattern_Builder_Security::theme_of( $file ) ) {
+					$plan['own'][ $file ] = $updated;
+					continue;
 				}
+
+				$held = array();
+				foreach ( $ref_map as $ref => $slug ) {
+					if ( $this->rewrite_refs( $contents, array( $ref => $slug ) ) !== $contents ) {
+						$held[ $ref ] = $slug;
+					}
+				}
+
+				$plan['parent'][ get_template() . '/patterns/' . basename( $file ) ] = $held;
+			}
+		}
+
+		return $plan;
+	}
+
+	/**
+	 * Rewrites mirror-post refs inside the active theme's pattern files.
+	 *
+	 * @param array $files What plan_theme_files() found for the active theme: path => new
+	 * contents.
+	 * @return string[] Paths of the files that changed.
+	 */
+	private function rewrite_theme_files( array $files ) {
+		$rewritten = array();
+
+		foreach ( $files as $file => $updated ) {
+			$result = Pattern_Builder_Security::safe_file_write( $file, $updated, array( get_stylesheet_directory() . '/patterns' ) );
+
+			if ( ! is_wp_error( $result ) ) {
+				$rewritten[] = $file;
 			}
 		}
 
@@ -271,7 +344,8 @@ class Pattern_Builder_Migration {
 	}
 
 	/**
-	 * Shows a one-time summary of what the upgrade changed.
+	 * Shows a one-time summary of what the upgrade changed, and for as long as either holds,
+	 * that it is held back or what it left for a person to change.
 	 *
 	 * @return void
 	 */
@@ -282,12 +356,33 @@ class Pattern_Builder_Migration {
 
 		$report = get_option( self::REPORT_OPTION );
 
-		if ( ! is_array( $report ) || ! empty( $report['acknowledged'] ) ) {
+		if ( ! is_array( $report ) ) {
 			return;
 		}
 
-		$left                   = isset( $report['left_files'] ) ? (array) $report['left_files'] : array();
-		$changed                = $report['deleted_mirrors'] || $report['rewritten_files'] || $report['rewritten_posts'] || $left;
+		if ( ! empty( $report['blocked'] ) ) {
+			printf(
+				'<div class="notice notice-warning"><p><strong>%s</strong> %s</p></div>',
+				esc_html__( 'Pattern Builder 2.0:', 'pattern-builder' ),
+				esc_html(
+					sprintf(
+						/* translators: %s: why the theme's files cannot be written. */
+						__( 'The upgrade from Pattern Builder 1.x has not been done yet, because it has to rewrite pattern references in the theme’s files and cannot: %s Nothing has been changed, and the upgrade will finish by itself the next time an administrator opens the dashboard once the files can be written.', 'pattern-builder' ),
+						$report['blocked']
+					)
+				)
+			);
+
+			return;
+		}
+
+		$this->render_left_files_notice( $report );
+
+		if ( ! empty( $report['acknowledged'] ) ) {
+			return;
+		}
+
+		$changed                = $report['deleted_mirrors'] || $report['rewritten_files'] || $report['rewritten_posts'];
 		$report['acknowledged'] = true;
 		update_option( self::REPORT_OPTION, $report, false );
 
@@ -308,19 +403,42 @@ class Pattern_Builder_Migration {
 				)
 			)
 		);
+	}
 
-		if ( $left ) {
-			printf(
-				'<div class="notice notice-warning is-dismissible"><p><strong>%s</strong> %s</p></div>',
-				esc_html__( 'Pattern Builder 2.0:', 'pattern-builder' ),
-				esc_html(
-					sprintf(
-						/* translators: %s: theme files, comma separated. */
-						__( 'These theme files still place a pattern through a mirror post that no longer exists, and were not rewritten, because Pattern Builder changes only the active theme’s files and only where the site allows file changes: %s. In each, replace the wp:block reference with a wp:pattern one naming the pattern’s slug.', 'pattern-builder' ),
-						implode( ', ', $left )
-					)
-				)
-			);
+	/**
+	 * Names the parent theme's files the upgrade left as they were, and what each reference
+	 * in them should become, until someone dismisses it.
+	 *
+	 * @param array $report The migration's report.
+	 * @return void
+	 */
+	private function render_left_files_notice( array $report ) {
+		if ( empty( $report['left_files'] ) || ! empty( $report['left_dismissed'] ) ) {
+			return;
 		}
+
+		$named = array();
+		foreach ( (array) $report['left_files'] as $file => $refs ) {
+			$moves = array();
+			foreach ( (array) $refs as $ref => $slug ) {
+				/* translators: 1: a post ID, 2: a pattern slug. */
+				$moves[] = sprintf( __( 'wp:block {"ref":%1$d} becomes wp:pattern {"slug":"%2$s"}', 'pattern-builder' ), (int) $ref, $slug );
+			}
+			$named[] = $file . ' (' . implode( '; ', $moves ) . ')';
+		}
+
+		printf(
+			'<div class="notice notice-warning"><p><strong>%s</strong> %s</p><p><a href="%s">%s</a></p></div>',
+			esc_html__( 'Pattern Builder 2.0:', 'pattern-builder' ),
+			esc_html(
+				sprintf(
+					/* translators: %s: parent theme files, each with the references to change in it. */
+					__( 'These files of the parent theme place a pattern through a mirror post that Pattern Builder 1.x kept and 2.0 has removed, so they show nothing there. Pattern Builder changes only the active theme’s files, so they have to be changed in the parent theme itself: %s.', 'pattern-builder' ),
+					implode( ', ', $named )
+				)
+			),
+			esc_url( wp_nonce_url( add_query_arg( self::DISMISS_ARG, '1' ), self::DISMISS_ARG ) ),
+			esc_html__( 'Dismiss this notice', 'pattern-builder' )
+		);
 	}
 }

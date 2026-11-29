@@ -22,8 +22,10 @@ const SAVE_NOTICE = 'editor-save';
  * What to put in place of the editor's notice for a failed save.
  *
  * The editor says only that updating failed and to try again, with the server's reason
- * behind a button. A theme pattern's save is refused for reasons trying again does not
- * change, each written to be read, so the reason is what is shown.
+ * behind a button. A refusal of this plugin's is for a reason trying again does not
+ * change, written to be read, so the reason is what is shown; so is any other refusal of
+ * the request itself that comes with plain words. A server that failed, an answer that
+ * was not JSON and a lost connection are left to the editor's notice and its details.
  *
  * @param {Object|undefined} notice The editor's save notice, if one is up.
  * @param {Object|undefined} error  The error the last save of the pattern ended with.
@@ -34,7 +36,20 @@ export function saveFailureMessage( notice, error ) {
 		return '';
 	}
 
-	if ( error.code === 'fetch_error' || error.code === 'offline_error' ) {
+	const code = String( error.code ?? '' );
+	const status = Number( error.data?.status ?? 0 );
+	const isOurs =
+		code.startsWith( 'pattern_builder_' ) ||
+		code === 'pattern_has_custom_php' ||
+		code === 'pattern_file_has_custom_php';
+	const isPlainRefusal =
+		status >= 400 &&
+		status < 500 &&
+		code !== 'invalid_json' &&
+		code !== 'unknown_error' &&
+		! /<\/?[^>]*>/.test( error.message );
+
+	if ( ! isOurs && ! isPlainRefusal ) {
 		return '';
 	}
 
