@@ -237,9 +237,94 @@ add_action(
 				'title'       => 'Plugin Banner',
 				'description' => 'A pattern something other than the theme registered.',
 				'content'     => '<!-- wp:paragraph --><p>From a plugin</p><!-- /wp:paragraph -->',
+				'inserter'    => 'hidden' !== get_option( PLUGIN_PATTERN_OPTION ),
 			)
 		);
 	}
+);
+
+/**
+ * The option that, while set, has the site answer for patternbuilderwp.com itself. A reset
+ * deletes it with the plugin's own options, and the connection with the plugin's user meta.
+ */
+const CLOUD_OPTION = 'pattern_builder_e2e_cloud';
+
+/**
+ * What the stand-in service answers: an account with nothing in it yet.
+ *
+ * @param string $route The service route asked for, below `/pbwp/v1`.
+ * @return array|null The answer, or null for a route the stand-in does not have.
+ */
+function cloud_answer( string $route ) {
+	$personal = array(
+		'id'       => 1,
+		'title'    => 'Personal',
+		'slug'     => 'personal',
+		'personal' => true,
+		'count'    => 0,
+	);
+
+	switch ( $route ) {
+		case '/me':
+			return array(
+				'account'      => array(
+					'name'     => 'E2E Account',
+					'handle'   => 'e2e',
+					'verified' => true,
+				),
+				'tier'         => 'free',
+				'entitlements' => array(
+					'can_create_collections' => false,
+					'can_publish'            => false,
+				),
+				'personal'     => array(
+					'count' => 0,
+					'cap'   => 25,
+				),
+			);
+		case '/library/collections':
+			return array( $personal );
+		case '/library/patterns':
+		case '/directory/collections':
+		case '/directory/patterns':
+			return array(
+				'items' => array(),
+				'pages' => 1,
+			);
+	}
+
+	return null;
+}
+
+add_filter(
+	'pre_http_request',
+	static function ( $response, $args, $url ) {
+		if ( ! is_test_site() || ! get_option( CLOUD_OPTION ) || ! class_exists( '\\TwentyBellows\\PatternBuilder\\Pattern_Builder_Cloud' ) ) {
+			return $response;
+		}
+
+		$service = \TwentyBellows\PatternBuilder\Pattern_Builder_Cloud::service_url();
+		if ( 0 !== strpos( $url, $service . '/' ) ) {
+			return $response;
+		}
+
+		parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
+		$route  = substr( (string) ( $query['rest_route'] ?? '' ), strlen( '/pbwp/v1' ) );
+		$answer = cloud_answer( $route );
+
+		return array(
+			'headers'  => array(),
+			'body'     => wp_json_encode( null === $answer ? array( 'message' => 'The stand-in service has no ' . $route ) : $answer ),
+			'response' => array(
+				'code'    => null === $answer ? 404 : 200,
+				'message' => null === $answer ? 'Not Found' : 'OK',
+			),
+			'cookies'  => array(),
+			'filename' => null,
+		);
+	},
+	10,
+	3
 );
 
 add_action(
@@ -259,9 +344,29 @@ add_action(
 			array(
 				'methods'             => 'POST',
 				'permission_callback' => $admin_only,
-				'callback'            => static function () {
-					update_option( PLUGIN_PATTERN_OPTION, 1 );
+				'args'                => array(
+					'inserter' => array(
+						'type'    => 'boolean',
+						'default' => true,
+					),
+				),
+				'callback'            => static function ( \WP_REST_Request $request ) {
+					update_option( PLUGIN_PATTERN_OPTION, $request['inserter'] ? 'shown' : 'hidden' );
 					return array( 'name' => 'e2e-plugin/banner' );
+				},
+			)
+		);
+
+		register_rest_route(
+			REST_NAMESPACE,
+			'/cloud-account',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => $admin_only,
+				'callback'            => static function () {
+					update_option( CLOUD_OPTION, 1 );
+					update_user_meta( get_current_user_id(), \TwentyBellows\PatternBuilder\Pattern_Builder_Cloud::META_TOKEN, 'e2e-token' );
+					return array( 'connected' => true );
 				},
 			)
 		);

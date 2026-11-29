@@ -360,10 +360,6 @@ class PatternBuilder {
 	/**
 	 * Waits for a save to land. A save that failed leaves the button as it
 	 * was; one that worked says so.
-	 *
-	 * Wait for this before reading the theme: a request made while the file is
-	 * being written finds half a file, and WordPress logs that it could not
-	 * register it.
 	 */
 	async waitForSaved() {
 		await this.page

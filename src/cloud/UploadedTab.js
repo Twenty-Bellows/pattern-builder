@@ -28,7 +28,7 @@ import { isListed, slugProblem, suggestSlug } from './collections';
 const BASE = '/pattern-builder/v1/cloud';
 
 /**
- * The rail entries the browser chrome shows for the Uploaded tab: the account's
+ * The rail entries the browser chrome shows for the My collections tab: the account's
  * collections, Personal first with its meter.
  *
  * @param {Array}  collections The account's collections.
@@ -526,7 +526,7 @@ function CollectionHeader( { collection, canPublish, onChanged, onDelete } ) {
 }
 
 /**
- * The Uploaded tab: the account's collections down the rail (Personal first, with its
+ * The My collections tab: the account's collections down the rail (Personal first, with its
  * meter), the selected collection's header and actions, its patterns as the grid, and a
  * details sidebar with Save, collection, and Delete from cloud.
  *

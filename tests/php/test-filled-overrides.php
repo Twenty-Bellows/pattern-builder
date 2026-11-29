@@ -356,4 +356,23 @@ class Test_Filled_Overrides extends Pattern_Test_Case {
 		$this->assertSame( 200, rest_get_server()->dispatch( $request )->get_status() );
 		$this->assertStringNotContainsString( 'Viewport Width', file_get_contents( $file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 	}
+
+	public function test_a_save_replaces_the_pattern_file_whole_rather_than_writing_into_it() {
+		$file = $this->theme_dir . '/patterns/card.php';
+		clearstatcache( true, $file );
+		$was = fileinode( $file );
+
+		// A reader holding the file open across the save keeps the file it opened.
+		$reader = fopen( $file, 'r' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$this->assertSame( 200, $this->save( array( 'description' => 'A card, described.' ) )->get_status() );
+		$seen = stream_get_contents( $reader );
+		fclose( $reader ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+
+		clearstatcache( true, $file );
+		$this->assertNotSame( $was, fileinode( $file ), 'A new file was renamed over the old one.' );
+		$this->assertStringContainsString( 'Slug: pb-template-test/card', $seen );
+		$this->assertStringNotContainsString( 'A card, described.', $seen );
+		$this->assertStringContainsString( 'Description: A card, described.', file_get_contents( $file ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$this->assertSame( array(), glob( $this->theme_dir . '/patterns/*.tmp*' ), 'Nothing is left beside it.' );
+	}
 }

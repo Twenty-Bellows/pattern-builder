@@ -25,7 +25,7 @@ is right.
 | Document | Covers |
 |---|---|
 | [`docs/architecture.md`](docs/architecture.md) | The shape of the plugin: the rowless `pb_pattern` entity, the file store, creating a theme pattern, what a theme write removes, editing surfaces, the browse grid and its tiles, the Site Editor's Patterns list on WordPress 7.2, previews and lab themes, the vendored runtime, the webpack bundles and script modules, the 1.x migration. |
-| [`docs/abilities.md`](docs/abilities.md) | The agent interface: the 33 abilities, how annotations pick the HTTP method, the markup checks, templates and template parts, the validator, the authoring guides, media and fonts. |
+| [`docs/abilities.md`](docs/abilities.md) | The agent interface: the 37 abilities, how annotations pick the HTTP method, the markup checks, templates and template parts, the validator, the authoring guides, media and fonts. |
 | [`docs/cloud.md`](docs/cloud.md) | patternbuilderwp.com: connecting, the proxy, the `pbp/1` porter, what travels with a pattern, `Safe_Css`, accounts and telemetry. |
 | [`docs/collections.md`](docs/collections.md) | Collections as the plugin sees them. |
 | [`docs/dependencies.md`](docs/dependencies.md) | Dependency trees and attribution. |
@@ -207,8 +207,9 @@ The things that bite. Each is expanded in the document beside it.
   `functions.php` the line can't be placed in with certainty isn't touched.
   ([architecture](docs/architecture.md#pattern-categories))
 - **A plugin pattern is read-only, and nothing is written back to one.** It
-  lives in the block pattern registry and nowhere else, so the Plugin tab offers
-  a copy rather than an edit — which is also the only way one reaches the cloud,
+  lives in the block pattern registry and nowhere else, so the Plugin tab
+  — and, on WordPress 7.2, its row in the Site Editor — offers a copy rather
+  than an edit — which is also the only way one reaches the cloud,
   since an upload needs somewhere to keep its `Cloud:` reference. The copy goes
   into the theme and takes the patterns it places with it, because a section has
   to stay reachable by `core/pattern`. ([architecture](docs/architecture.md))

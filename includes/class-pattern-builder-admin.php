@@ -63,7 +63,7 @@ class Pattern_Builder_Admin {
 
 	/**
 	 * Sends someone who lands on the list table of theme patterns, which does not exist, to
-	 * the screen that lists them. WordPress's editor goes there after it deletes a post of
+	 * the screen that lists them, at its Theme tab. WordPress's editor goes there after it deletes a post of
 	 * any type.
 	 *
 	 * @return void
@@ -78,8 +78,27 @@ class Pattern_Builder_Admin {
 			return;
 		}
 
-		wp_safe_redirect( admin_url( 'themes.php?page=' . self::PAGE_SLUG ) );
+		wp_safe_redirect( admin_url( 'themes.php?page=' . self::PAGE_SLUG . '&tab=theme' ) );
 		exit;
+	}
+
+	/**
+	 * Where a pattern opens in the editor: this screen, in its edit mode.
+	 *
+	 * @param Abstract_Pattern $pattern A theme pattern or a user pattern.
+	 * @return string Admin URL.
+	 */
+	public static function edit_url( Abstract_Pattern $pattern ) {
+		$args = array(
+			'page'    => self::PAGE_SLUG,
+			'pattern' => rawurlencode( (string) $pattern->id ),
+		);
+
+		if ( 'theme' !== $pattern->source ) {
+			$args['type'] = 'user';
+		}
+
+		return add_query_arg( $args, admin_url( 'themes.php' ) );
 	}
 
 	/**
@@ -266,12 +285,30 @@ class Pattern_Builder_Admin {
 						'tileBase'          => $pattern ? '' : Pattern_Builder_Preview::tile_base(),
 						'designVersion'     => $pattern ? '' : Pattern_Builder_Preview::design_version(),
 						'agents'            => $pattern ? null : Pattern_Builder_Mcp::client_state(),
-					)
+					) + ( $pattern ? array() : self::browse_state() )
 				)
 			),
 			'before'
 		);
 		do_action( 'enqueue_block_editor_assets' );
+	}
+
+	/**
+	 * What decides the browse screen's tabs and the one it opens on.
+	 *
+	 * @return array {
+	 *     @type string $siteEditorPatternsUrl The Site Editor's Patterns list, where Pattern
+	 *                                         Builder is in it; an empty string anywhere else.
+	 *     @type bool   $connected             Whether the current user is connected to the cloud.
+	 * }
+	 */
+	public static function browse_state(): array {
+		return array(
+			'siteEditorPatternsUrl' => Pattern_Builder_Site_Editor::is_available()
+				? admin_url( 'site-editor.php?p=%2Fpattern' )
+				: '',
+			'connected'             => Pattern_Builder_Cloud::is_connected(),
+		);
 	}
 
 	/**

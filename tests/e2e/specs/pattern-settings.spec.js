@@ -543,14 +543,8 @@ test.describe( 'A block in a theme pattern', () => {
 
 		await patternBuilder.pressSave();
 		await dialog.getByRole( 'button', { name: 'Save' } ).click();
-		await expect( dialog ).toBeHidden();
-		await expect
-			.poll( () =>
-				page.evaluate( () =>
-					window.wp.data.select( 'core/editor' ).isEditedPostDirty()
-				)
-			)
-			.toBe( false );
+		// Read while the save is still writing: the file is replaced whole, so a
+		// request that arrives mid-save finds the old file or the new one.
 		await expect
 			.poll( () => site.themeFile( SYNCED_FILE ) )
 			.toContain( '"name":"Headline"' );
@@ -792,16 +786,8 @@ test.describe( 'A save that would strand what a page holds', () => {
 			} );
 			await patternBuilder.pressSave();
 			await dialog.getByRole( 'button', { name: 'Save' } ).click();
-			await expect( dialog ).toBeHidden();
-			await expect
-				.poll( () =>
-					page.evaluate( () =>
-						window.wp.data
-							.select( 'core/editor' )
-							.isEditedPostDirty()
-					)
-				)
-				.toBe( false );
+			// Read while the save is still writing: the file is replaced whole, so a
+			// request that arrives mid-save finds the old file or the new one.
 			await expect
 				.poll( () => site.themeFile( SAMPLE_FILE ) )
 				.toContain( '"name":"Headline"' );

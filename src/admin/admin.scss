@@ -41,7 +41,10 @@ body.appearance_page_pattern-builder {
 	&__header {
 		display: flex;
 		align-items: center;
-		gap: 24px;
+		// In a window too narrow for one row, the search and the button go below
+		// the tabs: a tab pushed under them is a tab nobody can reach.
+		flex-wrap: wrap;
+		gap: 12px 24px;
 		padding: 12px 24px;
 		border-bottom: 1px solid #ddd;
 		background: #fff;
@@ -64,8 +67,7 @@ body.appearance_page_pattern-builder {
 	&__tabs {
 		display: flex;
 		gap: 4px;
-		flex: 1 1 auto;
-		min-width: 0;
+		flex: 0 0 auto;
 	}
 
 	&__tab {
@@ -78,6 +80,7 @@ body.appearance_page_pattern-builder {
 		color: #1e1e1e;
 		cursor: pointer;
 		position: relative;
+		white-space: nowrap;
 
 		&:hover {
 			background: #f0f0f0;
@@ -102,12 +105,29 @@ body.appearance_page_pattern-builder {
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		flex: 0 0 auto;
+		// Asks for the button and the search at its narrowest, so the row wraps
+		// only when even that does not fit, and takes whatever is left.
+		flex: 1 1 340px;
+		justify-content: flex-end;
+		min-width: 0;
+
+		.components-button {
+			flex: 0 0 auto;
+		}
 	}
 
 	&__notice {
 		flex: 0 0 auto;
 		margin: 0;
+	}
+
+	&__pointer {
+		margin: 0 0 16px;
+		color: #757575;
+
+		a {
+			white-space: nowrap;
+		}
 	}
 
 	&__body {
@@ -180,7 +200,7 @@ body.appearance_page_pattern-builder {
 	}
 
 	&__search {
-		flex: 0 1 auto;
+		flex: 1 1 150px;
 		min-width: 150px;
 		max-width: 280px;
 	}
