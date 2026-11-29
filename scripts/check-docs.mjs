@@ -65,6 +65,10 @@ const ALLOW = new Set( [
 	'_get_block_templates_paths()',
 	'block-templates/',
 	'block-template-parts/',
+	'wp-content/uploads/fonts',
+	// Paths inside whichever theme is active, and theme.json's way of naming one.
+	'assets/fonts/',
+	'file:./',
 	// The host environment and other repositories.
 	'sqlite-database-integration',
 	'db.copy',

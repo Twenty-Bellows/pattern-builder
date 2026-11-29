@@ -736,7 +736,10 @@ from `WP_Font_Face_Resolver::get_fonts_from_theme_json()`. A font installed
 without a preset is a font nothing can use. So `add-font` writes the preset in
 both destinations and additionally creates the `wp_font_family`/`wp_font_face`
 posts for `user`, so the font is visible and removable where a person would
-look. Files are self-hosted either way.
+look. Files are self-hosted either way. A font installed for `user` is one the
+site's styles use from the fonts folder, so while Save goes to the theme the
+next save of styles in the Site Editor moves it into the theme
+([architecture](architecture.md#fonts)).
 
 The source is core's own registered `google-fonts` collection and nothing else,
 because every family in it is open-licensed and fetching a font from an
