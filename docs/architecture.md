@@ -95,30 +95,43 @@ with `wp_set_script_module_translations()` pointing them at the plugin's text
 domain. Actions on `wp_entity_actions_api_init`, the only time
 `wp_register_entity_actions()` accepts them, for `postType` / `wp_block` — the
 entity the Patterns list reads for user patterns and registered patterns alike.
-The hook runs at the default priority, as core's documentation asks, which is
-after core has registered its own actions at priority 0. A definition points at
-its module by id, `Pattern_Builder_Site_Editor::ACTIONS_MODULE`, and is skipped
-by the editor if that module gives it no `callback` or `RenderModal`.
+A definition points at its module by id,
+`Pattern_Builder_Site_Editor::ACTIONS_MODULE`, and is skipped by the editor if
+that module gives it no `callback` or `RenderModal`.
 
-**What decides the order of a row's menu.** A menu lists the actions marked
-`isPrimary` first and the rest after them, each group in registration order,
-and the registry can neither insert an action before another nor change one
-that is registered. So `register_actions()` takes out every action registered
-so far, registers the plugin's from `action_definitions()`, and puts the others
-back after them exactly as they were — the same definitions, in the same
-order, under the origin and with the module each had. Core's actions are
-therefore untouched but for where they sit, and one thing more: Duplicate.
+**What decides the order of a row's menu, and what is done about it.** A menu
+lists the actions marked `isPrimary` first and the rest after them, each group
+in registration order, and core registers its own at priority 0. Being primary
+is not enough to lead: core's Delete, Restore and Move to trash are primary
+too. So `register_actions()` is hooked at priority -1, which puts the plugin's
+actions, from `action_definitions()`, ahead of everything without anything
+being unregistered or put back. Nobody else's action is touched — with one
+exception, made in a second callback at the default priority.
 
 **Core's Duplicate.** Core offers `duplicate-pattern` on every pattern, and
 what it makes is always a site pattern. On a theme pattern that is not a
 duplicate, and on a plugin's it is not the copy the list offers. An action's
-eligibility is JavaScript, so when it is put back it is pointed at
-`Pattern_Builder_Site_Editor::CORE_ACTIONS_MODULE`, a module that imports
-core's own, hands back everything core's action has, and adds one condition to
-`isEligible`: not on a theme pattern, not on a plugin's. It is a module of its
-own, with nothing in it but that, because if it fails to load WordPress has no
-Duplicate for patterns at all — so the only thing it can fail for is core's
-module going away.
+eligibility is JavaScript and the registry cannot change a registered action,
+so `narrow_core_duplicate()` takes that one action out and puts it back as it
+was but for its module: `Pattern_Builder_Site_Editor::CORE_ACTIONS_MODULE`,
+which imports core's own, hands back everything core's action has, and adds
+one condition to `isEligible` — not on a theme pattern, not on a plugin's.
+Being registered again moves it to the end of core's actions, which is where a
+site pattern's menu now has it. It is a module of its own, with nothing in it
+but that, because if it fails to load WordPress has no Duplicate for patterns
+at all — so the only thing it can fail for is core's module going away.
+
+**Who is offered what, and where.** Every definition carries
+`context: list`. Without it WordPress also offers an action in the menu of a
+pattern that is open in an editor, where Move to theme would delete the post
+under the editor. The registry is built for each request, for the user making
+it: someone without `edit_theme_options` is offered none of the plugin's
+actions, since every one would be refused, and where
+`Pattern_Builder_Security::theme_write_status()` says the theme cannot be
+written, only the ones that do not write it — Edit, and Save to my collection.
+DataViews has no disabled state with a reason for an action, so there they are
+absent rather than greyed. The modules are told the same status, as
+`themeWrite` in their settings.
 
 **How a module reaches the data stores.** Through `window.wp`, exactly as
 core's own `@wordpress/core-actions/*` modules do. WordPress ships
@@ -236,7 +249,7 @@ button, which is what a primary action is.
 | Row | Its menu |
 |---|---|
 | Theme pattern | **Edit**, **Rename**, **Duplicate**, **Move to site**, **Save to my collection**, **Delete** — all the plugin's. None of core's is offered. |
-| Site pattern | **Move to theme**, then core's own, untouched: Delete, Edit, Duplicate, Rename, Export as JSON. |
+| Site pattern | **Move to theme**, then core's own: Delete, Edit, Rename, Export as JSON, Duplicate. |
 | A plugin's pattern | **Copy to theme**, and nothing else. |
 | A pattern the theme asked the directory for | Core's Duplicate. |
 
@@ -270,9 +283,15 @@ An action that always has something to ask has a `RenderModal`, which
 WordPress puts in a modal it opens itself. One that asks only sometimes —
 Delete, the two moves, Copy to theme — has a `callback`, finds out whether
 there is anything to ask, and only then opens the dialog, with `openDialog()`,
-outside the list's own tree. After any of them the list is told to read its
-patterns again, registered and site alike, so rows, labels and counts follow
-without a reload; a failure is an error notice in the server's words, which is
+outside the list's own tree. Being outside it, the dialog closes itself when
+the person leaves the screen — Back, or a link to another of the Site Editor's
+screens — and a second click on the same action while the first is still
+asking the server starts nothing. After any of them the list is told to read
+its patterns again, the registered ones and the lists of `wp_block` and
+`pb_pattern` it has asked for and no other, so rows, labels and counts follow
+without a reload; what a write into the theme could not take with it — site
+data the server removed from the blocks, categories that stayed the plugin's —
+is a warning, in the words the plugin's own screen uses; a failure is an error notice in the server's words, which is
 how the refusal of a parent theme's file, a read-only theme or a pattern file
 that is a program reaches the person.
 
@@ -280,19 +299,36 @@ that is a program reaches the person.
 theme may use colors and sizes the theme does not define. Before Move to theme
 or Copy to theme, `GET /pattern-builder/v1/theme-tokens` reads the pattern's
 own markup with `Pattern_Builder_Cloud_Tokens::missing_from_theme()` and
-answers two lists: the presets the site's Global Styles define and the theme
-does not, each with its value, and the ones nothing on the site defines, which
-have none. If either list holds anything the conversion dialog is shown even
-for a pattern nothing uses, with one checkbox, on by default — "This pattern
-uses 2 colors and 1 font size your theme doesn't have. Add them to the
-theme?" — and beneath it the ones that cannot be added, by slug, since there
-is no value to add and inventing one would be worse than the default they fall
-back to. On yes the `POST` of the same route writes the first list into
-`theme.json` before the pattern arrives, through
-`Pattern_Builder_Theme_Json::edit()` and so through the guard on theme writes;
-the values are read again on the server, never taken from the request. Two
-limits: only the pattern's own markup is read, not the patterns it places, and
-a preset WordPress itself defines counts as one the theme has.
+answers with the presets the site's Global Styles define and the theme does
+not, each with its value, and the ones nothing on the site defines, which have
+none. If there is anything to say the conversion dialog is shown even for a
+pattern nothing uses, with one checkbox, on by default — "This pattern uses 2
+colors and 1 font size your theme doesn't have. Add them to the theme?" — and
+beneath it the ones that cannot be added, by slug, since there is no value to
+add and inventing one would be worse than the default they fall back to. On
+yes the `POST` of the same route writes the first list into `theme.json`
+before the pattern arrives, through `Pattern_Builder_Theme_Json::edit()` and
+so through the guard on theme writes; the values are read again on the server,
+never taken from the request.
+
+A theme with no `theme.json` of its own, as a child theme often has none, or
+one whose file cannot be written, is not offered the checkbox: the answer
+moves those presets to `notAddable` with the reason in words, the dialog says
+so in a sentence, and the pattern moves all the same. Offered and then
+refused, a color would have stopped the pattern coming in at all.
+
+What counts as a preset is read from the blocks, not from the look of the
+markup. `Pattern_Builder_Cloud_Tokens::referenced()` parses them and takes a
+slug from the attributes that hold one (`textColor`, `backgroundColor`,
+`fontSize` and the rest of `Pattern_Builder_Cloud_Tokens::PRESET_ATTRIBUTES`),
+from `var:preset|…` and `var(--wp--preset--…)` values, and from the class of a
+highlight in a run of text. The classes blocks print are not evidence:
+`has-text-color`, `has-icon-background-color` and `has-inline-color` have the
+shape of a preset's class and name none, a font size written as `20px` is not
+a slug, and neither is a class someone wrote about in a paragraph. The cloud's
+package of a pattern is built from the same reading. Two limits: only the
+pattern's own markup is read, not the patterns it places, and a preset
+WordPress itself defines counts as one the theme has.
 
 Still closed: bulk actions. None of the plugin's actions takes more than one
 row, so the checkbox of a theme pattern's or a plugin's row stays disabled.

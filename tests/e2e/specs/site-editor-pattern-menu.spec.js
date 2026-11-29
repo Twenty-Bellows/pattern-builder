@@ -22,6 +22,18 @@ const createSitePattern = ( requestUtils, title, content = PARAGRAPH ) =>
 		},
 	} );
 
+/**
+ * WordPress's own actions on a site pattern's row, as this plugin leaves them:
+ * all of them, with Duplicate last among them.
+ */
+const CORE_SITE_MENU = [
+	'Delete…',
+	'Edit',
+	'Rename…',
+	'Export as JSON',
+	'Duplicate…',
+];
+
 test.describe( 'The Actions menu in the Site Editor’s Patterns list', () => {
 	skipUnlessWordPress( '>= 7.2' );
 
@@ -159,11 +171,7 @@ test.describe( 'The Actions menu in the Site Editor’s Patterns list', () => {
 		] );
 		expect( await menuOf( 'A site pattern' ) ).toEqual( [
 			'Move to theme',
-			'Delete…',
-			'Edit',
-			'Duplicate…',
-			'Rename…',
-			'Export as JSON',
+			...CORE_SITE_MENU,
 		] );
 	} );
 
@@ -360,7 +368,7 @@ test.describe( 'The Actions menu in the Site Editor’s Patterns list', () => {
 
 		const question = page.getByRole( 'dialog', { name: 'Move to theme?' } );
 		const add = question.getByRole( 'checkbox', {
-			name: 'This pattern uses 1 color your theme doesn’t have. Add them to the theme?',
+			name: 'This pattern uses 1 color your theme doesn’t have. Add it to the theme?',
 		} );
 		await expect( add ).toBeChecked();
 		await expect( question ).toContainText( 'E2E Brand' );
@@ -376,6 +384,175 @@ test.describe( 'The Actions menu in the Site Editor’s Patterns list', () => {
 			slug: 'e2e-brand',
 			name: 'E2E Brand',
 			color: '#123456',
+		} );
+	} );
+	test( 'WordPress’s own Duplicate still duplicates a site pattern', async ( {
+		page,
+		patternBuilder,
+		requestUtils,
+	} ) => {
+		await createSitePattern( requestUtils, 'A site pattern' );
+		await patternBuilder.visitSiteEditorPatterns();
+		await patternBuilder.siteEditorPatternAction(
+			'A site pattern',
+			'Duplicate…'
+		);
+
+		const duplicate = page.getByRole( 'dialog', {
+			name: 'Duplicate pattern',
+		} );
+		await expect( duplicate.getByLabel( 'Name' ) ).toHaveValue(
+			'A site pattern (Copy)'
+		);
+		await duplicate
+			.getByRole( 'button', { name: 'Duplicate', exact: true } )
+			.click();
+
+		await expect(
+			patternBuilder.snackbar( '"A site pattern (Copy)" duplicated.' )
+		).toBeVisible();
+		await expect(
+			patternBuilder
+				.siteEditorPattern( 'A site pattern (Copy)' )
+				.getByText( 'Site', { exact: true } )
+		).toBeVisible();
+	} );
+
+	test( 'none of the plugin’s actions is in the menu of a site pattern open in an editor', async ( {
+		page,
+		admin,
+		requestUtils,
+	} ) => {
+		const pattern = await createSitePattern(
+			requestUtils,
+			'A site pattern'
+		);
+		const documentActions = async () => {
+			await page
+				.getByRole( 'region', { name: 'Editor settings' } )
+				.getByRole( 'button', { name: 'Actions', exact: true } )
+				.click();
+			const menu = page.getByRole( 'menu', { name: 'Actions' } );
+			await menu.waitFor();
+			return menu.getByRole( 'menuitem' ).allInnerTexts();
+		};
+		const ours = /theme|site|collection/i;
+
+		await admin.visitAdminPage(
+			'site-editor.php',
+			`p=%2Fwp_block%2F${ pattern.id }&canvas=edit`
+		);
+		const inSiteEditor = await documentActions();
+		expect( inSiteEditor ).toContain( 'Duplicate…' );
+		expect( inSiteEditor.filter( ( item ) => ours.test( item ) ) ).toEqual(
+			[]
+		);
+
+		await admin.visitAdminPage(
+			'post.php',
+			`post=${ pattern.id }&action=edit`
+		);
+		const inPostEditor = await documentActions();
+		expect( inPostEditor ).toContain( 'Duplicate…' );
+		expect( inPostEditor.filter( ( item ) => ours.test( item ) ) ).toEqual(
+			[]
+		);
+	} );
+
+	test( 'a question does not follow the person to another screen', async ( {
+		page,
+		admin,
+		patternBuilder,
+	} ) => {
+		// Reached from another of the Site Editor's screens, so Back stays inside it.
+		await admin.visitAdminPage( 'site-editor.php' );
+		await page
+			.getByRole( 'button', { name: 'Patterns', exact: true } )
+			.click();
+		await patternBuilder.siteEditorPatternActions.first().waitFor();
+
+		// Placed by another of the theme's patterns, so deleting it asks first.
+		await patternBuilder.siteEditorPatternAction(
+			'Theme Unsynced Pattern',
+			'Delete'
+		);
+		const question = page.getByRole( 'dialog', {
+			name: 'Delete this pattern?',
+		} );
+		await expect( question ).toBeVisible();
+
+		await page.goBack();
+
+		await expect( question ).toHaveCount( 0 );
+		await expect( page.getByRole( 'dialog' ) ).toHaveCount( 0 );
+	} );
+
+	test.describe( 'when one of the plugin’s modules does not load', () => {
+		const menuOf = async ( page, patternBuilder, title ) => {
+			const menu =
+				await patternBuilder.openSiteEditorPatternActions( title );
+			const items = await menu.getByRole( 'menuitem' ).allInnerTexts();
+			await page.keyboard.press( 'Escape' );
+			await expect( menu ).toBeHidden();
+			return items;
+		};
+		const uncaught = ( errors ) =>
+			errors.filter( ( error ) => error.startsWith( 'Uncaught' ) );
+
+		test( 'without the actions module a site pattern’s menu is WordPress’s own', async ( {
+			page,
+			patternBuilder,
+			requestUtils,
+			browserErrors,
+		} ) => {
+			await createSitePattern( requestUtils, 'A site pattern' );
+			await page.route(
+				'**/build/site-editor/pattern-actions.js*',
+				( route ) => route.abort()
+			);
+			await patternBuilder.visitSiteEditorPatterns();
+
+			expect(
+				await menuOf( page, patternBuilder, 'A site pattern' )
+			).toEqual( CORE_SITE_MENU );
+			// Core's Duplicate is still kept off a theme pattern, which leaves it nothing to offer.
+			await expect(
+				patternBuilder
+					.siteEditorPattern( 'Theme Unsynced Pattern' )
+					.getByRole( 'button', { name: 'Actions', exact: true } )
+			).toBeDisabled();
+			expect( uncaught( browserErrors ) ).toEqual( [] );
+		} );
+
+		test( 'without the module that narrows it, only WordPress’s Duplicate is missing', async ( {
+			page,
+			patternBuilder,
+			requestUtils,
+			browserErrors,
+		} ) => {
+			await createSitePattern( requestUtils, 'A site pattern' );
+			await page.route(
+				'**/build/site-editor/core-pattern-actions.js*',
+				( route ) => route.abort()
+			);
+			await patternBuilder.visitSiteEditorPatterns();
+
+			expect(
+				await menuOf( page, patternBuilder, 'A site pattern' )
+			).toEqual( [
+				'Move to theme',
+				...CORE_SITE_MENU.filter( ( item ) => item !== 'Duplicate…' ),
+			] );
+			expect(
+				await menuOf( page, patternBuilder, 'Theme Unsynced Pattern' )
+			).toEqual( [
+				'Edit',
+				'Rename…',
+				'Duplicate…',
+				'Move to site',
+				'Delete',
+			] );
+			expect( uncaught( browserErrors ) ).toEqual( [] );
 		} );
 	} );
 } );
