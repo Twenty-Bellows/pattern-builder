@@ -242,6 +242,25 @@ class PatternBuilder {
 	}
 
 	/**
+	 * A snackbar notice, by what it says: the one a person sees, not the copy
+	 * read out to screen readers.
+	 *
+	 * @param {string} text The notice's text.
+	 * @return {import('@playwright/test').Locator} The notice.
+	 */
+	snackbar( text ) {
+		return this.page
+			.getByTestId( 'snackbar' )
+			.filter( { hasText: text } )
+			.or(
+				this.page.locator( '.components-snackbar' ).filter( {
+					hasText: text,
+				} )
+			)
+			.first();
+	}
+
+	/**
 	 * Waits until the editor has put the pattern's blocks in the canvas.
 	 */
 	async waitForEditor() {
