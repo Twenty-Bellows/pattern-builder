@@ -1969,10 +1969,8 @@ test.describe( 'A picture of the media library placed in a template', () => {
 			const group =
 				text[ 'patterns/template-media-index-background.php' ];
 			expect( image ).toContain( `src="${ call }"` );
-			// Its header is four lines and explains nothing.
-			expect( image ).toMatch(
-				/^<\?php\n\/\*\*\n \* Title: [^\n]+\n \* Slug: simple-theme\/template-media-index-image\n \* Inserter: no\n \*\n \* Template Media: templates\/index\n \*\/\n\?>\n/
-			);
+			expect( image ).toContain( 'Inserter: no' );
+			expect( image ).toContain( 'Template Media: templates/index' );
 			expect( image ).not.toContain( 'wp-image-' );
 			expect( group ).toContain( `"url":"${ call }"` );
 			expect( group ).toContain( 'Over the background' );

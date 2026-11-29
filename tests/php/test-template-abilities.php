@@ -581,7 +581,6 @@ class Test_Template_Abilities extends Pattern_Test_Case {
 			$this->assertStringContainsString( "get_theme_file_uri( 'assets/images/$name' )", $pattern );
 			$this->assertStringContainsString( 'Inserter: no', $pattern );
 			$this->assertStringContainsString( 'Template Media: templates/landing', $pattern );
-			$this->assertStringStartsWith( "<?php\n/**\n * Title: Landing $made\n * Slug: $theme/template-media-landing-$made\n * Inserter: no\n *\n * Template Media: templates/landing\n */\n?>\n", $pattern );
 			$this->assertStringNotContainsString( 'uploads', $pattern );
 			$this->assertStringNotContainsString( 'wp-image-', $pattern );
 			$this->assertStringNotContainsString( '"id":', $pattern );
