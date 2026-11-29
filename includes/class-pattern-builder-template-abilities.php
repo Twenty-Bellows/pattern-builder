@@ -284,7 +284,7 @@ class Pattern_Builder_Template_Abilities {
 			'pattern-builder/create-template',
 			array(
 				'label'            => __( 'Create a template', 'pattern-builder' ),
-				'description'      => __( 'Writes finished block markup into the active theme as a new template (templates/{slug}.html) or template part (parts/{slug}.html). A slug from WordPress\'s template hierarchy, such as "single", "page-about" or "archive-product", is used wherever the hierarchy reaches it; any other slug is a custom template an editor picks for a page. If the parent theme or a plugin already provides the slug, the new file takes its place, and the answer says what it replaced. Supply markup you have already validated with a JavaScript block validator, since no server can run a block\'s save(). What the site does refuse, by name, is what PHP can see: everything create-pattern refuses, PHP of any kind, and a core/template-part that resolves to nothing, places itself or names another theme. Store a part before the templates that place it. The answer carries warnings for what will not travel with the theme: a menu, a synced pattern or a query filter that names rows by database ID, and images placed in the template rather than in a pattern.', 'pattern-builder' ),
+				'description'      => __( 'Writes finished block markup into the active theme as a new template (templates/{slug}.html) or template part (parts/{slug}.html). A slug from WordPress\'s template hierarchy, such as "single", "page-about" or "archive-product", is used wherever the hierarchy reaches it; any other slug is a custom template an editor picks for a page. If the parent theme or a plugin already provides the slug, the new file takes its place, and the answer says what it replaced. Supply markup you have already validated with a JavaScript block validator, since no server can run a block\'s save(). What the site does refuse, by name, is what PHP can see: everything create-pattern refuses, PHP of any kind, and a core/template-part that resolves to nothing, places itself or names another theme. Store a part before the templates that place it. A block that shows a file of this site\'s media library (an image, a cover, a video or its poster, a background image) is moved into a theme pattern made for the template, with its file copied into the theme\'s assets, and the template is written referencing that pattern: a template file is plain HTML and only a pattern can load a file from the theme. The answer says so in a template_media_moved warning, and get-template then returns the reference. A file that is not on this site\'s disk refuses the write. The answer also carries warnings for what will not travel with the theme: a menu, a synced pattern or a query filter that names rows by database ID, and media named by an ID or by an address on this site that is not a file to move.', 'pattern-builder' ),
 				'input_schema'     => array(
 					'type'                 => 'object',
 					'properties'           => array_merge(
@@ -353,7 +353,7 @@ class Pattern_Builder_Template_Abilities {
 			return $checked;
 		}
 
-		$saved = $store->save( $type, $slug, $content, $input );
+		$saved = $this->save_with_media_in_patterns( $store, $type, $slug, $content, $input, isset( $input['title'] ) ? (string) $input['title'] : $slug, '' );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
@@ -364,7 +364,7 @@ class Pattern_Builder_Template_Abilities {
 			$answer['replaces'] = $before;
 		}
 
-		return $this->with_warnings( $answer, array_merge( $saved['warnings'], Pattern_Builder_Template_Checks::warnings( $content ) ) );
+		return $this->with_warnings( $answer, array_merge( $saved['warnings'], Pattern_Builder_Template_Checks::warnings( $saved['written'] ) ) );
 	}
 
 	/**
@@ -483,7 +483,8 @@ class Pattern_Builder_Template_Abilities {
 			return $checked;
 		}
 
-		$saved = $store->save( $type, $slug, $content, $input );
+		$title = isset( $input['title'] ) ? (string) $input['title'] : ( '' !== (string) $existing['title'] ? (string) $existing['title'] : $slug );
+		$saved = $this->save_with_media_in_patterns( $store, $type, $slug, $content, $input, $title, (string) $existing['content'] );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
@@ -492,7 +493,7 @@ class Pattern_Builder_Template_Abilities {
 		$warnings = $saved['warnings'];
 		// Markup this write left alone is not this write's to judge.
 		if ( Pattern_Builder_Template_Store::as_stored( $saved['template']['content'] ) !== Pattern_Builder_Template_Store::as_stored( $existing['content'] ) ) {
-			$warnings = array_merge( $warnings, Pattern_Builder_Template_Checks::warnings( $content ) );
+			$warnings = array_merge( $warnings, Pattern_Builder_Template_Checks::warnings( $saved['written'] ) );
 		}
 
 		return $this->with_warnings(
@@ -503,6 +504,47 @@ class Pattern_Builder_Template_Abilities {
 			),
 			$warnings
 		);
+	}
+
+	/**
+	 * Writes a template as a Save in the Site Editor would where it shows a picture: each
+	 * block that holds a file of this site's media library, or of the theme, becomes a
+	 * pattern made for the template, and the template references it. A template file is
+	 * plain HTML, and only a pattern can load a file from the theme.
+	 *
+	 * @param Pattern_Builder_Template_Store $store   The store.
+	 * @param string                         $type    "template" or "template-part".
+	 * @param string                         $slug    Template slug.
+	 * @param string                         $content The markup, already checked.
+	 * @param array                          $meta    Metadata for the store.
+	 * @param string                         $title   The template's title.
+	 * @param string                         $before  The template's markup as it stands;
+	 *                                                empty for a new one.
+	 * @return array|WP_Error What the store answered, with `written`, the markup it was
+	 *                        given, and a `template_media_moved` warning for each move.
+	 */
+	private function save_with_media_in_patterns( $store, $type, $slug, $content, $meta, $title, $before ) {
+		$moved = Pattern_Builder_Save_To_Theme::with_media_in_patterns( $content, $type, $slug, $title, $before );
+		if ( is_wp_error( $moved ) ) {
+			return $moved;
+		}
+
+		$saved = $store->save( $type, $slug, $moved['content'], $meta );
+		if ( is_wp_error( $saved ) ) {
+			Pattern_Builder_Save_To_Theme::undo_media_patterns( $moved['undo'] );
+
+			return $saved;
+		}
+
+		foreach ( $moved['notes'] as $note ) {
+			$saved['warnings'][] = array(
+				'code'    => 'template_media_moved',
+				'message' => $note,
+			);
+		}
+		$saved['written'] = $moved['content'];
+
+		return $saved;
 	}
 
 	/**
@@ -799,7 +841,7 @@ class Pattern_Builder_Template_Abilities {
 	private function warnings_schema() {
 		return array(
 			'type'        => 'array',
-			'description' => 'Things worth fixing that did not stop the write, each with a code and a message: a menu, a synced pattern or a query filter that names rows by database ID, images placed in the template rather than in a pattern, markup that will not lay out as written, and metadata that could not be recorded in theme.json.',
+			'description' => 'Things worth fixing that did not stop the write, each with a code and a message: a menu, a synced pattern or a query filter that names rows by database ID, a block of media that was moved into a pattern of the template\'s own (template_media_moved), media still named by an ID or an address on this site (template_media), markup that will not lay out as written, and metadata that could not be recorded in theme.json.',
 			'items'       => array( 'type' => 'object' ),
 		);
 	}

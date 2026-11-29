@@ -692,19 +692,72 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 	}
 
 	/**
-	 * @dataProvider versions
+	 * Where on this site's disk the picture of a capture is, made this test's.
+	 *
+	 * @param array $capture What `captured()` returned.
+	 * @return string
 	 */
-	public function test_an_image_from_the_media_library_refuses_the_save( $version ) {
+	private function captured_upload( $capture ) {
+		$uploads = wp_get_upload_dir();
+
+		return str_replace( $uploads['baseurl'], $uploads['basedir'], $capture['ids']['mediaUrl'] );
+	}
+
+	/**
+	 * An image block placed in a template, as each WordPress sends it: the block goes into
+	 * a pattern made for the template, with its file, and the template references it.
+	 *
+	 * @dataProvider versions
+	 *
+	 * @param string $version The WordPress the editor ran on.
+	 */
+	public function test_an_image_from_the_media_library_is_moved_into_a_pattern_of_the_template_s( $version ) {
+		$capture = $this->captured( $version );
+		$this->use_the_captured_theme( $capture );
+		$upload = $this->captured_upload( $capture );
+		wp_mkdir_p( dirname( $upload ) );
+		copy( DIR_TESTDATA . '/images/test-image.png', $upload );
+
+		$response = $this->save_captured( $capture, 'withImage' );
+		unlink( $upload );
+
+		$this->assertSame( 200, $response->get_status() );
+		$file = $this->file( 'templates/page.html' );
+		$this->assertStringContainsString( '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-page-image"} /-->', $file );
+		$this->assertStringNotContainsString( 'wp:image', $file );
+		$this->assertStringNotContainsString( 'uploads', $file );
+		$pattern = $this->file( 'patterns/template-media-page-image.php' );
+		$this->assertStringContainsString( "get_theme_file_uri( 'assets/images/" . basename( $upload ), $pattern );
+		$this->assertStringContainsString( 'Template Media: templates/page', $pattern );
+		$this->assertStringNotContainsString( 'uploads', $pattern );
+		$this->assertStringNotContainsString( 'wp-image-', $pattern );
+		$this->assertFileExists( $this->theme_dir . '/assets/images/' . basename( $upload ) );
+		// The patterns the template placed are still the references they were.
+		$this->assertSame( 1, substr_count( $file, '<!-- wp:pattern {"slug":"simple-theme/theme-unsynced-pattern"} /-->' ) );
+		$this->assertSame( 0, $this->rows() );
+	}
+
+	/**
+	 * The one picture that cannot be moved is one that is not there.
+	 *
+	 * @dataProvider versions
+	 *
+	 * @param string $version The WordPress the editor ran on.
+	 */
+	public function test_an_image_that_is_not_on_this_site_s_disk_refuses_the_save( $version ) {
 		$capture = $this->captured( $version );
 		$this->use_the_captured_theme( $capture );
 		$before = $this->file( 'templates/page.html' );
+		if ( file_exists( $this->captured_upload( $capture ) ) ) {
+			unlink( $this->captured_upload( $capture ) );
+		}
 
 		$response = $this->save_captured( $capture, 'withImage' );
 
 		$this->assertSame( 400, $response->get_status() );
 		$this->assertSame( 'pattern_builder_site_data', $response->get_data()['code'] );
-		$this->assertStringContainsString( 'core/image', $response->get_data()['message'] );
-		$this->assertStringContainsString( '/wp-content/uploads/', $response->get_data()['message'] );
+		$this->assertStringContainsString( 'A core/image block shows', $response->get_data()['message'] );
+		$this->assertStringContainsString( 'there is no such file on this site’s disk', $response->get_data()['message'] );
 		$this->assertSame( $before, $this->file( 'templates/page.html' ) );
 		$this->assertSame( 0, $this->rows() );
 	}
