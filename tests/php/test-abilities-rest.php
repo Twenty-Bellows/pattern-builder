@@ -99,8 +99,12 @@ class Test_Abilities_Rest extends WP_UnitTestCase {
 			}
 		}
 
-		$this->assertCount( 33, $methods );
-		$this->assertSame( array( 'delete-template' ), array_keys( $methods, 'DELETE', true ) );
+		$this->assertCount( 36, $methods );
+		$deletes = array_keys( $methods, 'DELETE', true );
+		sort( $deletes );
+		$this->assertSame( array( 'delete-pattern', 'delete-template' ), $deletes );
+		$this->assertSame( 'POST', $methods['duplicate-pattern'] );
+		$this->assertSame( 'POST', $methods['create-pattern-from-page'] );
 		$this->assertSame( 'POST', $methods['update-pattern'] );
 		$this->assertSame( 'GET', $methods['list-collections'] );
 	}

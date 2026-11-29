@@ -2,7 +2,7 @@
 name: pattern-author
 description: Write WordPress block patterns — hero sections, pricing tables, FAQ lists, CTA bands, testimonials, page layouts — as valid block markup that uses the theme's own design tokens, factored into reusable parts rather than written out longhand. Use this whenever the task involves creating, editing, or composing a block pattern, a theme pattern file, a reusable block, or a section of a block-theme page. Hand-written block markup is invalid far more often than it looks, because invalid markup renders perfectly on the front end and only breaks when someone opens the editor — so reach for this skill even for a "quick" pattern, and especially before writing markup into a theme. To rebuild a design that already exists somewhere — a site, a Figma file, a screenshot — load the design-reproduction skill as well; it decides what to build and how faithfully, and leans on this one to build it.
 metadata:
-  version: 2.0.1
+  version: 2.1.0
 ---
 
 # Authoring block patterns
@@ -122,7 +122,10 @@ patterns, what you are asked for is often close to one that exists. Search
 `list-patterns` (`search`, `keywords`), read what comes back, and decide
 whether to reuse it, add a slot or a variation to it, copy it, or write a new
 one. Before changing one that pages use, `list-pattern-usage` says what the
-change reaches. `references/changing-patterns.md` has the order and the cost.
+change reaches. `references/changing-patterns.md` has the order and the cost,
+and what to use when the section already exists as blocks on a page
+(`create-pattern-from-page`), or a pattern is to be renamed, duplicated or
+deleted.
 
 ### 2. Establish the vocabulary
 
@@ -540,7 +543,7 @@ pattern that references it.
 - `references/block-markup.md` — the attribute-to-markup contract per block, for hand-writing and for debugging
 - `references/composition.md` — factoring into elements, sections and pages
 - `references/design-content-split.md` — Pattern Overrides slots and their silent failures
-- `references/changing-patterns.md`: reusing, extending or copying a pattern that already exists, and what a change to one costs
+- `references/changing-patterns.md`: reusing, extending or copying a pattern that already exists, what a change to one costs, lifting a pattern out of a page, and renaming, duplicating and deleting
 - `references/assets.md` — images and fonts
 - `references/templates.md`: the theme's templates and template parts, what goes in them, and how a write treats a Site Editor customization
 - `references/abilities.md` — asking a running site for what it has

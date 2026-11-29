@@ -1407,7 +1407,7 @@ class Pattern_Builder_Abilities {
 			'design-system'        => __( 'Setting colour, type, spacing or layout beyond the presets every theme shares, or installing a design system.', 'pattern-builder' ),
 			'composition'          => __( 'Building anything bigger than one section, or rebuilding a page that already exists.', 'pattern-builder' ),
 			'design-content-split' => __( 'Writing a synced pattern with slots, or the page that fills them.', 'pattern-builder' ),
-			'changing-patterns'    => __( 'The site already has patterns, or you are changing one that pages use.', 'pattern-builder' ),
+			'changing-patterns'    => __( 'The site already has patterns, or you are changing, renaming, duplicating or deleting one, or making one from blocks on a page.', 'pattern-builder' ),
 			'assets'               => __( 'The pattern needs an image or a typeface.', 'pattern-builder' ),
 			'templates'            => __( 'Writing the theme\'s templates or template parts, or deciding what goes in them when building a whole site.', 'pattern-builder' ),
 			'keeping-current'      => __( 'Bringing these guides to a new WordPress release, or checking an installed copy against the site.', 'pattern-builder' ),

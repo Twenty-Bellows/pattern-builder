@@ -136,6 +136,10 @@ class Test_Abilities extends WP_UnitTestCase {
 			'pattern-builder/get-editor-scripts',
 			'pattern-builder/create-pattern',
 			'pattern-builder/update-pattern',
+			'pattern-builder/copy-plugin-pattern',
+			'pattern-builder/duplicate-pattern',
+			'pattern-builder/delete-pattern',
+			'pattern-builder/create-pattern-from-page',
 			'pattern-builder/add-design-tokens',
 			'pattern-builder/set-global-styles',
 			'pattern-builder/add-block-style-variation',
@@ -172,7 +176,7 @@ class Test_Abilities extends WP_UnitTestCase {
 			$this->assertTrue( $meta['show_in_rest'], $read . ' must be reachable over REST.' );
 		}
 
-		foreach ( array( 'create-pattern', 'update-pattern', 'copy-plugin-pattern', 'add-design-tokens', 'set-global-styles', 'add-block-style-variation', 'set-layout', 'add-asset', 'add-placeholder-image', 'add-font' ) as $write ) {
+		foreach ( array( 'create-pattern', 'update-pattern', 'copy-plugin-pattern', 'duplicate-pattern', 'create-pattern-from-page', 'add-design-tokens', 'set-global-styles', 'add-block-style-variation', 'set-layout', 'add-asset', 'add-placeholder-image', 'add-font' ) as $write ) {
 			$meta = wp_get_ability( 'pattern-builder/' . $write )->get_meta();
 			$this->assertFalse( $meta['annotations']['readonly'], $write . ' is not a read.' );
 			$this->assertFalse(

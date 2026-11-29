@@ -84,6 +84,61 @@ left the pattern exactly as it was, which is rarely what was meant. A
 `description_unchanged` warning means the markup moved and the description did
 not: check it still says what the pattern is for and roughly what is in it.
 
+## A section that is already on a page
+
+Sometimes the pattern already exists as loose blocks: a person built a section
+on a page and now wants it everywhere, or wants it kept in the theme. Don't
+retype it into `create-pattern`. `create-pattern-from-page` lifts the blocks
+out of the page as they are and, for a synced pattern, leaves one instance of
+the new pattern where they were, so the page reads the same.
+
+1. Call it with `postId` alone. Nothing changes; you get the page's `content`,
+   a `hash`, and an outline of its top-level blocks.
+2. Copy the blocks to take out of `content`: from a block's opening comment to
+   the closing comment of that block, or of a later block beside it. Whole
+   blocks, next to each other, in one container. Don't reformat them and don't
+   fix anything on the way; the fragment has to match what the page holds.
+3. Call again with `title`, `blocks`, and a `description` as for any pattern.
+
+It edits the page, which may be published, so say what you are about to do
+before the second call when the person did not ask for exactly that. It is
+refused, with nothing changed, when the page is open in an editor (ask for it
+to be saved and closed), when you may not edit that page, and when the fragment
+no longer matches, which means the page changed after you read it: read again.
+
+One refusal needs a person. A theme pattern can't carry what blocks take from
+this site's database: a Navigation block's menu, a Query Loop's category. When
+taking them out would change what the section shows, the call is refused with
+`pb_page_would_change` and names what would go. Pass that on. `allowChanges`
+goes ahead; `synced: false` makes the pattern and leaves the page as it is.
+
+The answer names the revision holding the page as it was, and carries links to
+the pattern and the page. Put both links in your reply. Validity is still
+yours to check: run the validator over the new pattern's `content`.
+
+## Rename, duplicate, delete
+
+**Rename** is `update-pattern` with `id` and `title` and nothing else. Only the
+title changes. The name (`my-theme/hero`) is the pattern's address, every
+reference points at it, and it stays; so a rename reaches no page.
+
+**Duplicate** with `duplicate-pattern` when the decision above came out at
+"copy it into a new pattern". The copy is the same kind, carries the original's
+markup and settings, and comes back with its `hash`, so the next call can be
+the `update-pattern` that makes it different. Give it a `title` and then a
+description of its own: two patterns with one description are the pair nobody
+can choose between.
+
+**Delete** with `delete-pattern`, which takes two calls on purpose. The first
+deletes nothing and lists every place that places the pattern. Deleting
+rewrites none of them: each shows nothing where the pattern was, with no error
+anywhere, and a deleted theme file is not in any Trash. So show the person the
+list, and only then send `confirmed` with the count as `expectedInstances`.
+Never send `confirmed` on the first call, and never on your own judgement for a
+pattern that is placed somewhere: replace or remove the places first, or ask.
+A pattern you made a moment ago by mistake, placed nowhere, is the one case to
+confirm without asking.
+
 ## When to ask
 
 Decide and say what you decided, as everywhere else. The exception is a genuine
@@ -91,4 +146,5 @@ toss-up between changing a pattern in use and writing a new one, where either
 answer is reasonable and the wrong one is expensive: a near-duplicate nobody
 wanted, or a live page restyled by surprise. Ask then, and name the places
 `list-pattern-usage` returned, because "this would also change these four
-pages" is a question a person can answer at a glance.
+pages" is a question a person can answer at a glance. Deleting a pattern that
+is placed anywhere is always that kind of question.
