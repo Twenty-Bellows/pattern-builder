@@ -102,8 +102,9 @@ class Pattern_Builder_Save_To_Theme {
 	 * the editor was given in `EDITOR_FIELD`. A save over a file that is no longer that
 	 * file is refused, unless `OVERWRITE` says the person has been told and chose to.
 	 */
-	const FILE_READ = 'pattern_builder_file';
-	const OVERWRITE = 'pattern_builder_overwrite';
+	const FILE_READ     = 'pattern_builder_file';
+	const PATTERNS_READ = 'pattern_builder_patterns';
+	const OVERWRITE     = 'pattern_builder_overwrite';
 
 	/**
 	 * The request parameter the editor's script sets on a save nobody pressed Save for:
@@ -1192,13 +1193,18 @@ class Pattern_Builder_Save_To_Theme {
 	 * where the editor left no mark to say so.
 	 *
 	 * WordPress 7.2 marks the one block of a one-block pattern and nothing else; WordPress
-	 * 6.8 marks nothing. So a copy is also known by its place. The file's blocks and the
-	 * saved ones are laid side by side, list by list, every reference on both sides followed
-	 * to the blocks it stands for (`placed_side_by_side()`). A saved block at the place of
-	 * one of a lost reference's top-level blocks, with that block's name, is its copy,
-	 * whatever it gained or lost inside; one that holds a picture moves whole, as one
-	 * pattern, on either version. A saved block at the place of a block the file had around
-	 * the reference is that block, whatever its settings, and is never taken for the copy.
+	 * 6.8 marks nothing. A mark is the editor's word, so each block marked with a lost
+	 * pattern accounts for one of its lost occurrences, and nothing else is looked for in
+	 * its place. What is left is known by its place. The file's blocks and the saved ones are
+	 * laid side by side, list by list, every reference on both sides followed to the blocks
+	 * it stands for (`placed_side_by_side()`). A saved block at the place of one of a lost
+	 * reference's top-level blocks, with that block's name and like it
+	 * (`likeness()`), is its copy, whatever it gained or lost inside; one that holds a
+	 * picture moves whole, as one pattern. A saved block at the place of a block the file had
+	 * around the reference is that block, whatever its settings, and is never taken for the
+	 * copy. A block that 7.2 would have marked, the one of a one-block pattern, and that
+	 * stands at no place, is looked for anywhere among the saved blocks nothing was laid
+	 * beside (`moved_copy()`), so it moves whole on 6.8 too.
 	 *
 	 * @param array[]  $blocks    Parsed blocks, the ones that hold media marked `pbMedia`.
 	 * @param string[] $lost      The file's references nothing was found for, each as often
@@ -1215,14 +1221,21 @@ class Pattern_Builder_Save_To_Theme {
 				$wanted[ $slug ] = isset( $wanted[ $slug ] ) ? $wanted[ $slug ] + 1 : 1;
 			}
 		}
+		foreach ( self::every_block( $blocks ) as $block ) {
+			$mark = isset( $block['attrs']['metadata']['patternName'] ) ? $block['attrs']['metadata']['patternName'] : '';
+			if ( is_string( $mark ) && isset( $wanted[ $mark ] ) && 0 === --$wanted[ $mark ] ) {
+				unset( $wanted[ $mark ] );
+			}
+		}
 		if ( ! $wanted ) {
 			return $blocks;
 		}
 
 		// What the editor read is the customization where there is one, and its places count.
-		$found = array();
+		$found   = array();
+		$claimed = array();
 		foreach ( array_reverse( array_values( $baselines ) ) as $at => $baseline ) {
-			self::placed_side_by_side( parse_blocks( (string) $baseline ), $blocks, array(), $wanted, $at, $found );
+			self::placed_side_by_side( parse_blocks( (string) $baseline ), $blocks, array(), $wanted, $at, $found, $claimed );
 		}
 
 		$taken = array();
@@ -1232,10 +1245,108 @@ class Pattern_Builder_Save_To_Theme {
 				continue;
 			}
 			$taken[ $slug ][ $copy['occurrence'] ] = true;
-			$blocks                                = self::with_copy_marked( $blocks, $copy['path'], $slug, (string) $registry->get_registered( $slug )['title'] );
+			$blocks                                = self::with_copy_marked( $blocks, $copy['path'], $copy['as'], (string) $registry->get_registered( $copy['as'] )['title'] );
+		}
+
+		foreach ( $wanted as $slug => $count ) {
+			$slots = self::expanded( array( self::reference( $slug ) ) );
+			for ( $left = $count - count( isset( $taken[ $slug ] ) ? $taken[ $slug ] : array() ); $left > 0; $left-- ) {
+				$moved = false;
+				foreach ( $slots as $slot ) {
+					$as = self::named_copy( $slot, $slug, 1 === count( $slots ) );
+					if ( '' === $as ) {
+						continue;
+					}
+					$path = self::moved_copy( $blocks, $slot, $claimed );
+					if ( null !== $path ) {
+						$claimed[ implode( '/', $path ) ] = true;
+						$blocks                           = self::with_copy_marked( $blocks, $path, $as, (string) $registry->get_registered( $as )['title'] );
+						$moved                            = true;
+					}
+				}
+				if ( ! $moved ) {
+					break;
+				}
+			}
 		}
 
 		return $blocks;
+	}
+
+	/**
+	 * Which pattern a block of a pattern is the copy of when it stands nowhere near its
+	 * place: the one a WordPress that marks would have marked it with. That is the pattern
+	 * itself when it is one block, or a one-block pattern it places as one of its blocks.
+	 *
+	 * @param array  $slot   One of the pattern's top-level blocks, references followed.
+	 * @param string $slug   The pattern.
+	 * @param bool   $single Whether the pattern is that one block.
+	 * @return string The pattern the copy is named after; empty when it is not looked for.
+	 */
+	private static function named_copy( $slot, $slug, $single ) {
+		$mark = isset( $slot['attrs']['metadata']['patternName'] ) && is_string( $slot['attrs']['metadata']['patternName'] ) ? $slot['attrs']['metadata']['patternName'] : '';
+		if ( '' !== $mark && WP_Block_Patterns_Registry::get_instance()->is_registered( $mark ) ) {
+			return $mark;
+		}
+
+		return $single ? $slug : '';
+	}
+
+	/**
+	 * Where, among the saved blocks nothing was laid beside, the copy of one of a pattern's
+	 * blocks went: the block with its name that holds a picture and is most like it, and
+	 * like it enough (`likeness()`). A block inside or around a copy already found, or
+	 * inside a block that moves with its picture, is none.
+	 *
+	 * @param array[] $blocks  Parsed blocks, the ones that hold media marked `pbMedia`.
+	 * @param array   $slot    The pattern's block, references followed.
+	 * @param bool[]  $claimed The paths of the saved blocks laid beside one of the file's.
+	 * @param int[]   $path    Where the blocks are.
+	 * @return int[]|null The path of the copy, or null.
+	 */
+	private static function moved_copy( $blocks, $slot, $claimed, $path = array() ) {
+		$names = self::names_of( $slot );
+		$best  = null;
+		$walk  = static function ( $list, $at ) use ( &$walk, &$best, $slot, $names, $claimed ) {
+			foreach ( $list as $index => $block ) {
+				if ( empty( $block['blockName'] ) || ! empty( $block['pbCopy'] ) ) {
+					continue;
+				}
+				$here = array_merge( $at, array( $index ) );
+				if ( $block['blockName'] === $slot['blockName'] && ! isset( $claimed[ implode( '/', $here ) ] ) && self::media_paths( $block ) && ! self::holds_a_copy( $block ) ) {
+					$expanded = self::expanded( array( $block ) );
+					$like     = $expanded ? self::likeness( $names, self::names_of( $expanded[0] ) ) : null;
+					if ( null !== $like && ( null === $best || $like > $best['like'] ) ) {
+						$best = array(
+							'like' => $like,
+							'path' => $here,
+						);
+					}
+				}
+				if ( empty( $block['pbMedia'] ) && ! empty( $block['innerBlocks'] ) ) {
+					$walk( $block['innerBlocks'], $here );
+				}
+			}
+		};
+		$walk( $blocks, $path );
+
+		return null === $best ? null : $best['path'];
+	}
+
+	/**
+	 * Whether a block holds a block already marked as a pattern's copy.
+	 *
+	 * @param array $block A parsed block.
+	 * @return bool
+	 */
+	private static function holds_a_copy( $block ) {
+		foreach ( self::every_block( isset( $block['innerBlocks'] ) ? (array) $block['innerBlocks'] : array() ) as $inner ) {
+			if ( ! empty( $inner['pbCopy'] ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -1246,30 +1357,34 @@ class Pattern_Builder_Save_To_Theme {
 	 *
 	 * Each list is read with every reference followed, so a pattern of several blocks takes
 	 * as many places on either side, and a restored reference stands beside the reference
-	 * it was. The lists are matched by the longest run of blocks of the same names in the
-	 * same order, blocks that are the same counting for more, so a block someone added or
+	 * it was. The lists are matched by `side_by_side()`, so a block someone added, moved or
 	 * took out moves nothing else from its place.
 	 *
-	 * @param array[] $file   Sibling blocks of the file.
-	 * @param array[] $saved  The saved sibling blocks in their place.
-	 * @param int[]   $path   Where the saved list is: the index of each block on the way.
-	 * @param int[]   $wanted The lost patterns, by slug.
-	 * @param int     $source Which baseline the file's blocks are of.
-	 * @param array[] $found  Each place found: `path`, `slug`, `occurrence`.
+	 * @param array[] $file    Sibling blocks of the file.
+	 * @param array[] $saved   The saved sibling blocks in their place.
+	 * @param int[]   $path    Where the saved list is: the index of each block on the way.
+	 * @param int[]   $wanted  The lost patterns, by slug.
+	 * @param int     $source  Which baseline the file's blocks are of.
+	 * @param array[] $found   Each place found: `path`, `slug`, `as` (the pattern the copy
+	 *                         is named after), `occurrence`.
+	 * @param bool[]  $claimed The path of each saved block laid beside one of the file's.
 	 * @return void
 	 */
-	private static function placed_side_by_side( $file, $saved, $path, $wanted, $source, &$found ) {
+	private static function placed_side_by_side( $file, $saved, $path, $wanted, $source, &$found, &$claimed ) {
 		$theirs = array();
 		foreach ( $file as $index => $block ) {
 			if ( ! self::is_named( $block ) ) {
 				continue;
 			}
 			if ( self::is_plain_reference( $block ) ) {
-				foreach ( self::expanded( array( $block ) ) as $slot => $top ) {
+				$slots = self::expanded( array( $block ) );
+				foreach ( $slots as $slot => $top ) {
 					$theirs[] = array(
 						'name'       => (string) $top['blockName'],
 						'signature'  => self::signature( $top ),
+						'names'      => self::names_of( $top ),
 						'slug'       => $block['attrs']['slug'],
+						'as'         => self::named_copy( $top, $block['attrs']['slug'], true ),
 						'occurrence' => $source . ':' . implode( '/', $path ) . '/' . $index . ':' . $slot,
 					);
 				}
@@ -1279,6 +1394,7 @@ class Pattern_Builder_Save_To_Theme {
 			$theirs[] = array(
 				'name'      => (string) $block['blockName'],
 				'signature' => $expanded ? self::signature( $expanded[0] ) : '',
+				'names'     => $expanded ? self::names_of( $expanded[0] ) : array( (string) $block['blockName'] ),
 				'around'    => self::references_any( array( $block ), $wanted ) ? $block : null,
 			);
 		}
@@ -1295,6 +1411,7 @@ class Pattern_Builder_Save_To_Theme {
 				$ours[]   = array(
 					'name'      => (string) $top['blockName'],
 					'signature' => $expanded ? self::signature( $expanded[0] ) : '',
+					'names'     => $expanded ? self::names_of( $expanded[0] ) : array( (string) $top['blockName'] ),
 					'index'     => $reference ? null : $index,
 				);
 			}
@@ -1306,39 +1423,67 @@ class Pattern_Builder_Save_To_Theme {
 			if ( null === $index ) {
 				continue;
 			}
+			$claimed[ implode( '/', array_merge( $path, array( $index ) ) ) ] = true;
 
 			if ( isset( $theirs[ $their ]['slug'] ) ) {
 				if ( isset( $wanted[ $theirs[ $their ]['slug'] ] ) ) {
 					$found[] = array(
 						'path'       => array_merge( $path, array( $index ) ),
 						'slug'       => $theirs[ $their ]['slug'],
+						'as'         => $theirs[ $their ]['as'],
 						'occurrence' => preg_replace( '/:\d+$/', '', $theirs[ $their ]['occurrence'] ),
 					);
 				}
 			} elseif ( null !== $theirs[ $their ]['around'] && empty( $saved[ $index ]['pbMedia'] ) && ! empty( $saved[ $index ]['innerBlocks'] ) ) {
 				// A block that moves with its picture takes whatever it holds along.
-				self::placed_side_by_side( (array) $theirs[ $their ]['around']['innerBlocks'], $saved[ $index ]['innerBlocks'], array_merge( $path, array( $index ) ), $wanted, $source, $found );
+				self::placed_side_by_side( (array) $theirs[ $their ]['around']['innerBlocks'], $saved[ $index ]['innerBlocks'], array_merge( $path, array( $index ) ), $wanted, $source, $found, $claimed );
 			}
 		}
 	}
 
 	/**
-	 * Which of two lists of blocks stand in each other's places: the longest match of blocks
-	 * of the same name in the same order, a block the same on both sides counting twice.
+	 * Which of two lists of blocks stand in each other's places.
 	 *
-	 * @param array[] $theirs Each a `name` and a `signature`.
-	 * @param array[] $ours   Each a `name` and a `signature`.
+	 * Two blocks can stand in each other's place when they have the same name and are the
+	 * same block, or are like each other enough (`likeness()`). Of the ways to lay the lists
+	 * side by side in their order, the one taken pairs the most such blocks, a block the
+	 * same on both sides counting twice; between ways that pair as many, the one whose
+	 * pairs are most alike. So a block of the same name that shares less with the one in a
+	 * place than another block does is not taken for it.
+	 *
+	 * @param array[] $theirs Each a `name`, a `signature` and its `names` (`names_of()`).
+	 * @param array[] $ours   Each a `name`, a `signature` and its `names`.
 	 * @return int[][] Pairs of indexes, in order.
 	 */
 	private static function side_by_side( $theirs, $ours ) {
-		$rows  = count( $theirs );
-		$cols  = count( $ours );
+		$rows = count( $theirs );
+		$cols = count( $ours );
+
+		// A pair's worth: how much it counts first, how alike its blocks are after that.
+		$unit = 1;
+		foreach ( $theirs as $their ) {
+			$unit += 1024 * count( $their['names'] );
+		}
+		$worth = array();
+		for ( $row = 0; $row < $rows; $row++ ) {
+			for ( $col = 0; $col < $cols; $col++ ) {
+				if ( $theirs[ $row ]['name'] !== $ours[ $col ]['name'] ) {
+					continue;
+				}
+				$same = $theirs[ $row ]['signature'] === $ours[ $col ]['signature'];
+				$like = self::likeness( $theirs[ $row ]['names'], $ours[ $col ]['names'] );
+				if ( $same || null !== $like ) {
+					$worth[ $row ][ $col ] = ( $same ? 2 : 1 ) * $unit + (int) $like;
+				}
+			}
+		}
+
 		$score = array_fill( 0, $rows + 1, array_fill( 0, $cols + 1, 0 ) );
 		for ( $row = $rows - 1; $row >= 0; $row-- ) {
 			for ( $col = $cols - 1; $col >= 0; $col-- ) {
 				$best = max( $score[ $row + 1 ][ $col ], $score[ $row ][ $col + 1 ] );
-				if ( $theirs[ $row ]['name'] === $ours[ $col ]['name'] ) {
-					$best = max( $best, $score[ $row + 1 ][ $col + 1 ] + ( $theirs[ $row ]['signature'] === $ours[ $col ]['signature'] ? 2 : 1 ) );
+				if ( isset( $worth[ $row ][ $col ] ) ) {
+					$best = max( $best, $score[ $row + 1 ][ $col + 1 ] + $worth[ $row ][ $col ] );
 				}
 				$score[ $row ][ $col ] = $best;
 			}
@@ -1348,8 +1493,7 @@ class Pattern_Builder_Save_To_Theme {
 		$row   = 0;
 		$col   = 0;
 		while ( $row < $rows && $col < $cols ) {
-			$same = $theirs[ $row ]['name'] === $ours[ $col ]['name'];
-			if ( $same && $score[ $row ][ $col ] === $score[ $row + 1 ][ $col + 1 ] + ( $theirs[ $row ]['signature'] === $ours[ $col ]['signature'] ? 2 : 1 ) ) {
+			if ( isset( $worth[ $row ][ $col ] ) && $score[ $row ][ $col ] === $score[ $row + 1 ][ $col + 1 ] + $worth[ $row ][ $col ] ) {
 				$pairs[] = array( $row, $col );
 				++$row;
 				++$col;
@@ -1361,6 +1505,68 @@ class Pattern_Builder_Save_To_Theme {
 		}
 
 		return $pairs;
+	}
+
+	/**
+	 * The names of a block and of every block inside it, depth first: what `likeness()`
+	 * compares. At most the first 256, which is more than any copy worth telling apart
+	 * holds.
+	 *
+	 * @param array $block A parsed block whose references were followed.
+	 * @return string[]
+	 */
+	private static function names_of( $block ) {
+		$names = array();
+		$walk  = static function ( $one ) use ( &$walk, &$names ) {
+			if ( count( $names ) >= 256 || empty( $one['blockName'] ) ) {
+				return;
+			}
+			$names[] = (string) $one['blockName'];
+			foreach ( isset( $one['innerBlocks'] ) ? (array) $one['innerBlocks'] : array() as $inner ) {
+				$walk( $inner );
+			}
+		};
+		$walk( $block );
+
+		return $names;
+	}
+
+	/**
+	 * How like a block is to the block of the file or of a pattern it may stand in for, by
+	 * their shapes: the longest run of block names the two share in the same order, depth
+	 * first, the block's own name included, and after that the nearer their sizes the
+	 * better. Settings and words are not compared: the copy is someone's to change.
+	 *
+	 * A block is like enough only when it shares more than its own name with one that holds
+	 * blocks: a group of a heading and a picture is not stood in for by a group of a cover.
+	 * One that holds nothing is stood in for by any block of its name.
+	 *
+	 * @param string[] $theirs The names of the file's or the pattern's block (`names_of()`).
+	 * @param string[] $ours   The names of the saved block.
+	 * @return int|null How alike, more being more; null when not like enough.
+	 */
+	private static function likeness( $theirs, $ours ) {
+		$rows = count( $theirs );
+		$cols = count( $ours );
+		if ( ! $rows || ! $cols ) {
+			return null;
+		}
+
+		$previous = array_fill( 0, $cols + 1, 0 );
+		for ( $row = 1; $row <= $rows; $row++ ) {
+			$current = array( 0 );
+			for ( $col = 1; $col <= $cols; $col++ ) {
+				$current[ $col ] = $theirs[ $row - 1 ] === $ours[ $col - 1 ] ? $previous[ $col - 1 ] + 1 : max( $previous[ $col ], $current[ $col - 1 ] );
+			}
+			$previous = $current;
+		}
+		$shared = $previous[ $cols ];
+
+		if ( $shared < min( 2, $rows ) ) {
+			return null;
+		}
+
+		return $shared * 1024 - min( 1023, abs( $rows - $cols ) );
 	}
 
 	/**
