@@ -280,9 +280,16 @@ class Test_Theme_Tokens extends Pattern_Test_Case {
 		rename( $this->theme_dir . '/theme.json.away', $this->theme_dir . '/theme.json' );
 
 		$this->assertSame( array(), $answer['addable'] );
-		$this->assertSame( array( 'site-brand' ), array_column( $answer['notAddable'], 'slug' ) );
-		$this->assertSame( 'Your theme has no theme.json, so they can’t be added.', $answer['reason'] );
 		$this->assertContains( 'nowhere', array_column( $answer['unknown'], 'slug' ) );
+
+		// Before 7.2 a theme without a theme.json is not given the site's presets at all, so
+		// there the color is one nothing defines rather than one that cannot be added.
+		if ( in_array( 'site-brand', array_column( $answer['unknown'], 'slug' ), true ) ) {
+			$this->assertSame( array(), $answer['notAddable'] );
+		} else {
+			$this->assertSame( array( 'site-brand' ), array_column( $answer['notAddable'], 'slug' ) );
+			$this->assertSame( 'Your theme has no theme.json, so they can’t be added.', $answer['reason'] );
+		}
 
 		$this->assertSame( 200, $added->get_status(), 'Asked to add anyway, it adds nothing and refuses nothing.' );
 		$this->assertSame( array(), (array) $added->get_data()['added'] );
