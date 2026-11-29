@@ -23,6 +23,7 @@ import { store as noticesStore } from '@wordpress/notices';
 import { addQueryArgs } from '@wordpress/url';
 
 import {
+	DOCUMENT_PARAM,
 	EDITOR_FIELD,
 	FALLBACK_PARAM,
 	FILE_CHANGED,
@@ -263,7 +264,11 @@ function reportRefusals() {
 		if ( message ) {
 			coreFailureExpected = true;
 			dispatch( noticesStore ).createErrorNotice( message, {
-				id: REFUSED_NOTICE,
+				// One notice for each file, so each can be saved anyway by itself.
+				id:
+					error.code === FILE_CHANGED
+						? `${ REFUSED_NOTICE }/${ name }/${ key }`
+						: REFUSED_NOTICE,
 				// The file changed under the editor. What is on screen is the person's
 				// to keep if they say so, now that they have been told.
 				actions:
@@ -388,6 +393,20 @@ function menusSaved() {
 }
 
 /**
+ * A template as the editor writes it when nobody has touched it.
+ *
+ * @param {string} content The template's markup, as it was read.
+ * @return {string} The same, parsed and written back by the editor.
+ */
+function documentAsRead( content ) {
+	try {
+		return serialize( parse( content ) );
+	} catch {
+		return content;
+	}
+}
+
+/**
  * A template's save request with what the server compares the saved blocks against: the
  * editor's own writing of each pattern the template may hold a copy of, and when the
  * template was read.
@@ -434,6 +453,13 @@ async function withEvidence( options ) {
 			...( read ? { [ READ_PARAM ]: read } : {} ),
 			...( typeof file === 'string' ? { [ FILE_PARAM ]: file } : {} ),
 			...( overwrite ? { [ OVERWRITE_PARAM ]: true } : {} ),
+			// A save sent after a menu may differ from the template as it was read in
+			// its menus alone, and the editor's own writing of what it read is what
+			// that is measured against: parsing rewrites blocks nobody touched.
+			...( options.data[ FOLLOWS_MENU_PARAM ] &&
+			typeof record?.content?.raw === 'string'
+				? { [ DOCUMENT_PARAM ]: documentAsRead( record.content.raw ) }
+				: {} ),
 			...( menusMade.size
 				? { [ FALLBACK_PARAM ]: [ ...menusMade ] }
 				: {} ),
@@ -741,6 +767,17 @@ export function installSaveToThemeMonitor() {
 
 		for ( const { kind, name, key } of beingSaved ) {
 			saving.set( `${ kind }/${ name }/${ key }`, { kind, name, key } );
+
+			// What this file's last save was refused for no longer stands; another
+			// file's refusal does, until that file is saved again.
+			const refusal = `${ REFUSED_NOTICE }/${ name }/${ key }`;
+			if (
+				select( noticesStore )
+					.getNotices()
+					.some( ( notice ) => notice.id === refusal )
+			) {
+				dispatch( noticesStore ).removeNotice( refusal );
+			}
 		}
 
 		reportRefusals();

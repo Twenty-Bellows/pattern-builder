@@ -2135,7 +2135,10 @@ is there, which is what a request sent twice comes to; and a save sent with
 `pattern_builder_overwrite`, which the editor sends when the person, shown the
 refusal, chooses **Save anyway**. The mark is the content's, not a time, so two
 saves in a row never trip it: each answer carries the new mark. A request that
-sends no mark is not checked, which is every client but the editor.
+sends no mark is not checked, which is every client but the editor, and an
+editor that was opened while the switch was off: it was sent no mark, and its
+saves are unchecked until its page is loaded again. When one Save holds several
+files that changed, each has its own notice and its own Save anyway.
 
 **The answer is core's own.** Once the file is written the template is read
 back with `get_block_template()` and prepared by the same controller, so the
@@ -2363,13 +2366,20 @@ Nobody pressed Save for that, so it is held to less than a save is:
 - **Not one with edits of its own** that were left out of the Save; its own
   next save writes the menu.
 - **It says what it is,** with `pattern_builder_follows_menu`, and the server
-  writes it only if nothing but the file's Navigation blocks would change: the
-  blocks sent and the file, every reference followed and every Navigation block
-  set aside, have to be the same, by the witnesses or by the files
-  (`shape_without_menus()`). When they are not, the file is no longer what this
-  editor shows, because someone else saved it or because the blocks were never
-  this template's; the answer is the same 409, the file is left alone, and the
-  monitor says in a notice that the menu was saved and the part was not updated.
+  holds it to three things before it writes anything. The file has to be the
+  one this editor read: the save carries the file's mark like any other, and
+  where the mark is missing or is not the file's, it is refused, with no Save
+  anyway to offer. It may not have a picture to move into a pattern, which is
+  more than a menu. And what it would write has to be the template as the
+  editor read it, every reference followed, but for the menus its Navigation
+  blocks name or hold; a Navigation block's own settings are the template's and
+  have to be the same (`shape_without_menus()`). "As the editor read it" is the
+  file, or the editor's own writing of the file, which the save carries as
+  `pattern_builder_document`: WordPress 7.2 rewrites a part written by hand as
+  it parses it, a button's `width`, a text alignment, a Post Date, so an
+  untouched part does not come back as its file. Each refusal is the same 409
+  and says which of the three it was; the file is left alone, and the monitor
+  says in a notice that the menu was saved and the part was not updated.
 
 **A link becomes a path.** An address on this site that isn't a file becomes a
 path from the site's root, so the file reads the same wherever the theme goes.

@@ -1340,6 +1340,7 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 		$menu = $this->menu( '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->' );
 		$with = array(
 			Pattern_Builder_Save_To_Theme::FOLLOWS_MENU  => true,
+			Pattern_Builder_Save_To_Theme::FILE_READ     => md5( $file ),
 			Pattern_Builder_Save_To_Theme::READ_AT       => time(),
 			Pattern_Builder_Save_To_Theme::CHANGED_MENUS => array( $menu ),
 		);
@@ -1366,6 +1367,7 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 			'<!-- wp:navigation {"ref":' . $menu . "} /-->\n\n<!-- wp:paragraph -->\n<p>As the file was when this editor opened it</p>\n<!-- /wp:paragraph -->",
 			array(
 				Pattern_Builder_Save_To_Theme::FOLLOWS_MENU  => true,
+				Pattern_Builder_Save_To_Theme::FILE_READ     => md5( "<!-- wp:navigation /-->\n\n<!-- wp:paragraph -->\n<p>As the file was when this editor opened it</p>\n<!-- /wp:paragraph -->\n" ),
 				Pattern_Builder_Save_To_Theme::READ_AT       => time(),
 				Pattern_Builder_Save_To_Theme::CHANGED_MENUS => array( $menu ),
 			)
@@ -1373,8 +1375,71 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 
 		$this->assertSame( 409, $response->get_status() );
 		$this->assertSame( Pattern_Builder_Save_To_Theme::FILE_CHANGED, $response->get_data()['code'] );
-		$this->assertStringContainsString( 'parts/header.html was not updated', $this->said( $response ) );
+		$this->assertStringContainsString( 'parts/header.html was not updated with it: the file is not the one this editor read', $this->said( $response ) );
 		$this->assertSame( $theirs, $this->file( 'parts/header.html' ) );
+	}
+
+	/**
+	 * Someone else changed the Navigation block itself, its settings and its links, since
+	 * this editor read the file. A save sent after a menu carries the block as it was.
+	 */
+	public function test_a_save_that_follows_a_menu_does_not_undo_a_change_to_the_navigation_block() {
+		$theirs = "<!-- wp:navigation {\"overlayMenu\":\"always\",\"className\":\"theirs\"} -->\n" . '<!-- wp:navigation-link {"label":"Their link","url":"/theirs/"} /-->' . "\n<!-- /wp:navigation -->\n\n<!-- wp:paragraph -->\n<p>Same</p>\n<!-- /wp:paragraph -->\n";
+		file_put_contents( $this->theme_dir . '/parts/header.html', $theirs );
+		$menu = $this->menu( '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->' );
+		$sent = '<!-- wp:navigation {"ref":' . $menu . "} /-->\n\n<!-- wp:paragraph -->\n<p>Same</p>\n<!-- /wp:paragraph -->";
+		$with = array(
+			Pattern_Builder_Save_To_Theme::FOLLOWS_MENU  => true,
+			Pattern_Builder_Save_To_Theme::READ_AT       => time(),
+			Pattern_Builder_Save_To_Theme::CHANGED_MENUS => array( $menu ),
+		);
+
+		// With the mark of the file it read, with none, and with the right mark but the
+		// block's settings not the file's.
+		foreach ( array( md5( 'the file as it was' ), null, md5( $theirs ) ) as $mark ) {
+			$response = $this->save( $sent, null === $mark ? $with : $with + array( Pattern_Builder_Save_To_Theme::FILE_READ => $mark ) );
+
+			$this->assertSame( 409, $response->get_status() );
+			$this->assertSame( $theirs, $this->file( 'parts/header.html' ) );
+		}
+		$this->assertStringContainsString( 'differs from the file in more than its menu', $this->said( $response ) );
+	}
+
+	/**
+	 * A part written by hand, which an editor rewrites as it parses it: a button's width
+	 * moves into its style on WordPress 7.2. Nobody changed it, and with the editor's own
+	 * writing of the part to compare against, the save that follows a menu knows so.
+	 */
+	public function test_a_save_that_follows_a_menu_knows_a_hand_written_part_by_the_editor_s_writing_of_it() {
+		$button = static function ( $attributes, $classes ) {
+			return "<!-- wp:buttons -->\n<div class=\"wp-block-buttons\"><!-- wp:button $attributes -->\n<div class=\"wp-block-button$classes\"><a class=\"wp-block-button__link wp-element-button\" href=\"#\">Subscribe</a></div>\n<!-- /wp:button --></div>\n<!-- /wp:buttons -->";
+		};
+		$file   = "<!-- wp:navigation /-->\n\n" . $button( '{"width":100}', ' has-custom-width wp-block-button__width-100' ) . "\n";
+		$editor = $button( '{"style":{"dimensions":{"width":"100%"}}}', '' );
+		file_put_contents( $this->theme_dir . '/parts/header.html', $file );
+		$menu = $this->menu( '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->' );
+		$sent = '<!-- wp:navigation {"ref":' . $menu . "} /-->\n\n" . $editor;
+		$with = array(
+			Pattern_Builder_Save_To_Theme::FOLLOWS_MENU  => true,
+			Pattern_Builder_Save_To_Theme::FILE_READ     => md5( $file ),
+			Pattern_Builder_Save_To_Theme::READ_AT       => time(),
+			Pattern_Builder_Save_To_Theme::CHANGED_MENUS => array( $menu ),
+		);
+
+		$refused = $this->save( $sent, $with );
+		$this->assertSame( 409, $refused->get_status() );
+		$this->assertStringNotContainsString( 'elsewhere', $this->said( $refused ) );
+		$this->assertSame( $file, $this->file( 'parts/header.html' ) );
+
+		$response = $this->save( $sent, $with + array( Pattern_Builder_Save_To_Theme::DOCUMENT => "<!-- wp:navigation /-->\n\n" . $editor ) );
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertStringContainsString( '"label":"Shop"', $this->file( 'parts/header.html' ) );
+
+		// The editor's writing of the part does not stand in for other blocks.
+		file_put_contents( $this->theme_dir . '/parts/header.html', $file );
+		$other = $this->save( $sent . "\n\n<!-- wp:site-tagline /-->", $with + array( Pattern_Builder_Save_To_Theme::DOCUMENT => "<!-- wp:navigation /-->\n\n" . $editor ) );
+		$this->assertSame( 409, $other->get_status() );
+		$this->assertSame( $file, $this->file( 'parts/header.html' ) );
 	}
 
 	/**
@@ -1391,6 +1456,7 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 			$request = new WP_REST_Request( 'PUT', '/wp/v2/templates/' . get_stylesheet() . '//index' );
 			$request->set_param( 'content', $content );
 			$request->set_param( Pattern_Builder_Save_To_Theme::FOLLOWS_MENU, true );
+			$request->set_param( Pattern_Builder_Save_To_Theme::FILE_READ, md5( (string) $this->file( 'templates/index.html' ) ) );
 			$response = rest_get_server()->dispatch( $request );
 
 			$this->assertSame( 409, $response->get_status() );
@@ -1413,6 +1479,7 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 		$shown   = str_replace( array( '<!-- wp:group -->', '<!-- wp:navigation /-->' ), array( '<!-- wp:group {"metadata":{"patternName":"pb-test/head","name":"Head"}} -->', '<!-- wp:navigation {"ref":' . $menu . '} /-->' ), $witness );
 		$with    = array(
 			Pattern_Builder_Save_To_Theme::FOLLOWS_MENU  => true,
+			Pattern_Builder_Save_To_Theme::FILE_READ     => md5( '<!-- wp:pattern {"slug":"pb-test/head"} /-->' . "\n" ),
 			Pattern_Builder_Save_To_Theme::READ_AT       => time(),
 			Pattern_Builder_Save_To_Theme::CHANGED_MENUS => array( $menu ),
 		);

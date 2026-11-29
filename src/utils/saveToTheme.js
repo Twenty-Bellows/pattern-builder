@@ -224,6 +224,12 @@ export const OVERWRITE_PARAM = 'pattern_builder_overwrite';
 export const FOLLOWS_MENU_PARAM = 'pattern_builder_follows_menu';
 
 /**
+ * The request parameter that carries, with a save sent after a menu, the editor's own
+ * writing of the template as it read it.
+ */
+export const DOCUMENT_PARAM = 'pattern_builder_document';
+
+/**
  * The request parameter that names the menu WordPress gave the editor for Navigation
  * blocks that name none.
  */

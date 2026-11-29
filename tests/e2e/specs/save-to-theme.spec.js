@@ -1415,6 +1415,114 @@ test.describe( 'A template part someone else saved while it was open here', () =
 		expect( await site.themeFile( HEADER_FILE ) ).toBe( theirs + '\n' );
 	} );
 
+	test( 'is still written when it is only this editor that rewrote a part written by hand', async ( {
+		admin,
+		page,
+		site,
+	} ) => {
+		// Markup as a person writes it, which WordPress 7.2 rewrites as it parses it:
+		// a button's width, a text alignment, a Post Date.
+		const written = ( name ) =>
+			fs
+				.readFileSync( join( SURVIVORS, `${ name }.php` ), 'utf8' )
+				.replace( /^[\s\S]*?\?>\n/, '' );
+		await site.writeThemeFile(
+			HEADER_FILE,
+			'<!-- wp:navigation /-->\n\n' +
+				written( 'wide-button' ) +
+				'\n' +
+				written( 'post-date' )
+		);
+
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await addMenuLink( page, 'Shop' );
+		await saveInSiteEditor( page );
+
+		await expect(
+			snackbar( page, 'Saved to theme · parts/header.html' )
+		).toBeVisible();
+		await expect( notice( page, /was not updated with it/ ) ).toHaveCount(
+			0
+		);
+		expect( await site.themeFile( HEADER_FILE ) ).toContain(
+			'<!-- wp:navigation-link {"label":"Shop","url":"/shop/","kind":"custom"} /-->'
+		);
+	} );
+
+	test( 'offers Save anyway for each file of one Save that changed', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template',
+			'simple-theme//page'
+		);
+		await page.waitForFunction( () => {
+			const { getBlocksByName, getBlockAttributes } =
+				window.wp.data.select( 'core/block-editor' );
+			const menus = getBlocksByName( 'core/navigation' );
+
+			return (
+				menus.length === 2 &&
+				menus.every( ( id ) => getBlockAttributes( id ).ref )
+			);
+		} );
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Added to the page template' },
+		} );
+		await page.evaluate( () =>
+			window.wp.data
+				.dispatch( 'core' )
+				.editEntityRecord(
+					'postType',
+					'wp_template_part',
+					'simple-theme//footer',
+					{
+						content:
+							'<!-- wp:paragraph -->\n<p>Footer, changed here</p>\n<!-- /wp:paragraph -->',
+					}
+				)
+		);
+
+		// Both files are changed elsewhere before this editor saves.
+		await site.writeThemeFile(
+			PAGE_FILE,
+			( await site.themeFile( PAGE_FILE ) ) +
+				'\n<!-- wp:site-tagline /-->\n'
+		);
+		await site.writeThemeFile(
+			'parts/footer.html',
+			( await site.themeFile( 'parts/footer.html' ) ) +
+				'\n<!-- wp:site-tagline /-->\n'
+		);
+		await saveInSiteEditor( page );
+
+		for ( const file of [ 'templates/page.html', 'parts/footer.html' ] ) {
+			await expect(
+				notice(
+					page,
+					`Nothing was saved, because ${ file } changed after this editor read it`
+				)
+			).toBeVisible();
+		}
+		await expect( noticeButton( page, 'Save anyway' ) ).toHaveCount( 2 );
+
+		await noticeButton( page, 'Save anyway' ).first().click();
+		await expect( noticeButton( page, 'Save anyway' ) ).toHaveCount( 1 );
+		await noticeButton( page, 'Save anyway' ).click();
+
+		await expect
+			.poll( () => site.themeFile( PAGE_FILE ) )
+			.toContain( 'Added to the page template' );
+		await expect
+			.poll( () => site.themeFile( 'parts/footer.html' ) )
+			.toContain( 'Footer, changed here' );
+	} );
+
 	test( 'refuses this editor’s own Save until the person chooses to save anyway', async ( {
 		admin,
 		editor,

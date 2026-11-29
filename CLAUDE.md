@@ -153,9 +153,10 @@ The things that bite. Each is expanded in the document beside it.
 - **A save nobody asked for changes nothing but a menu, and no save writes over
   a file its editor never saw.** The editor's script saves a template by itself
   in one case, after a menu shown in that template's own blocks was changed,
-  and the server writes it only if nothing but Navigation blocks would differ
-  from the file. Every editor save says which file it read and is refused when
-  the file has changed, until the person chooses to save anyway. A file moved
+  and the server writes it only if the file is the one that editor read and
+  nothing but the menus its Navigation blocks name would differ. Every editor
+  save says which file it read and is refused when the file has changed; a
+  person can then choose to save anyway, and the script's own save cannot. A file moved
   into `assets` never replaces a different file of the same name.
   ([architecture](docs/architecture.md#save-goes-to-the-theme))
 - **A save to the theme writes over a pattern only if it made it.** A pattern

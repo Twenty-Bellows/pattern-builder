@@ -113,6 +113,14 @@ class Pattern_Builder_Save_To_Theme {
 	const FOLLOWS_MENU = 'pattern_builder_follows_menu';
 
 	/**
+	 * The request parameter that carries, with a save sent after a menu, the editor's own
+	 * writing of the template as it read it: what the save may differ from in its menus
+	 * and in nothing else. An editor rewrites blocks as it parses them, wherever they came
+	 * from, so the file as written by hand is not what an unchanged template comes back as.
+	 */
+	const DOCUMENT = 'pattern_builder_document';
+
+	/**
 	 * The request parameter that lists the menus nobody built: the ones WordPress gave the
 	 * editor for Navigation blocks that name none, which it makes of a classic menu or of
 	 * the site's pages the moment it is asked, and that the editor has not saved since.
@@ -204,6 +212,14 @@ class Pattern_Builder_Save_To_Theme {
 	 * @var bool
 	 */
 	private static $follows_menu = false;
+
+	/**
+	 * The editor's own writing of the template as it read it, sent with a save that
+	 * follows a menu; null when it sent none.
+	 *
+	 * @var string|null
+	 */
+	private static $document = null;
 
 	/**
 	 * Hooks the interception and the switch's route.
@@ -301,6 +317,7 @@ class Pattern_Builder_Save_To_Theme {
 		self::$file_read      = is_string( $request[ self::FILE_READ ] ) ? $request[ self::FILE_READ ] : null;
 		self::$overwrite      = true === rest_sanitize_boolean( $request[ self::OVERWRITE ] );
 		self::$follows_menu   = true === rest_sanitize_boolean( $request[ self::FOLLOWS_MENU ] );
+		self::$document       = is_string( $request[ self::DOCUMENT ] ) && strlen( $request[ self::DOCUMENT ] ) <= self::MOST_WITNESS_BYTES ? $request[ self::DOCUMENT ] : null;
 
 		$sent = $request[ self::WITNESSES ];
 		if ( ! is_array( $sent ) ) {
@@ -347,6 +364,7 @@ class Pattern_Builder_Save_To_Theme {
 		self::$file_read      = null;
 		self::$overwrite      = false;
 		self::$follows_menu   = false;
+		self::$document       = null;
 	}
 
 	/**
@@ -723,7 +741,18 @@ class Pattern_Builder_Save_To_Theme {
 			return self::site_data_refusal( $problems );
 		}
 
-		$stale = self::refusal_of_a_stale_save( $blocks, $changed ? null : $prepared['content'], (string) $file, null === $record ? '' : (string) $record['content'], $type, $slug );
+		// What the template was to the editor that sent a save after a menu, read as the
+		// save itself is read, so the two can differ only where someone made them differ.
+		$read_as = array( parse_blocks( '' === (string) $file && null !== $record ? (string) $record['content'] : (string) $file ) );
+		if ( self::$follows_menu && null !== self::$document ) {
+			$document = self::prepared( self::$document, (string) $file );
+			if ( ! is_wp_error( $document ) ) {
+				$ignored   = false;
+				$read_as[] = self::restore_blocks( $document['blocks'], $baselines, $ignored );
+			}
+		}
+
+		$stale = self::refusal_of_a_stale_save( $blocks, $changed ? null : $prepared['content'], (string) $file, $read_as, $type, $slug );
 		if ( is_wp_error( $stale ) ) {
 			return $stale;
 		}
@@ -796,25 +825,30 @@ class Pattern_Builder_Save_To_Theme {
 	 * Refuses a save that would write over work its sender never saw.
 	 *
 	 * Two kinds. A save the editor's script sent by itself, after a menu, may change the
-	 * file's Navigation blocks and nothing else: whatever else differs is either someone
-	 * else's newer save or blocks that are not this template's at all, and neither is the
-	 * script's to write. And a save that says which file its editor read is refused when
-	 * the file is no longer that one, unless what it would write is what is there already
-	 * or the person, told so, chose to write over it.
+	 * file's menus and nothing else. So it has to say which file its editor read, and that
+	 * has to be the file there is; and what it would write has to be the template as that
+	 * editor read it but for the menus inside its Navigation blocks. Anything else is
+	 * someone else's newer save, or blocks that are not this template's, or a change this
+	 * save was never asked to make, and none of those is the script's to write. And a
+	 * person's save that says which file its editor read is refused when the file is no
+	 * longer that one, unless what it would write is what is there already or the person,
+	 * told so, chose to write over it.
 	 *
-	 * A request that says nothing of the file it read is not checked: that is every client
-	 * but the editor, which writes what it means to.
+	 * A person's request that says nothing of the file it read is not checked: that is
+	 * every client but the editor, which writes what it means to.
 	 *
-	 * @param array[]     $blocks   The blocks about to be written, references restored.
-	 * @param string|null $markup   The markup when it is what was sent; null when the
-	 *                              blocks have to be written out to know.
-	 * @param string      $file     The file as it is now; empty when there is none.
-	 * @param string      $stored   The template as the site holds it.
-	 * @param string      $type     "template" or "template-part".
-	 * @param string      $slug     Template slug.
+	 * @param array[]     $blocks  The blocks about to be written, references restored.
+	 * @param string|null $markup  The markup when it is what was sent; null when the
+	 *                             blocks have to be written out to know.
+	 * @param string      $file    The file as it is now; empty when there is none.
+	 * @param array[]     $read_as The template as its editor may have read it, each a
+	 *                             list of blocks: the file's own, and the editor's own
+	 *                             writing of it where it sent that.
+	 * @param string      $type    "template" or "template-part".
+	 * @param string      $slug    Template slug.
 	 * @return WP_Error|null
 	 */
-	private static function refusal_of_a_stale_save( $blocks, $markup, $file, $stored, $type, $slug ) {
+	private static function refusal_of_a_stale_save( $blocks, $markup, $file, $read_as, $type, $slug ) {
 		$folders = get_block_theme_folders( get_stylesheet() );
 		$path    = $folders[ Pattern_Builder_Template_Store::post_type( $type ) ] . '/' . $slug . '.html';
 		$moves   = false;
@@ -823,20 +857,34 @@ class Pattern_Builder_Save_To_Theme {
 		}
 
 		if ( self::$follows_menu ) {
-			$now  = parse_blocks( '' === $file ? $stored : $file );
-			$same = false;
-			foreach ( $moves ? array() : array( true, false ) as $by_witness ) {
-				self::$by_witness = $by_witness;
-				$same             = $same || self::shape_without_menus( $blocks ) === self::shape_without_menus( $now );
-			}
-			self::$by_witness = false;
+			$why = '';
+			if ( null === self::$file_read || self::file_mark( $file ) !== self::$file_read ) {
+				$why = __( 'the file is not the one this editor read. Reload the editor to see the file as it is; the menu is written into it the next time the template is changed and saved.', 'pattern-builder' );
+			} elseif ( $moves ) {
+				$why = __( 'the template shows a picture that a save has to move into a pattern, which is more than writing the menu. Change the template and save it, and both are done.', 'pattern-builder' );
+			} else {
+				$same = false;
+				foreach ( array( true, false ) as $by_witness ) {
+					self::$by_witness = $by_witness;
+					$shape            = self::shape_without_menus( $blocks );
+					foreach ( $read_as as $read ) {
+						$same = $same || self::shape_without_menus( $read ) === $shape;
+					}
+				}
+				self::$by_witness = false;
 
-			return $same ? null : new WP_Error(
+				if ( ! $same ) {
+					$why = __( 'what this editor holds differs from the file in more than its menu, and nobody asked for that to be saved. Change the template and save it to write the menu into it.', 'pattern-builder' );
+				}
+			}
+
+			return '' === $why ? null : new WP_Error(
 				self::FILE_CHANGED,
 				sprintf(
-					/* translators: %s: the theme file's path. */
-					__( 'The menu was saved, but %s was not updated with it: the file is no longer what this editor shows, so writing it would undo a change made elsewhere. Reload the editor, and save the template from there to write the menu into it.', 'pattern-builder' ),
-					$path
+					/* translators: 1: the theme file's path, 2: why, a sentence or two. */
+					__( 'The menu was saved, but %1$s was not updated with it: %2$s', 'pattern-builder' ),
+					$path,
+					$why
 				),
 				array( 'status' => 409 )
 			);
@@ -869,7 +917,8 @@ class Pattern_Builder_Save_To_Theme {
 
 	/**
 	 * What some blocks are apart from their menus: each block's signature, every reference
-	 * followed, every Navigation block read as an empty one.
+	 * followed, every Navigation block read without the menu it names or holds. The block's
+	 * own settings stay: they are the template's, not the menu's.
 	 *
 	 * @param array[] $blocks Parsed blocks.
 	 * @return string[]
@@ -877,9 +926,12 @@ class Pattern_Builder_Save_To_Theme {
 	private static function shape_without_menus( $blocks ) {
 		$bare = static function ( $block ) use ( &$bare ) {
 			if ( 'core/navigation' === $block['blockName'] ) {
+				$settings = isset( $block['attrs'] ) && is_array( $block['attrs'] ) ? $block['attrs'] : array();
+				unset( $settings['ref'] );
+
 				return array(
 					'blockName'    => 'core/navigation',
-					'attrs'        => array(),
+					'attrs'        => $settings,
 					'innerBlocks'  => array(),
 					'innerHTML'    => '',
 					'innerContent' => array(),
