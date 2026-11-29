@@ -172,7 +172,7 @@ name this site does not have comes back under `unknown`.
 | Ability | Does |
 |---|---|
 | `create-pattern`, `update-pattern` | Take **finished markup** and persist it. `update-pattern` refuses a pattern a plugin registered, which has no file or row here to write. |
-| `copy-plugin-pattern` | Copies a plugin's pattern into the theme with everything it places, repointing its references at the copies. The one way one of those becomes a pattern an agent can write. |
+| `copy-plugin-pattern` | Copies a plugin's pattern into the theme with everything it places, repointing its references at the copies, and declares in the theme the categories that plugin registered ([architecture](architecture.md#what-adds-a-category)); `categoriesLeft` names any whose name a theme file can't carry. The one way one of those becomes a pattern an agent can write. |
 | `add-design-tokens` | Writes presets into the theme's `theme.json` or Global Styles. |
 | `set-global-styles` | Sets the `styles` a pattern inherits. |
 | `add-block-style-variation` | Registers a named look as a `styles/{slug}.json` partial. |
@@ -289,13 +289,52 @@ changed when one comes back, and trying again does not help:
   pattern into the active theme under the same slug, where it is used in place
   of the parent's.
 
+A write into the theme also removes what names a row of this site's database
+(an attachment's `id` and its `wp-image-N` class, a navigation's `ref`, a query's
+term and author filters, and the rest of the table in
+[`architecture.md`](architecture.md#what-a-theme-write-removes)), because
+`create-pattern` and `update-pattern` end in the same
+`Pattern_File_Store::update_theme_pattern()` as every other theme write. The `pattern`
+they answer with is the pattern as stored, so it and its `hash` already describe
+the markup without them, and an agent that sent an `id` reads back markup with
+none. When anything was removed the answer also carries `removed`: `attributes`,
+each one taken out with whether the block can show something else without it,
+and each address left pointing at this site; and `messages`, the sentences worth
+passing on to a person. The same save moves a video, an audio file or a download
+from the media library into the theme's `assets/media`, as it moves images into
+`assets/images`. A
+`core/block` is the one thing refused rather than removed,
+`pattern_builder_site_pattern_in_theme` (400), naming the site pattern: store it
+as a theme pattern and reference it with `core/pattern`. A user pattern
+(`source: "user"`) is written as sent.
+
 A reference resolves through the registry *or* the theme's files, because a
 pattern written a request ago is registered only on the next `init` — which is
 what lets a page be stored in the same session as its sections, and what
 enforces the bottom-up order the guides prescribe.
 
 Both writes report a category nothing on the site registered under
-`unregisteredCategories`.
+`unregisteredCategories`, and the `note` beside it says what to do: use one
+`list-patterns` reports, or add this one. Neither write invents a category from
+a slug it was handed, because a typing mistake would become a category and the
+label would be a guess.
+
+Adding one is the optional `newCategories` input of the same two writes: a list
+of `{ name, label }`. Each that nothing registers is declared in the theme's
+generated `inc/pattern-categories.php`
+([architecture](architecture.md#pattern-categories)) before the pattern is
+stored, the pattern is filed under all of them as well as under `categories`,
+and the answer lists what was added under `addedCategories`. A name already
+registered is left as it is. It is for theme patterns: sent with a user
+pattern, whose categories are terms that exist as soon as they are named, the
+write is refused with `pb_categories_are_terms`. A name that isn't a slug of its own is refused
+with `pb_category_unusable`. A refusal from the theme (the host forbids file
+changes, the file was changed by hand) stops the write before the pattern is
+stored, and the category is declared only after it is, so a pattern that
+couldn't be stored leaves none behind. When the theme's `functions.php` could not be given the
+line that loads the file, the pattern is stored and `note` carries the line for
+a person to add. It is an input and not an ability of its own because a
+category exists for the pattern that needs it.
 
 Both also return `warnings`, never refusals, about the description: missing,
 too short to tell two patterns apart (`DESCRIPTION_MIN_WORDS`), longer than one

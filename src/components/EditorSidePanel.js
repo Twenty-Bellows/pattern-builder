@@ -43,7 +43,6 @@ function CreateKindsScreen() {
 
 	return (
 		<PatternKindList
-			layout="stacked"
 			onSelect={ ( key ) => navigator.goTo( `/create/${ key }` ) }
 		/>
 	);
@@ -70,11 +69,7 @@ function CreateFormScreen( { onCreated } ) {
 					{ kind.label }
 				</Heading>
 			</HStack>
-			<PatternCreateForm
-				layout="stacked"
-				kind={ kind }
-				onCreated={ onCreated }
-			/>
+			<PatternCreateForm kind={ kind } onCreated={ onCreated } />
 		</>
 	);
 }
