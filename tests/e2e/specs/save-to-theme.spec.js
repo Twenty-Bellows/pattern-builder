@@ -2060,6 +2060,73 @@ test.describe( 'A picture of the media library placed in a template', () => {
 		expect( await site.debugLog() ).toBe( '' );
 	} );
 
+	test( 'taken out and another placed, goes into the pattern the first one left', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const upload = ( name ) =>
+			requestUtils.uploadMedia( join( __dirname, '../fixtures', name ) );
+		const first = await upload(
+			'simple-theme/assets/images/twenty_bellows_logo.png'
+		);
+		const index = 'simple-theme//index';
+		const image = ( media ) => ( {
+			name: 'core/image',
+			attributes: { id: media.id, url: media.source_url, alt: 'Logo' },
+		} );
+		const saved = async () => {
+			await saveInSiteEditor( page );
+			await expect(
+				snackbar( page, 'Saved to theme · templates/index.html' )
+			).toBeVisible();
+		};
+		const made = async () =>
+			( await site.themeFiles() ).filter( ( file ) =>
+				file.startsWith( 'patterns/template-media-' )
+			);
+
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await editor.insertBlock( image( first ) );
+		await saved();
+		expect( await made() ).toEqual( [
+			'patterns/template-media-index-image.php',
+		] );
+
+		// Opened again, the picture is taken out.
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await page.evaluate( () => {
+			const { select, dispatch } = window.wp.data;
+			const [ picture ] =
+				select( 'core/block-editor' ).getBlocksByName( 'core/image' );
+			dispatch( 'core/block-editor' ).removeBlock( picture, false );
+		} );
+		await saved();
+		expect( await site.themeFile( 'templates/index.html' ) ).not.toContain(
+			'template-media-index-image'
+		);
+
+		// And another placed.
+		const second = await upload( 'create-theme-pattern-photo.png' );
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await editor.insertBlock( image( second ) );
+		await saved();
+
+		expect( await made() ).toEqual( [
+			'patterns/template-media-index-image.php',
+		] );
+		expect(
+			await site.themeFile( 'patterns/template-media-index-image.php' )
+		).toContain( second.source_url.split( '/' ).pop() );
+		expect( await site.themeFile( 'templates/index.html' ) ).toContain(
+			'<!-- wp:pattern {"slug":"simple-theme/template-media-index-image"} /-->'
+		);
+	} );
+
 	test( 'in a fixed or a repeated Cover, opens again with every block valid', async ( {
 		admin,
 		editor,
