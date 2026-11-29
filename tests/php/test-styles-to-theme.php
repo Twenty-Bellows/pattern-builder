@@ -1092,6 +1092,16 @@ JSON;
 		$this->assertSame( $token, Pattern_Builder_Styles_To_Theme::base_token() );
 		remove_filter( 'gettext_with_context', array( $this, 'in_german' ), 10 );
 
+		// With its keys moved about by hand, too.
+		$moved             = $theme;
+		$moved['settings'] = array_reverse( $theme['settings'], true );
+		file_put_contents( $this->theme_dir . '/theme.json', wp_json_encode( array_reverse( $moved, true ) ) );
+		$this->assertSame( $token, Pattern_Builder_Styles_To_Theme::base_token() );
+
+		// Another version of the schema is another meaning.
+		file_put_contents( $this->theme_dir . '/theme.json', wp_json_encode( array( 'version' => 2 ) + $theme ) );
+		$this->assertNotSame( $token, Pattern_Builder_Styles_To_Theme::base_token() );
+
 		$theme['styles']['color']['text'] = '#123456';
 		file_put_contents( $this->theme_dir . '/theme.json', wp_json_encode( $theme ) );
 		$this->assertNotSame( $token, Pattern_Builder_Styles_To_Theme::base_token() );

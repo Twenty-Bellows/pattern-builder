@@ -541,13 +541,17 @@ test.describe( 'Saving styles in the Site Editor', () => {
 			second
 				.getByRole( 'region', { name: 'Editor content' } )
 				.getByText(
-					'The theme’s files changed since this was loaded. Reload, then save again.'
+					/The theme’s files changed since this was loaded, so nothing was saved/
 				)
 		).toBeVisible();
 		expect( await site.themeFile( 'theme.json' ) ).toBe( afterFirst );
 
-		// Reloaded, it has the theme as it is, and its save adds to it.
-		await second.reload();
+		// Reloaded, with the notice's own button, it has the theme as it is, and its save adds to it.
+		await second
+			.getByRole( 'region', { name: 'Editor content' } )
+			.getByRole( 'button', { name: 'Reload', exact: true } )
+			.click();
+		await second.waitForLoadState( 'domcontentloaded' );
 		await second
 			.frameLocator( 'iframe[name="editor-canvas"]' )
 			.locator( '.is-root-container' )
@@ -576,61 +580,124 @@ test.describe( 'Saving styles in the Site Editor', () => {
 		await second.close();
 	} );
 
-	test( 'keeps styles that build on a variation nothing names on the site, and says why', async ( {
+	test( 'offers Save to theme and Reset on styles the site held before, and writes only a new change until asked', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const themeJson = await site.themeFile( 'theme.json' );
+
+		// Saved while saves of styles stayed on the site.
+		await site.setSaveToTheme( false );
+		const id = await openSiteEditor( { admin, page } );
+		await requestUtils.rest( {
+			method: 'POST',
+			path: `/wp/v2/global-styles/${ id }`,
+			data: {
+				settings: {},
+				styles: { color: { background: '#c0ffee' } },
+			},
+		} );
+		await site.setSaveToTheme( true );
+
+		await openSiteEditor( { admin, page } );
+		const customized = page
+			.getByRole( 'region', { name: 'Editor content' } )
+			.getByText(
+				'These styles have customizations that aren’t in the theme.'
+			);
+		await expect( customized ).toBeVisible();
+
+		// A new change is written, and what was there before it stays where it was.
+		await editStyles( page, id, {
+			styles: {
+				color: { background: '#c0ffee' },
+				typography: { lineHeight: '1.9' },
+			},
+		} );
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · theme.json' )
+		).toBeVisible();
+		let file = JSON.parse( await site.themeFile( 'theme.json' ) );
+		expect( file.styles ).toEqual( { typography: { lineHeight: '1.9' } } );
+		let stored = await requestUtils.rest( {
+			path: `/wp/v2/global-styles/${ id }`,
+			params: { context: 'edit' },
+		} );
+		expect( stored.styles ).toEqual( { color: { background: '#c0ffee' } } );
+		await expect( customized ).toBeVisible();
+
+		// Save to theme writes the rest.
+		await page
+			.getByRole( 'region', { name: 'Editor content' } )
+			.getByRole( 'button', { name: 'Save to theme', exact: true } )
+			.click();
+		await expect(
+			snackbar( page, 'Saved to theme · theme.json' )
+		).toBeVisible();
+		file = JSON.parse( await site.themeFile( 'theme.json' ) );
+		expect( file.styles.color.background ).toBe( '#c0ffee' );
+		stored = await requestUtils.rest( {
+			path: `/wp/v2/global-styles/${ id }`,
+			params: { context: 'edit' },
+		} );
+		expect( stored.styles ).toEqual( {} );
+		await expect( customized ).toHaveCount( 0 );
+		await expect( editor.canvas.locator( 'body' ) ).toHaveCSS(
+			'background-color',
+			'rgb(192, 255, 238)'
+		);
+		expect( file.settings ).toEqual( JSON.parse( themeJson ).settings );
+	} );
+
+	test( 'resets styles the site held before as WordPress’s own Reset styles does', async ( {
 		admin,
 		page,
 		requestUtils,
 		site,
 	} ) => {
-		await site.writeThemeFile( 'styles/dark.json', DARK );
 		const themeJson = await site.themeFile( 'theme.json' );
 
-		// Chosen and changed while saves of styles stayed on the site.
 		await site.setSaveToTheme( false );
 		const id = await openSiteEditor( { admin, page } );
-		const dark = await page.evaluate( () => {
-			const variation = window.wp.data
-				.select( 'core' )
-				.__experimentalGetCurrentThemeGlobalStylesVariations()
-				.find( ( { title } ) => title === 'Dark' );
-
-			return { settings: variation.settings, styles: variation.styles };
-		} );
 		await requestUtils.rest( {
 			method: 'POST',
 			path: `/wp/v2/global-styles/${ id }`,
 			data: {
-				settings: dark.settings,
-				styles: {
-					...dark.styles,
-					color: { ...dark.styles.color, text: '#dddddd' },
-				},
+				settings: {},
+				styles: { color: { background: '#c0ffee' } },
 			},
 		} );
 		await site.setSaveToTheme( true );
 
-		// Now one more change, with saves going to the theme.
 		await openSiteEditor( { admin, page } );
-		await editStyles( page, id, {
-			styles: {
-				...dark.styles,
-				color: { ...dark.styles.color, text: '#cccccc' },
-			},
-		} );
+		await page
+			.getByRole( 'region', { name: 'Editor content' } )
+			.getByRole( 'button', { name: 'Reset', exact: true } )
+			.click();
+
+		// As WordPress's own does: the styles are emptied in the editor, and Save removes them.
 		await saveInSiteEditor( page );
+		await expect( page.getByTestId( 'snackbar' ).first() ).toBeVisible();
+		await expect
+			.poll( async () => {
+				const stored = await requestUtils.rest( {
+					path: `/wp/v2/global-styles/${ id }`,
+					params: { context: 'edit' },
+				} );
 
-		await expect(
-			page.getByText( /These styles build on the variation “Dark”/ )
-		).toBeVisible();
-		await expect( snackbar( page, 'Saved to theme' ) ).toHaveCount( 0 );
+				return stored.styles;
+			} )
+			.toEqual( {} );
 		expect( await site.themeFile( 'theme.json' ) ).toBe( themeJson );
-		expect( await site.themeFile( 'styles/dark.json' ) ).toBe( DARK );
-
-		const stored = await requestUtils.rest( {
-			path: `/wp/v2/global-styles/${ id }`,
-			params: { context: 'edit' },
-		} );
-		expect( stored.styles.color.text ).toBe( '#cccccc' );
+		await expect(
+			page.getByText(
+				'These styles have customizations that aren’t in the theme.'
+			)
+		).toHaveCount( 0 );
 	} );
 
 	test( 'is WordPress’s own save with the switch off', async ( {
@@ -940,5 +1007,247 @@ test.describe( 'A session in the Styles screen, with its own controls', () => {
 		expect( saved.dirty ).toBe( false );
 		// The site goes on using the variation.
 		expect( saved.stored.styles.color.background ).toBe( '#000000' );
+	} );
+} );
+
+const UI_COLORS =
+	JSON.stringify(
+		{
+			version: 3,
+			title: 'Dawn',
+			settings: {
+				color: {
+					palette: [
+						{ slug: 'base', color: '#fff3e0', name: 'Base' },
+						{
+							slug: 'contrast',
+							color: '#3e2723',
+							name: 'Contrast',
+						},
+					],
+				},
+			},
+		},
+		null,
+		'\t'
+	) + '\n';
+
+const UI_TYPOGRAPHY =
+	JSON.stringify(
+		{
+			version: 3,
+			title: 'Grotesk',
+			settings: {
+				typography: {
+					fontFamilies: [
+						{
+							slug: 'grotesk',
+							name: 'Grotesk',
+							fontFamily: 'Helvetica, Arial, sans-serif',
+						},
+					],
+				},
+			},
+			styles: {
+				typography: {
+					fontFamily: 'var(--wp--preset--font-family--grotesk)',
+					letterSpacing: '-0.01em',
+				},
+			},
+		},
+		null,
+		'\t'
+	) + '\n';
+
+test.describe( 'A preset of colors or of typography, chosen in the Styles screen', () => {
+	test.beforeEach( ( { site } ) => {
+		test.skip( ! site.isWordPress( '>= 7.2' ), 'Needs WordPress >= 7.2.' );
+	} );
+
+	/**
+	 * Opens Design → Styles on a theme that has one preset of colors and one of typography.
+	 *
+	 * @param {Object} fixtures       The test's fixtures.
+	 * @param {Object} fixtures.admin The admin helper.
+	 * @param {Object} fixtures.page  The page.
+	 * @param {Object} fixtures.site  The site.
+	 * @return {Promise<Object>} The Navigation and Styles regions.
+	 */
+	async function openStyles( { admin, page, site } ) {
+		await site.writeThemeFile( 'theme.json', UI_THEME );
+		await site.writeThemeFile( 'styles/colors/dawn.json', UI_COLORS );
+		await site.writeThemeFile(
+			'styles/typography/grotesk.json',
+			UI_TYPOGRAPHY
+		);
+		await admin.visitSiteEditor();
+
+		const navigation = page.getByRole( 'region', { name: 'Navigation' } );
+		await navigation
+			.getByRole( 'button', { name: 'Styles', exact: true } )
+			.click();
+
+		return {
+			navigation,
+			styles: page.getByRole( 'region', { name: 'Styles' } ),
+		};
+	}
+
+	/**
+	 * Presses WordPress's own Save in Design → Styles, and the Save of the list it shows.
+	 *
+	 * @param {import('@playwright/test').Page}    page       The page.
+	 * @param {import('@playwright/test').Locator} navigation The Navigation region.
+	 */
+	async function saveStyles( page, navigation ) {
+		await navigation
+			.getByRole( 'button', { name: /^(Save|Review)/ } )
+			.click();
+		await page
+			.getByRole( 'dialog', { name: 'Review changes' } )
+			.getByRole( 'button', { name: 'Save', exact: true } )
+			.click();
+	}
+
+	test( 'of colors is written into theme.json whole', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const { navigation, styles } = await openStyles( {
+			admin,
+			page,
+			site,
+		} );
+
+		await styles.getByRole( 'button', { name: 'Browse styles' } ).click();
+		await styles.getByRole( 'button', { name: /Dawn/ } ).first().click();
+		await saveStyles( page, navigation );
+
+		await expect(
+			snackbar( page, 'Saved to theme · theme.json' )
+		).toBeVisible();
+		const file = await site.themeFile( 'theme.json' );
+		expect( JSON.parse( file ).settings.color.palette ).toEqual( [
+			{ slug: 'base', color: '#fff3e0', name: 'Base' },
+			{ slug: 'contrast', color: '#3e2723', name: 'Contrast' },
+		] );
+		// Two colors changed where they stood, and nothing else in the file did.
+		expect( linesGone( UI_THEME, file ) ).toHaveLength( 2 );
+		expect( file.split( '\n' ) ).toHaveLength(
+			UI_THEME.split( '\n' ).length
+		);
+		expect( await site.themeFile( 'styles/colors/dawn.json' ) ).toBe(
+			UI_COLORS
+		);
+
+		const [ theme ] = await requestUtils.rest( {
+			path: '/wp/v2/themes',
+			params: { status: 'active' },
+		} );
+		const stored = await requestUtils.rest( {
+			path: theme._links[ 'wp:user-global-styles' ][ 0 ].href.replace(
+				/^.*\/wp-json/,
+				''
+			),
+			params: { context: 'edit' },
+		} );
+		expect( stored.settings ).toEqual( {} );
+		await expect(
+			page.getByText( /left in the site’s styles/ )
+		).toHaveCount( 0 );
+
+		await page.goto( '/' );
+		await expect( page.locator( 'body' ) ).toHaveCSS(
+			'background-color',
+			'rgb(255, 243, 224)'
+		);
+	} );
+
+	test( 'of typography is written but for the list it would put in place of the theme’s, and Design → Styles says so', async ( {
+		admin,
+		page,
+		site,
+	} ) => {
+		// A theme with two font families of its own, which the preset's one would replace.
+		const withFonts = JSON.parse( UI_THEME );
+		withFonts.settings.typography.fontFamilies = [
+			{ slug: 'body', name: 'Body', fontFamily: 'Georgia, serif' },
+			{ slug: 'mono', name: 'Mono', fontFamily: 'monospace' },
+		];
+		const { navigation, styles } = await openStyles( {
+			admin,
+			page,
+			site,
+		} );
+		await site.writeThemeFile(
+			'theme.json',
+			JSON.stringify( withFonts, null, '\t' ) + '\n'
+		);
+		await page.reload();
+		await navigation
+			.getByRole( 'button', { name: 'Styles', exact: true } )
+			.click();
+
+		await styles.getByRole( 'button', { name: 'Typography' } ).click();
+		await styles
+			.getByRole( 'button', { name: /Grotesk/ } )
+			.first()
+			.click();
+		await saveStyles( page, navigation );
+
+		// Said where this screen shows it: a snackbar that names the preset that was chosen.
+		const kept = page
+			.getByTestId( 'snackbar' )
+			.filter( { hasText: /“Grotesk” brings its own list/ } );
+		await expect( kept ).toBeVisible();
+		await expect( kept ).toContainText( 'body, mono' );
+		await expect(
+			snackbar( page, 'Saved to theme · theme.json' )
+		).toBeVisible();
+
+		const file = JSON.parse( await site.themeFile( 'theme.json' ) );
+		expect( file.styles.typography.letterSpacing ).toBe( '-0.01em' );
+		expect(
+			file.settings.typography.fontFamilies.map( ( { slug } ) => slug )
+		).toEqual( [ 'body', 'mono', 'grotesk' ] );
+
+		// The front end is what was chosen.
+		await page.goto( '/' );
+		await expect( page.locator( 'body' ) ).toHaveCSS(
+			'font-family',
+			/Helvetica/
+		);
+
+		// A change to something else, in the next session, is written like any other.
+		await admin.visitSiteEditor();
+		await navigation
+			.getByRole( 'button', { name: 'Styles', exact: true } )
+			.click();
+		// And this screen says the site holds something the theme doesn't, with the way out.
+		const customized = page.getByTestId( 'snackbar' ).filter( {
+			hasText:
+				'These styles have customizations that aren’t in the theme.',
+		} );
+		await expect( customized ).toBeVisible();
+		await expect(
+			customized.getByRole( 'button', { name: 'Save to theme' } )
+		).toBeVisible();
+
+		await styles.getByRole( 'button', { name: 'More' } ).click();
+		await page.getByRole( 'menuitem', { name: 'Additional CSS' } ).click();
+		await styles
+			.getByRole( 'textbox' )
+			.first()
+			.fill( '.wp-site-blocks { word-spacing: 4px; }' );
+		await saveStyles( page, navigation );
+		await expect(
+			snackbar( page, 'Saved to theme · theme.json' )
+		).toBeVisible();
+		await expect( kept ).toHaveCount( 0 );
+		expect(
+			JSON.parse( await site.themeFile( 'theme.json' ) ).styles.css
+		).toBe( '.wp-site-blocks { word-spacing: 4px; }' );
 	} );
 } );
