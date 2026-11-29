@@ -147,7 +147,7 @@ test.describe( 'Duplicating a theme pattern', () => {
 
 | Fixture | Gives |
 |---|---|
-| `patternBuilder` | `visit()` opens Appearance → Pattern Builder. `tile( title )` is a pattern's tile, by its whole title. `select( title )` selects it, `details` is the sidebar that fills, and `action( name )` presses Duplicate, Delete or another of its actions. `editFromBrowser( title )` opens a theme pattern the way a person does; `edit( id )` opens one directly, and `edit( postId, { user: true } )` a user pattern. `canvas` is the editor's canvas, `save()` saves and waits for the notice. `visitSiteEditorPatterns()` opens the Site Editor's Patterns list on either version; `siteEditorPatterns` is that list and `siteEditorPatternActions` the Actions button of each pattern in it. |
+| `patternBuilder` | `visit()` opens Appearance → Pattern Builder. `tile( title )` is a pattern's tile, by its whole title. `select( title )` selects it, `details` is the sidebar that fills, and `action( name )` presses Duplicate, Delete or another of its actions. `editFromBrowser( title )` opens a theme pattern the way a person does; `edit( id )` opens one directly, and `edit( postId, { user: true } )` a user pattern. `canvas` is the editor's canvas, `save()` saves and waits for the notice. `visitSiteEditorPatterns()` opens the Site Editor's Patterns list on either version; `siteEditorPatterns` is that list and `siteEditorPatternActions` the Actions button of each pattern in it. On 7.2, `siteEditorPattern( title )` is one pattern's cell, `openSiteEditorPatternActions( title )` opens its Actions menu and returns it, and `siteEditorPatternAction( title, name )` chooses an action from it. |
 | `site` | `wpVersion`, `isWordPress( range )`, `reset()`, `themeFile( path )`, `themeFiles()`, `debugLog()`. |
 | `browserErrors` | The console errors and uncaught exceptions the page has raised so far. Ask for it in a test that asserts there were none. |
 | `page`, `admin`, `editor`, `pageUtils`, `requestUtils` | From `@wordpress/e2e-test-utils-playwright`, unchanged: visiting an admin page, inserting a block, an authenticated REST request and the rest. |
@@ -178,9 +178,6 @@ would have one test's reset delete the file another is reading.
 
 ### Known noise
 
-- Opening a theme pattern in the editor logs a 404 for an `autosaves` route the
-  `pb_pattern` entity does not have, so the edit spec does not assert
-  `browserErrors` empty.
 - The fixture's Localization Test Pattern holds one block the editor reports as
   invalid.
 
@@ -203,5 +200,5 @@ outside every linter and the ship set.
 `.github/workflows/tests.yml` runs on every pull request, whatever branch it
 targets, in three jobs: the four pre-push checks and `npm run test:unit`; the
 PHP suite, on a site `bin/sqlite-site.sh` builds; and the browser tests on each
-of the two wp-env sites. The PHP suite runs on WordPress 7.2 only: it does not
-pass on 6.8 today.
+of the two wp-env sites. The PHP suite runs on WordPress 7.2 and on 6.8, as
+the browser tests do.

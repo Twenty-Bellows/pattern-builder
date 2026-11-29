@@ -106,6 +106,53 @@ class Test_Cloud_Auth extends WP_UnitTestCase {
 		$this->assertSame( 'Demo Person', $account['name'] );
 	}
 
+	/**
+	 * The account is kept in user meta, which is written from slashed data, and a display
+	 * name is whatever its owner typed.
+	 */
+	public function test_an_account_name_keeps_its_backslash() {
+		$account = array(
+			'id'   => 12,
+			'name' => 'Demo\Person "D"',
+		);
+
+		$this->mock_service(
+			function ( $args, $url ) use ( $account ) {
+				$body = false !== strpos( $url, rawurlencode( '/auth/login' ) )
+					? array(
+						'token'   => 'pbwp_' . str_repeat( 'a', 64 ),
+						'account' => $account,
+					)
+					: array(
+						'account' => $account,
+						'tier'    => 'free',
+						'usage'   => array( 'stored' => 0 ),
+					);
+
+				return array(
+					'headers'  => array(),
+					'response' => array( 'code' => 200 ),
+					'body'     => wp_json_encode( $body ),
+				);
+			}
+		);
+
+		$response = $this->request(
+			'POST',
+			'/pattern-builder/v1/cloud/login',
+			array(
+				'email'    => 'demo@example.test',
+				'password' => 'correct-horse-battery',
+			)
+		);
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 'Demo\Person "D"', Pattern_Builder_Cloud::account()['name'] );
+
+		$this->assertSame( 200, $this->request( 'GET', '/pattern-builder/v1/cloud/status' )->get_status() );
+		$this->assertSame( 'Demo\Person "D"', Pattern_Builder_Cloud::account()['name'] );
+	}
+
 	public function test_signup_relays_name_too() {
 		$seen = array();
 		$this->mock_service(

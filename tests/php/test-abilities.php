@@ -1782,6 +1782,8 @@ class Test_Abilities extends WP_UnitTestCase {
 	 * be ones that exist, or it is worse than saying nothing.
 	 */
 	public function test_the_index_says_to_validate_and_points_at_the_means() {
+		$this->require_abilities_api();
+
 		$index = $this->abilities->execute_authoring_guide();
 
 		$this->assertArrayHasKey( 'validate', $index );
@@ -2013,6 +2015,8 @@ class Test_Abilities extends WP_UnitTestCase {
 	 * every future restyle.
 	 */
 	public function test_tokens_land_in_global_styles() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$result = $this->abilities->execute_add_design_tokens(
 			array(
 				'destination' => 'user',
@@ -2087,6 +2091,8 @@ class Test_Abilities extends WP_UnitTestCase {
 	 * Never an overwrite.
 	 */
 	public function test_an_existing_slug_is_reported_not_overwritten() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$this->abilities->execute_add_design_tokens(
 			array(
 				'destination' => 'user',
@@ -2181,6 +2187,8 @@ class Test_Abilities extends WP_UnitTestCase {
 	 * lands in the file and resolves to nothing.
 	 */
 	public function test_a_slug_is_normalized_and_a_name_is_optional() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$result = $this->abilities->execute_add_design_tokens(
 			array(
 				'destination' => 'user',
@@ -2250,6 +2258,8 @@ class Test_Abilities extends WP_UnitTestCase {
 	}
 
 	public function test_a_font_size_in_order_draws_no_warning() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$result = $this->add_token( 'fontSize', 'x-small', '0.75rem' );
 
 		$this->assertSame( array( 'fontSize' => array( 'x-small' ) ), $result['written'] );
@@ -2261,6 +2271,8 @@ class Test_Abilities extends WP_UnitTestCase {
 	 * it is worth saying: a pattern asking for the smaller size gets the larger.
 	 */
 	public function test_a_font_size_out_of_order_is_written_with_a_warning() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$small = wp_list_pluck( $this->abilities->execute_design_system()['fontSizes'], 'size', 'slug' )['small'];
 
 		$result = $this->add_token( 'fontSize', 'x-small', '4rem' );
@@ -2588,5 +2600,101 @@ class Test_Abilities extends WP_UnitTestCase {
 			$this->assertArrayHasKey( 'when', $guide, $guide['name'] . ' does not say when to read it.' );
 			$this->assertNotSame( '', trim( $guide['when'] ), $guide['name'] . ' says nothing about when to read it.' );
 		}
+	}
+
+	/**
+	 * Before WordPress 7.1 a boolean sent in a query string reaches a callback as the string
+	 * it was, and before 7.2 that is still so for a caller that is not the REST route.
+	 * "false" is a non-empty string, so each callback reads its booleans as core's REST
+	 * layer would.
+	 */
+	public function test_replace_all_given_as_the_word_false_is_false() {
+		$edited = Pattern_Builder_Abilities::apply_edits(
+			'<p>one</p><p>one</p>',
+			array(
+				array(
+					'old'        => 'one',
+					'new'        => 'two',
+					'replaceAll' => 'false',
+				),
+			)
+		);
+
+		$this->assertWPError( $edited );
+		$this->assertSame( 'pb_edit_refused', $edited->get_error_code() );
+
+		$this->assertSame(
+			'<p>two</p><p>two</p>',
+			Pattern_Builder_Abilities::apply_edits(
+				'<p>one</p><p>one</p>',
+				array(
+					array(
+						'old'        => 'one',
+						'new'        => 'two',
+						'replaceAll' => 'true',
+					),
+				)
+			)
+		);
+	}
+
+	public function test_root_padding_given_as_the_word_false_is_false() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
+		$this->assertNotWPError(
+			$this->abilities->execute_set_layout(
+				array(
+					'destination'                   => 'user',
+					'useRootPaddingAwareAlignments' => 'true',
+				)
+			)
+		);
+		$this->assertNotWPError(
+			$this->abilities->execute_set_layout(
+				array(
+					'destination'                   => 'user',
+					'useRootPaddingAwareAlignments' => 'false',
+				)
+			)
+		);
+
+		$stored = json_decode( get_post( WP_Theme_JSON_Resolver::get_user_global_styles_post_id() )->post_content, true );
+		$this->assertFalse( $stored['settings']['useRootPaddingAwareAlignments'] );
+	}
+
+	public function test_synced_given_as_the_word_false_is_false_for_a_user_pattern() {
+		$created = $this->abilities->execute_create_pattern(
+			array(
+				'title'   => 'Word False User Pattern',
+				'content' => '<!-- wp:paragraph --><p>Plain.</p><!-- /wp:paragraph -->',
+				'source'  => 'user',
+				'synced'  => 'false',
+			)
+		);
+
+		$this->assertFalse( $created['pattern']['synced'] );
+		$this->assertSame( 'unsynced', get_post_meta( $created['pattern']['id'], 'wp_pattern_sync_status', true ) );
+	}
+
+	public function test_synced_and_inserter_given_as_the_word_false_are_false_for_a_theme_pattern() {
+		$this->use_a_writable_theme();
+
+		$created = $this->abilities->execute_create_pattern(
+			array(
+				'title'    => 'Word False Theme Pattern',
+				'name'     => 'word-false',
+				'content'  => '<!-- wp:paragraph --><p>Plain.</p><!-- /wp:paragraph -->',
+				'source'   => 'theme',
+				'synced'   => 'false',
+				'inserter' => 'false',
+			)
+		);
+
+		$this->assertFalse( $created['pattern']['synced'] );
+		$this->assertFalse( $created['pattern']['inserter'] );
+
+		$header = file_get_contents( get_stylesheet_directory() . '/patterns/word-false.php' );
+		$this->assertStringContainsString( 'Inserter: no', $header );
+		$this->assertStringNotContainsString( 'Synced: yes', $header );
 	}
 }

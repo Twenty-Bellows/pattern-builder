@@ -6,6 +6,7 @@ test.describe( 'Editing a theme pattern', () => {
 	test( 'saves the edit into the pattern file in the theme', async ( {
 		page,
 		patternBuilder,
+		browserErrors,
 		site,
 	} ) => {
 		expect( await site.themeFile( FILE ) ).not.toContain(
@@ -33,5 +34,7 @@ test.describe( 'Editing a theme pattern', () => {
 		await page.reload();
 		await patternBuilder.waitForEditor();
 		await expect( heading ).toHaveText( 'Edited in a browser test' );
+
+		expect( browserErrors ).toEqual( [] );
 	} );
 } );

@@ -112,4 +112,31 @@ class Pattern_Builder_Migration_Test extends WP_UnitTestCase {
 		$this->assertSame( array(), $report['rewritten_files'] );
 		$this->assertSame( array(), $report['rewritten_posts'] );
 	}
+
+	/**
+	 * A post is written from slashed data, so the rewritten content is slashed first:
+	 * the attributes beside a rewritten reference are JSON, full of backslash escapes.
+	 */
+	public function test_migration_keeps_the_backslashes_in_what_it_rewrites() {
+		$mirror_id = $this->insert_mirror_post( 'simple-theme/hero', 'Hero' );
+		$overrides = '"content":{"headline":{"content":"Salt and pepper, \u0022quoted\u0022, C:\\temp"}}';
+		$this->assertStringContainsString( chr( 92 ) . 'u0022', $overrides );
+
+		$post_id = wp_insert_post(
+			wp_slash(
+				array(
+					'post_title'   => 'A page',
+					'post_content' => '<!-- wp:block {"ref":' . $mirror_id . ',' . $overrides . '} /-->',
+					'post_type'    => 'page',
+					'post_status'  => 'publish',
+				)
+			)
+		);
+
+		( new Pattern_Builder_Migration() )->migrate();
+
+		$content = get_post( $post_id )->post_content;
+		$this->assertStringContainsString( 'wp:pattern', $content );
+		$this->assertStringContainsString( $overrides, $content );
+	}
 }

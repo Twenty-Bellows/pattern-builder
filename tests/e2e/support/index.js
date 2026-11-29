@@ -13,7 +13,8 @@
  * - `patternBuilder`  The plugin's screens: `visit()`, `tile()`,
  *                     `editFromBrowser()`, `edit()`, `canvas`, `save()`, and
  *                     the Site Editor's Patterns list,
- *                     `visitSiteEditorPatterns()` and `siteEditorPatterns`.
+ *                     `visitSiteEditorPatterns()`, `siteEditorPatterns`,
+ *                     `siteEditorPattern()` and `siteEditorPatternAction()`.
  * - `browserErrors`   Every console error and uncaught exception the page has
  *                     raised so far, for a test that asserts there were none.
  *

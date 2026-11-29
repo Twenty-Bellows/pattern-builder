@@ -24,7 +24,7 @@ is right.
 
 | Document | Covers |
 |---|---|
-| [`docs/architecture.md`](docs/architecture.md) | The shape of the plugin: the rowless `pb_pattern` entity, the file store, creating a theme pattern, what a theme write removes, editing surfaces, the browse grid and its tiles, previews and lab themes, the vendored runtime, the webpack bundles, the 1.x migration. |
+| [`docs/architecture.md`](docs/architecture.md) | The shape of the plugin: the rowless `pb_pattern` entity, the file store, creating a theme pattern, what a theme write removes, editing surfaces, the browse grid and its tiles, the Site Editor's Patterns list on WordPress 7.2, previews and lab themes, the vendored runtime, the webpack bundles and script modules, the 1.x migration. |
 | [`docs/abilities.md`](docs/abilities.md) | The agent interface: the 33 abilities, how annotations pick the HTTP method, the markup checks, templates and template parts, the validator, the authoring guides, media and fonts. |
 | [`docs/cloud.md`](docs/cloud.md) | patternbuilderwp.com: connecting, the proxy, the `pbp/1` porter, what travels with a pattern, `Safe_Css`, accounts and telemetry. |
 | [`docs/collections.md`](docs/collections.md) | Collections as the plugin sees them. |
@@ -78,11 +78,21 @@ rebuilt each time, so the script takes only a new one, an empty one, or one it
 built before.
 
 Everything passes there except, on a host without a media pipeline,
-`test_convert_theme_image_pattern_exports_assets`. The PHP suite is run on 7.2
-only: it does not pass on 6.8 today. `Test_Mcp` skips unless the
+`test_convert_theme_image_pattern_exports_assets`. `Test_Mcp` skips unless the
 MCP Adapter plugin is in that WordPress's plugins directory; wp-env installs a
 pinned release, and so must a `.wp-env.override.json` that lists its own
 `plugins`, since that list replaces the base one.
+
+**The PHP suite passes on every WordPress from 6.8**, and a test of something
+an older core lacks skips there with the reason: the Abilities API and
+everything registered with it before 6.9, block states in theme.json before
+7.0. A `wp-tests-config.php` has to define `WP_DEVELOPMENT_MODE` as `all` and
+`WP_ENVIRONMENT_TYPE` as `local` for that, as the script's does. Before 7.0
+core caches, for the whole process, whether the theme has a theme.json unless
+the development mode covers themes, and the tests that write one into a theme
+they built depend on being asked again; and core offers Application Passwords
+only over HTTPS or on a `local` site. The MCP Adapter needs 6.9 and stops a 6.8
+from loading at all, which is why `tests/e2e/wp-env/6.8.json` leaves it out.
 
 **The browser tests** run on WordPress 7.2 and 6.8, each described by a file in
 `tests/e2e/wp-env/` whose `core` line is the one place its version is named:
@@ -189,6 +199,12 @@ The things that bite. Each is expanded in the document beside it.
   cloud name, which the service resolves to a page and links; `plugin:` names a
   registered pattern and is kept out of the package.
   ([dependencies](docs/dependencies.md))
+- **Everything that uses WordPress 7.2's entity actions and fields lives in
+  `Pattern_Builder_Site_Editor`**, behind `is_available()`. Below 7.2 it hooks
+  nothing. In a script module, a package WordPress ships as a classic script
+  is reached through `window.wp`, never bundled: a bundled copy would be a
+  second set of data stores. The build fails on one.
+  ([architecture](docs/architecture.md#the-site-editors-patterns-list))
 - **Block validity is decided in the browser and nowhere else.** `save()` is
   JavaScript; no server can re-run it. ([architecture](docs/architecture.md))
 - **Ability annotations select the HTTP method** — `readonly` is GET,

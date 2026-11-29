@@ -75,9 +75,20 @@ class Test_Binding_Fields extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Skips where core has no `core/post-data` source to bind to.
+	 */
+	private function require_post_data_source() {
+		if ( ! WP_Block_Bindings_Registry::get_instance()->is_registered( 'core/post-data' ) ) {
+			$this->markTestSkipped( 'The core/post-data binding source arrives in WordPress 6.9.' );
+		}
+	}
+
+	/**
 	 * The three fields core/post-data resolves but never publishes.
 	 */
 	public function test_declares_the_post_data_fields() {
+		$this->require_post_data_source();
+
 		$fields = $this->request()['core/post-data'] ?? array();
 
 		$this->assertSame(
@@ -100,6 +111,8 @@ class Test_Binding_Fields extends WP_UnitTestCase {
 	 * would offer a binding that never shows anything.
 	 */
 	public function test_declares_only_what_post_data_resolves() {
+		$this->require_post_data_source();
+
 		$post_id = self::factory()->post->create(
 			array(
 				'post_title'  => 'The Real Title',
@@ -376,6 +389,8 @@ class Test_Binding_Fields extends WP_UnitTestCase {
 	 * another — but they are still listed once a post type is chosen.
 	 */
 	public function test_universal_fields_do_not_list_a_post_type() {
+		$this->require_post_data_source();
+
 		register_post_type( 'shelf', array( 'show_in_rest' => true, 'public' => false ) );
 
 		$this->assertNotContains( 'shelf', $this->request_post_types() );

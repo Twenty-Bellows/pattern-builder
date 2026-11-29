@@ -13,9 +13,15 @@ ships its own fixed tool set does not.
 
 Registration is conditional on `function_exists( 'wp_register_ability' )`: the
 API postdates the plugin's 6.8 floor and nothing depends on it, so the REST
-controller remains the baseline.
+controller remains the baseline. On 6.8 there are therefore no abilities, no
+MCP server, and neither of the two routes registered with them, the skill
+downloads and `/pattern-builder/v1/editor-scripts`: only an ability's answer
+hands out a link to the first, and a validator pointed at a 6.8 site with
+`--site` is answered 404, says that listing the scripts takes WordPress 6.9,
+and offers the one thing that still works there: a WordPress install, with
+`--wp`.
 
-## Three behaviors of core's that are load-bearing
+## Six behaviors of core's that are load-bearing
 
 - `meta.show_in_rest` must be true, or the ability registers but is
   unreachable over REST.
@@ -25,7 +31,27 @@ controller remains the baseline.
   means delete-like here, not "changes data". `delete-template` is the one
   ability marked both, and core accepts it over DELETE and nothing else.
 - Input arrives under an `input` key, not at the top level: `input[key]=value`
-  query args on a GET, `{"input":{…}}` in the body on a POST.
+  query args on a GET or a DELETE, `{"input":{…}}` in the body on a POST. A
+  call with no input at all is given the schema's top-level `default`, and is
+  refused as not an object where there is none, so every ability declares an
+  empty one — the ones that take nothing included, or a client that sends an
+  empty input is refused for the ability having no schema to check it against.
+- What a callback receives depends on the WordPress it runs on. Input is
+  validated against the schema everywhere, and validation is lenient about a
+  query string: `"false"` passes for a boolean and `"2"` for an integer. On 6.9
+  and 7.0 the callback then gets those strings as they came. 7.1 casts them to
+  the schema's types, but only on the REST route; 7.2 casts for every caller,
+  MCP included, and refuses input that does not survive the cast. So a callback
+  reads a boolean with `rest_sanitize_boolean()` and casts an integer itself,
+  and no schema here names a string `format`, which is what would let that cast
+  rewrite markup on its way in.
+- Validation comes before any cast, so a type the schema does not name is
+  refused outright: a pattern's `id` is typed as a string or an integer,
+  because a user pattern's id is its post ID and every answer carries it as a
+  number, and `add-font` takes its weights as either.
+- From 7.2 the REST route answers `{}` for an empty array the output schema
+  types as an object. Earlier versions do not and MCP never does, so a callback
+  whose object can be empty still casts it.
 
 Agents authenticate with an Application Password, which core only offers over
 HTTPS or when `WP_ENVIRONMENT_TYPE` is `local` (which is why `.wp-env.json`
@@ -71,9 +97,12 @@ assets route as a request body, and the validator, which runs where the agent
 runs. An agent with a shell reaches both with curl and an Application Password,
 as before.
 
-`tests/php/test-mcp.php` talks to the server over its REST route, as a client
-does, so it runs where the adapter plugin is installed — wp-env installs a
-pinned release — and skips elsewhere. Every tool call it makes checks the
+`tests/php/test-abilities-rest.php` calls the abilities through core's run
+route, as a REST client does, which is where the method, the query-string
+types and core's handling of input and output are. `tests/php/test-mcp.php`
+talks to the server over its REST route, as a client does, so it runs where
+the adapter plugin is installed — wp-env installs a pinned release — and skips
+elsewhere. Every tool call it makes checks the
 answer against the `outputSchema` its tool declares, because a client may
 check `structuredContent` that way and an empty PHP array encodes as a list —
 which is how `add-design-tokens` came to answer an all-skipped call with a
@@ -151,10 +180,24 @@ name this site does not have comes back under `unknown`.
 | `add-asset`, `add-placeholder-image`, `add-font` | Put a file where a pattern can reach it. |
 | `create-template`, `update-template`, `delete-template` | Write, change and remove the active theme's templates and template parts. |
 
+A user pattern is a post, and WordPress writes a post and its meta from slashed
+data, so everything that stores one slashes it first — these two writes, an
+install from the cloud, a conversion from a theme pattern, and the 1.x
+migration's rewrite of post content. Block attributes are JSON, where `&`, `<`
+and `"` are written as backslash escapes, and an unslashed write stores them
+with the backslash gone.
+
 Every asset answer carries a **`reference`** — the string to put in the markup —
 because the right string is not guessable: a theme pattern is a PHP file whose
 assets are composed at render, and a hard-coded URL breaks the moment the theme
 moves.
+
+Each of these takes a `destination`: the theme's `theme.json`, or Global
+Styles. A theme with no theme.json is refused for the first and sent to the
+second — from WordPress 7.0. Before it such a theme has no Global Styles
+storage either (`site_styles_need_a_theme_json()`), so both refusals say that
+there is nowhere to write and that the way out is a theme.json or a newer
+WordPress, rather than each recommending the other.
 
 ### Why the design-system writers are separate
 
@@ -198,7 +241,10 @@ core reads it, reports a state under `skipped`, and answers with the
 `set-global-styles` call that sets it —
 `styles.blocks.core/button.variations.{slug}.:hover`, the one place core
 accepts one. A state set that way does not travel; the cloud carries the
-partial.
+partial. Core accepts it there from WordPress 7.0, which is where block states
+arrive (`core_has_block_states()`); before that there is nowhere in theme.json
+for one, so the answer sends the state to the variation's own `css` instead, as
+a rule anchored on `&`.
 
 What core's schema drops comes back as `skipped` rather than vanishing, since
 an agent that believes it set a property builds the rest of the design on one
