@@ -641,11 +641,12 @@ class Test_Template_Abilities extends Pattern_Test_Case {
 	}
 
 	/**
-	 * Something throws while the template is stored, after the picture's pattern was
-	 * written: the pattern and its file go back out, and what was thrown goes on, which the
-	 * Abilities API answers as an error of its own.
+	 * Something throws while the template is stored, after its file was written: a plugin's
+	 * hook on removing the customization the write folds in. The file references the
+	 * picture's pattern, so the pattern and its file stay, and what was thrown goes on,
+	 * which the Abilities API answers as an error of its own.
 	 */
-	public function test_an_update_that_throws_while_the_template_is_stored_leaves_no_pattern() {
+	public function test_an_update_that_throws_after_the_template_s_file_was_written_keeps_its_pattern() {
 		$row = self::factory()->post->create(
 			array(
 				'post_type'    => 'wp_template_part',
@@ -673,6 +674,44 @@ class Test_Template_Abilities extends Pattern_Test_Case {
 
 		$this->assertWPError( $updated );
 		$this->assertStringContainsString( 'Thrown while the customization was removed.', $updated->get_error_message() );
+		$this->assertSame( '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-header-image"} /-->' . "\n", file_get_contents( $this->theme_dir . '/parts/header.html' ) );
+		$this->assertSame( array( $this->theme_dir . '/patterns/template-media-header-image.php' ), glob( $this->theme_dir . '/patterns/template-media-*.php' ) );
+		$this->assertSame( array( $this->theme_dir . '/assets/images/' . basename( $url ) ), glob( $this->theme_dir . '/assets/images/*' ) );
+	}
+
+	/**
+	 * Something throws while the template is stored, before its file was written: nothing
+	 * references the picture's pattern, so the pattern and its file go back out.
+	 */
+	public function test_an_update_that_throws_before_the_template_s_file_was_written_leaves_no_pattern() {
+		$file          = file_get_contents( $this->theme_dir . '/parts/header.html' );
+		list( , $url ) = $this->upload();
+		$made          = $this->theme_dir . '/patterns/template-media-header-image.php';
+		$once          = false;
+		$throw         = static function ( $allowed ) use ( $made, &$once ) {
+			clearstatcache();
+			if ( ! $once && is_file( $made ) ) {
+				$once = true;
+				throw new RuntimeException( 'Thrown before the template was written.' );
+			}
+
+			return $allowed;
+		};
+		add_filter( 'file_mod_allowed', $throw );
+
+		$updated = $this->call(
+			'update-template',
+			array(
+				'type'    => 'template-part',
+				'slug'    => 'header',
+				'content' => '<!-- wp:image -->' . "\n" . '<figure class="wp-block-image"><img src="' . $url . '" alt=""/></figure>' . "\n" . '<!-- /wp:image -->',
+			)
+		);
+		remove_filter( 'file_mod_allowed', $throw );
+
+		$this->assertWPError( $updated );
+		$this->assertStringContainsString( 'Thrown before the template was written.', $updated->get_error_message() );
+		$this->assertSame( $file, file_get_contents( $this->theme_dir . '/parts/header.html' ) );
 		$this->assertSame( array(), glob( $this->theme_dir . '/patterns/template-media-*.php' ) );
 		$this->assertSame( array(), (array) glob( $this->theme_dir . '/assets/images/*' ) );
 	}
