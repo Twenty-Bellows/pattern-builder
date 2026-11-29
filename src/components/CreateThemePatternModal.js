@@ -61,7 +61,8 @@ export function CreateThemePatternModal( { content, onCreated, onClose } ) {
 				createThemePatternRequest( {
 					title,
 					synced,
-					content: typeof content === 'function' ? content() : content,
+					content:
+						typeof content === 'function' ? content() : content,
 				} )
 			);
 

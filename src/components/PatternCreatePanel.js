@@ -38,7 +38,6 @@ import {
 	TEMPLATE_PART_AREA_FIELD,
 	TEMPLATE_TYPES,
 	TEMPLATE_PART_AREAS,
-	getPatternKind,
 	getPatternKindsInGroup,
 	getInitialValues,
 	kindHasField,

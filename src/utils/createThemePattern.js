@@ -105,14 +105,14 @@ export function rememberSyncedSlug( slug ) {
  * The blocks of an unsynced pattern stay as they are. Where WordPress marks a lone block as
  * coming from the pattern it was made into, so is this one.
  *
- * @param {Object}   args                  Arguments.
- * @param {Object}   args.pattern          The pattern the server created.
- * @param {string[]} args.clientIds        The selected blocks.
- * @param {Function} args.createBlock      `createBlock` from `@wordpress/blocks`.
- * @param {Object}   args.blockEditor      `replaceBlocks`, `updateBlockAttributes` and
- *                                         `getBlockAttributes` of the block editor store.
- * @param {boolean}  args.marksUnsynced    Whether this WordPress marks the block an
- *                                         unsynced pattern was made from.
+ * @param {Object}   args               Arguments.
+ * @param {Object}   args.pattern       The pattern the server created.
+ * @param {string[]} args.clientIds     The selected blocks.
+ * @param {Function} args.createBlock   `createBlock` from `@wordpress/blocks`.
+ * @param {Object}   args.blockEditor   `replaceBlocks`, `updateBlockAttributes` and
+ *                                      `getBlockAttributes` of the block editor store.
+ * @param {boolean}  args.marksUnsynced Whether this WordPress marks the block an
+ *                                      unsynced pattern was made from.
  * @return {Object|null} The instance placed, or null when the blocks were left.
  */
 export function placeThemePattern( {

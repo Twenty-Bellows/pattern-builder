@@ -1,5 +1,5 @@
 /**
- * The kinds of pattern the Create Pattern modal offers.
+ * The kinds of pattern the editor sidebar's Create Pattern offers.
  */
 
 import { __ } from '@wordpress/i18n';

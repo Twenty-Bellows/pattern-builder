@@ -18,7 +18,8 @@ async function aPageWithASection( requestUtils ) {
 	const about = await requestUtils.createPage( {
 		title: 'About',
 		status: 'publish',
-		content: '<!-- wp:paragraph -->\n<p>About us.</p>\n<!-- /wp:paragraph -->',
+		content:
+			'<!-- wp:paragraph -->\n<p>About us.</p>\n<!-- /wp:paragraph -->',
 	} );
 	const landing = await requestUtils.createPage( {
 		title: 'Landing',
@@ -139,11 +140,9 @@ test.describe( 'Create theme pattern', () => {
 		await add.click();
 
 		await expect(
-			page
-				.getByTestId( 'snackbar' )
-				.filter( {
-					hasText: 'Synced theme pattern created: Landing Section',
-				} )
+			page.getByTestId( 'snackbar' ).filter( {
+				hasText: 'Synced theme pattern created: Landing Section',
+			} )
 		).toBeVisible();
 		await expect( dialog ).toBeHidden();
 
@@ -290,7 +289,9 @@ test.describe( 'Create theme pattern', () => {
 			.getByRole( 'textbox', { name: 'Name' } )
 			.fill( 'Starting Point' );
 		await dialog.getByRole( 'checkbox', { name: 'Synced' } ).uncheck();
-		await dialog.getByRole( 'button', { name: 'Add', exact: true } ).click();
+		await dialog
+			.getByRole( 'button', { name: 'Add', exact: true } )
+			.click();
 
 		await expect(
 			page.getByTestId( 'snackbar' ).filter( {
@@ -359,7 +360,9 @@ test.describe( 'Create theme pattern', () => {
 			name: 'Create theme pattern',
 		} );
 		await dialog.getByRole( 'textbox', { name: 'Name' } ).fill( 'Refused' );
-		await dialog.getByRole( 'button', { name: 'Add', exact: true } ).click();
+		await dialog
+			.getByRole( 'button', { name: 'Add', exact: true } )
+			.click();
 
 		await expect( dialog ).toContainText(
 			'These blocks include “Kept on the site”, a pattern kept in this site’s database.'
@@ -407,7 +410,9 @@ test.describe( 'Create theme pattern', () => {
 		await dialog
 			.getByRole( 'textbox', { name: 'Name' } )
 			.fill( 'A site pattern' );
-		await dialog.getByRole( 'button', { name: 'Add', exact: true } ).click();
+		await dialog
+			.getByRole( 'button', { name: 'Add', exact: true } )
+			.click();
 
 		await expect(
 			page.getByTestId( 'snackbar' ).filter( {
@@ -419,9 +424,9 @@ test.describe( 'Create theme pattern', () => {
 			path: '/wp/v2/blocks',
 		} );
 
-		expect(
-			sitePatterns.map( ( pattern ) => pattern.title.raw )
-		).toEqual( [ 'A site pattern' ] );
+		expect( sitePatterns.map( ( pattern ) => pattern.title.raw ) ).toEqual(
+			[ 'A site pattern' ]
+		);
 		expect( await editor.getEditedPostContent() ).toContain(
 			`<!-- wp:block {"ref":${ sitePatterns[ 0 ].id }} /-->`
 		);
@@ -469,7 +474,9 @@ test.describe( 'Create theme pattern', () => {
 			name: 'Create theme pattern',
 		} );
 		await dialog.getByRole( 'textbox', { name: 'Name' } ).fill( 'A pair' );
-		await dialog.getByRole( 'button', { name: 'Add', exact: true } ).click();
+		await dialog
+			.getByRole( 'button', { name: 'Add', exact: true } )
+			.click();
 
 		await expect
 			.poll( () => editor.getEditedPostContent() )
@@ -481,7 +488,8 @@ test.describe( 'Create theme pattern', () => {
 			const { getBlocks } = window.wp.data.select( 'core/block-editor' );
 			const instance = getBlocks().find(
 				( block ) =>
-					block.attributes.slug === 'simple-theme/theme-synced-pattern'
+					block.attributes.slug ===
+					'simple-theme/theme-synced-pattern'
 			);
 
 			window.wp.data
@@ -514,6 +522,47 @@ test.describe( 'Create theme pattern', () => {
 					exact: true,
 				} )
 		).toBeVisible();
+	} );
+
+	test( 'makes a pattern of a template’s blocks in the Site Editor', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		await admin.visitSiteEditor( {
+			postId: 'simple-theme//index',
+			postType: 'wp_template',
+			canvas: 'edit',
+		} );
+		await chooseForTheGroup( editor, 'Create theme pattern' );
+
+		const dialog = page.getByRole( 'dialog', {
+			name: 'Create theme pattern',
+		} );
+		await dialog
+			.getByRole( 'textbox', { name: 'Name' } )
+			.fill( 'Page Layout' );
+		await dialog
+			.getByRole( 'button', { name: 'Add', exact: true } )
+			.click();
+
+		await expect(
+			page.getByTestId( 'snackbar' ).filter( {
+				hasText: 'Synced theme pattern created: Page Layout',
+			} )
+		).toBeVisible();
+		await expect
+			.poll( () => editor.getEditedPostContent() )
+			.toBe( '<!-- wp:pattern {"slug":"simple-theme/page-layout"} /-->' );
+		expect( await invalidBlocks( page ) ).toEqual( [] );
+
+		const file = await site.themeFile( 'patterns/page-layout.php' );
+
+		expect( file ).toContain( ' * Synced: yes' );
+		expect( file ).toContain( '<!-- wp:post-title /-->' );
+		expect( file ).toContain( '<!-- wp:post-content /-->' );
+		expect( await site.debugLog() ).toBe( '' );
 	} );
 } );
 
@@ -575,7 +624,9 @@ test.describe( 'Add Theme Pattern', () => {
 			.getByRole( 'textbox', { name: 'Name' } )
 			.fill( 'Binding Sample' );
 		await dialog.getByRole( 'checkbox', { name: 'Synced' } ).uncheck();
-		await dialog.getByRole( 'button', { name: 'Add', exact: true } ).click();
+		await dialog
+			.getByRole( 'button', { name: 'Add', exact: true } )
+			.click();
 
 		await patternBuilder.waitForEditor();
 		expect( new URL( page.url() ).searchParams.get( 'pattern' ) ).toBe(

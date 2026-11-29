@@ -1,7 +1,6 @@
-// The Create Pattern panel: kinds of pattern on the left, the chosen kind's
-// description, its fields, and the create button on the right. The same
-// markup serves the browse screen's modal and the editor sidebar, where the
-// two panes stack instead (`.is-stacked`).
+// The Create Pattern panel: kinds of pattern, and the chosen kind's
+// description, its fields and the create button. The editor sidebar shows the
+// two one after the other (`.is-stacked`); side by side is the layout without.
 
 .pattern-builder-create {
 	display: flex;

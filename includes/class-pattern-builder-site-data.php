@@ -284,9 +284,9 @@ class Pattern_Builder_Site_Data {
 			static function ( $matches ) {
 				$image = preg_replace_callback(
 					'/\sclass="([^"]*)"/',
-					static function ( $class ) {
+					static function ( $attribute ) {
 						$kept = array_filter(
-							preg_split( '/\s+/', $class[1], -1, PREG_SPLIT_NO_EMPTY ),
+							preg_split( '/\s+/', $attribute[1], -1, PREG_SPLIT_NO_EMPTY ),
 							static function ( $token ) {
 								return 0 !== strpos( $token, 'size-' );
 							}
