@@ -1,0 +1,236 @@
+<?php
+/**
+ * Plugin Name: Pattern Builder browser test helper
+ * Description: Lets the browser tests ask the site its version, read a file of the active theme, read the debug log, and put the theme and the database back. Installed on the test sites only: by tests/e2e/wp-env/*.json and by bin/sqlite-site.sh.
+ *
+ * The theme the tests run against is a copy of the fixture theme, made here, so
+ * a test that saves a theme pattern writes into the site and never into
+ * dev-assets/themes in the working tree.
+ */
+
+namespace TwentyBellows\PatternBuilder\E2E;
+
+const REST_NAMESPACE = 'pattern-builder-e2e/v1';
+const THEME          = 'simple-theme';
+
+/**
+ * Where the untouched fixture theme is mounted or linked.
+ *
+ * @return string Absolute path, without a trailing slash.
+ */
+function fixture_theme_dir(): string {
+	return WP_CONTENT_DIR . '/e2e-fixtures/' . THEME;
+}
+
+/**
+ * Where the copy the site runs on lives.
+ *
+ * @return string Absolute path, without a trailing slash.
+ */
+function site_theme_dir(): string {
+	return get_theme_root() . '/' . THEME;
+}
+
+/**
+ * The debug log WP_DEBUG_LOG writes to.
+ *
+ * @return string Absolute path.
+ */
+function debug_log_path(): string {
+	return is_string( WP_DEBUG_LOG ) ? WP_DEBUG_LOG : WP_CONTENT_DIR . '/debug.log';
+}
+
+/**
+ * Deletes a directory and everything in it.
+ *
+ * @param string $dir Absolute path.
+ */
+function remove_dir( string $dir ): void {
+	if ( ! is_dir( $dir ) || is_link( $dir ) ) {
+		if ( file_exists( $dir ) || is_link( $dir ) ) {
+			unlink( $dir );
+		}
+		return;
+	}
+	foreach ( array_diff( scandir( $dir ), array( '.', '..' ) ) as $entry ) {
+		remove_dir( $dir . '/' . $entry );
+	}
+	rmdir( $dir );
+}
+
+/**
+ * Copies a directory and everything in it.
+ *
+ * @param string $from Absolute path of the source.
+ * @param string $to   Absolute path of the copy.
+ */
+function copy_dir( string $from, string $to ): void {
+	mkdir( $to, 0755, true );
+	foreach ( array_diff( scandir( $from ), array( '.', '..' ) ) as $entry ) {
+		if ( is_dir( $from . '/' . $entry ) ) {
+			copy_dir( $from . '/' . $entry, $to . '/' . $entry );
+		} else {
+			copy( $from . '/' . $entry, $to . '/' . $entry );
+			// A pattern file is PHP, and an opcode cache would go on serving the one just replaced.
+			if ( function_exists( 'opcache_invalidate' ) ) {
+				@opcache_invalidate( $to . '/' . $entry, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			}
+		}
+	}
+}
+
+/**
+ * Puts the site back to where every test starts: a fresh copy of the fixture
+ * theme, active; no posts of any type; none of Pattern Builder's stored state;
+ * the editor's welcome guides off; an empty debug log.
+ *
+ * @return true|\WP_Error True, or the reason the theme could not be restored.
+ */
+function reset_site() {
+	global $wpdb;
+
+	if ( ! is_dir( fixture_theme_dir() ) ) {
+		return new \WP_Error( 'e2e_no_fixture', 'No fixture theme at ' . fixture_theme_dir(), array( 'status' => 500 ) );
+	}
+
+	remove_dir( site_theme_dir() );
+	copy_dir( fixture_theme_dir(), site_theme_dir() );
+	clearstatcache();
+	wp_clean_themes_cache();
+	if ( get_stylesheet() !== THEME ) {
+		switch_theme( THEME );
+	}
+
+	foreach ( $wpdb->get_col( "SELECT ID FROM {$wpdb->posts} WHERE post_type != 'revision'" ) as $post_id ) {
+		wp_delete_post( (int) $post_id, true );
+	}
+	foreach ( get_terms( array( 'taxonomy' => 'wp_pattern_category', 'hide_empty' => false, 'fields' => 'ids' ) ) as $term_id ) {
+		wp_delete_term( (int) $term_id, 'wp_pattern_category' );
+	}
+
+	foreach ( $wpdb->get_col( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE 'pattern\_builder\_%' OR option_name LIKE '\_transient\_%' OR option_name LIKE '\_site\_transient\_%'" ) as $option ) {
+		if ( 'pattern_builder_version' !== $option ) {
+			delete_option( $option );
+		}
+	}
+	$wpdb->query( "DELETE FROM {$wpdb->usermeta} WHERE meta_key LIKE '%pattern\_builder\_%'" );
+	wp_cache_flush();
+
+	// Answered, and with no: a test site reports nothing, and the question is a modal over the screen.
+	if ( class_exists( '\\TwentyBellows\\PatternBuilder\\Pattern_Builder_Telemetry' ) ) {
+		\TwentyBellows\PatternBuilder\Pattern_Builder_Telemetry::set_consent( false );
+	}
+
+	foreach ( get_users( array( 'fields' => 'ID' ) ) as $user_id ) {
+		update_user_meta(
+			(int) $user_id,
+			$wpdb->get_blog_prefix() . 'persisted_preferences',
+			array(
+				'core'           => array( 'enableChoosePatternModal' => false ),
+				'core/edit-post' => array( 'welcomeGuide' => false ),
+				'core/edit-site' => array( 'welcomeGuide' => false, 'welcomeGuideStyles' => false, 'welcomeGuidePage' => false, 'welcomeGuideTemplate' => false ),
+				'_modified'      => gmdate( 'c' ),
+			)
+		);
+	}
+
+	file_put_contents( debug_log_path(), '' );
+
+	return true;
+}
+
+add_action(
+	'rest_api_init',
+	static function () {
+		$admin_only = static function () {
+			return current_user_can( 'manage_options' );
+		};
+
+		register_rest_route(
+			REST_NAMESPACE,
+			'/site',
+			array(
+				'methods'             => 'GET',
+				'permission_callback' => $admin_only,
+				'callback'            => static function () {
+					return array(
+						'wp_version' => get_bloginfo( 'version' ),
+						'theme'      => get_stylesheet(),
+					);
+				},
+			)
+		);
+
+		register_rest_route(
+			REST_NAMESPACE,
+			'/reset',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => $admin_only,
+				'callback'            => static function () {
+					$done = reset_site();
+					return is_wp_error( $done ) ? $done : array( 'reset' => true );
+				},
+			)
+		);
+
+		register_rest_route(
+			REST_NAMESPACE,
+			'/theme-file',
+			array(
+				'methods'             => 'GET',
+				'permission_callback' => $admin_only,
+				'args'                => array(
+					'path' => array(
+						'type'     => 'string',
+						'required' => true,
+					),
+				),
+				'callback'            => static function ( \WP_REST_Request $request ) {
+					$path = (string) $request['path'];
+					if ( 0 !== validate_file( $path ) ) {
+						return new \WP_Error( 'e2e_bad_path', 'A path inside the theme, please.', array( 'status' => 400 ) );
+					}
+					clearstatcache();
+					$file = get_stylesheet_directory() . '/' . ltrim( $path, '/' );
+					return array(
+						'exists'  => is_file( $file ),
+						'content' => is_file( $file ) ? file_get_contents( $file ) : null,
+					);
+				},
+			)
+		);
+
+		register_rest_route(
+			REST_NAMESPACE,
+			'/theme-files',
+			array(
+				'methods'             => 'GET',
+				'permission_callback' => $admin_only,
+				'callback'            => static function () {
+					clearstatcache();
+					$root  = get_stylesheet_directory();
+					$files = array();
+					foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $root, \FilesystemIterator::SKIP_DOTS ) ) as $file ) {
+						$files[] = substr( $file->getPathname(), strlen( $root ) + 1 );
+					}
+					sort( $files );
+					return $files;
+				},
+			)
+		);
+
+		register_rest_route(
+			REST_NAMESPACE,
+			'/debug-log',
+			array(
+				'methods'             => 'GET',
+				'permission_callback' => $admin_only,
+				'callback'            => static function () {
+					$log = debug_log_path();
+					return array( 'content' => is_file( $log ) ? file_get_contents( $log ) : '' );
+				},
+			)
+		);
+	}
+);
