@@ -659,6 +659,7 @@ class Pattern_Builder_Site_Editor {
 				'adminEditorUrl' => admin_url( 'themes.php?page=pattern-builder' ),
 				'restNamespace'  => 'pattern-builder/v1',
 				'stylesheet'     => get_stylesheet(),
+				'saveToTheme'    => Pattern_Builder_Save_To_Theme::client_state(),
 				'themeWrite'     => Pattern_Builder_Security::theme_write_status(),
 			)
 		);

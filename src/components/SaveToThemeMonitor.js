@@ -362,6 +362,10 @@ function menusSaved() {
  * @return {Promise<Object>} The options to send.
  */
 async function withEvidence( options ) {
+	if ( ! options.data ) {
+		return options;
+	}
+
 	const template = templateOfRequest( options );
 	const record = template
 		? select( coreStore ).getEntityRecord(
@@ -375,27 +379,32 @@ async function withEvidence( options ) {
 			? options.data.content
 			: record?.content?.raw ?? '';
 	const slugs = candidatePatterns( record, content );
-
-	if ( ! options.data || slugs.length === 0 ) {
-		return options;
-	}
+	const read = record?.[ EDITOR_FIELD ]?.read;
 
 	let patterns = [];
-	try {
-		patterns = await resolveSelect( coreStore ).getBlockPatterns();
-	} catch {}
+	if ( slugs.length ) {
+		try {
+			patterns = await resolveSelect( coreStore ).getBlockPatterns();
+		} catch {}
+	}
 
 	return {
 		...options,
 		data: {
 			...options.data,
-			[ WITNESSES_PARAM ]: witnessesOf(
-				slugs,
-				patterns,
-				parse,
-				serialize
-			),
-			[ READ_PARAM ]: record?.[ EDITOR_FIELD ]?.read,
+			// When the template was read says which menus were changed since, whether
+			// or not it holds a pattern.
+			...( read ? { [ READ_PARAM ]: read } : {} ),
+			...( slugs.length
+				? {
+						[ WITNESSES_PARAM ]: witnessesOf(
+							slugs,
+							patterns,
+							parse,
+							serialize
+						),
+				  }
+				: {} ),
 		},
 	};
 }

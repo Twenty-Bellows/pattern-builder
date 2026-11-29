@@ -1245,8 +1245,10 @@ class Pattern_Builder_Save_To_Theme {
 	 * written as the reference. A run that was changed is blocks, and stays blocks.
 	 *
 	 * What names a row of this site's database is taken out first, from what was saved and
-	 * from each pattern alike, and a menu named by its ID is read as the menu, so that what
-	 * the editor adds on its own never reads as a change.
+	 * from each pattern alike, and each Navigation block is given its menu or left bare as
+	 * `with_menus_written()` decides, so that what the editor adds on its own never reads
+	 * as a change. During a save the blocks are compared with the editor's own writing of
+	 * each pattern where it sent one; called by itself, with each pattern's file.
 	 *
 	 * @param string   $content   The markup the editor saved.
 	 * @param string[] $baselines Markup whose references are looked for: the file as it was,
@@ -2076,8 +2078,8 @@ class Pattern_Builder_Save_To_Theme {
 	 * a block that holds a file of the media library or the theme becomes a theme pattern.
 	 *
 	 * @param string $content  Block markup.
-	 * @param string $baseline The file as it was, which says whether a Navigation block
-	 *                         that names no menu was there before.
+	 * @param string $baseline The file as it was, which says for each Navigation block
+	 *                         whether the one in its place named a menu.
 	 * @return array|WP_Error { content, notes }, or `pattern_builder_site_data`.
 	 */
 	public static function without_site_data( $content, $baseline = '' ) {

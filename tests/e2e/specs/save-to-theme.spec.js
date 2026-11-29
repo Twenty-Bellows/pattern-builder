@@ -662,6 +662,15 @@ test.describe( 'A template part that is one pattern with a Navigation block in i
 				content: '<!-- wp:page-list /-->',
 			},
 		} );
+		// Only this test needs them, so they are not the fixture theme's.
+		await site.writeThemeFile(
+			'patterns/theme_header_navigation.php',
+			'<?php\n/**\n * Title: Theme Header With Navigation\n * Slug: simple-theme/theme-header-navigation\n */\n?>\n<!-- wp:group {"layout":{"type":"flex","justifyContent":"space-between"}} -->\n<div class="wp-block-group"><!-- wp:site-title /-->\n\n<!-- wp:navigation /--></div>\n<!-- /wp:group -->\n'
+		);
+		await site.writeThemeFile(
+			'parts/header-pattern.html',
+			'<!-- wp:pattern {"slug":"simple-theme/theme-header-navigation"} /-->\n'
+		);
 
 		await openInSiteEditor(
 			{ admin, page },
@@ -872,9 +881,11 @@ test.describe( 'An image from the media library in a template part', () => {
 		).toBeVisible();
 
 		const reference =
-			'<!-- wp:pattern {"slug":"simple-theme/header-image"} /-->';
+			'<!-- wp:pattern {"slug":"simple-theme/template-media-header-image"} /-->';
 		expect( await site.themeFile( HEADER_FILE ) ).toContain( reference );
-		const pattern = await site.themeFile( 'patterns/header-image.php' );
+		const pattern = await site.themeFile(
+			'patterns/template-media-header-image.php'
+		);
 		expect( pattern ).toContain( 'Inserter: no' );
 		expect( pattern ).toContain( 'get_theme_file_uri(' );
 		expect( pattern ).not.toContain( 'uploads/' );
@@ -901,9 +912,9 @@ test.describe( 'An image from the media library in a template part', () => {
 		expect( file ).toContain( reference );
 		expect(
 			( await site.themeFiles() ).filter( ( path ) =>
-				path.startsWith( 'patterns/header-image' )
+				path.startsWith( 'patterns/template-media-' )
 			)
-		).toEqual( [ 'patterns/header-image.php' ] );
+		).toEqual( [ 'patterns/template-media-header-image.php' ] );
 		expect( await site.posts( 'wp_template_part' ) ).toEqual( [] );
 		expect( await site.debugLog() ).toBe( '' );
 	} );
@@ -1040,7 +1051,7 @@ test.describe( 'A pattern nobody touched', () => {
 			( await site.themeFiles() ).filter( ( file ) =>
 				file.startsWith( 'patterns/' )
 			)
-		).toHaveLength( names.length + 8 );
+		).toHaveLength( names.length + 7 );
 	} );
 } );
 
