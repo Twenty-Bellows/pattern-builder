@@ -418,7 +418,10 @@ and one guard holds all three: `Pattern_Builder_Security::guard_theme_write()`.
 **The file is the active theme's.** Under a child theme the parent's files are
 read (a child lists, renders and references the parent's patterns, templates
 and parts) and never changed. A path in the parent theme is refused with
-`pattern_builder_parent_theme_read_only`. What each operation does with
+`pattern_builder_parent_theme_read_only`. Whose a path is, is decided on where
+it really is: a folder of the active theme's that is a link into the parent is
+the parent's, and one that links outside both themes is still the active
+theme's, so the two checks below still apply to it. What each operation does with
 something of the parent's follows from that:
 
 - *Editing a parent's pattern* writes it into the active theme, under the same
@@ -426,12 +429,22 @@ something of the parent's follows from that:
   parent's and keeps the first of a slug, and `get_theme_patterns()` reads them
   in the same order, so the active theme's copy is the pattern from then on. The
   copy takes the file name the slug implies, or a numbered one when the active
-  theme already keeps another pattern there.
+  theme already keeps another pattern there: the file a name implies is a
+  pattern's own only when its `Slug:` says so, which `get_pattern_filepath()`
+  checks for every caller that names a pattern without carrying its file.
+- *Renaming a parent's pattern* (a new title) writes the parent's file into the
+  active theme with the one line changed. *Duplicating* one writes the copy
+  into the active theme, as it does for any pattern.
+- *Recording a `Cloud:` reference* on a parent's pattern, which an upload does,
+  is an edit like any other, so uploading a parent's pattern leaves a copy of it
+  in the active theme carrying the reference.
 - *Deleting a parent's pattern* is refused: a file is the only thing that
-  registers it, and that file isn't Pattern Builder's to remove. Deleting the
-  active theme's copy of one gives the parent's back. The REST controller
-  renames by writing the new name and deleting the old, so renaming a parent's
-  pattern leaves the parent's in place beside the new one.
+  registers it, and that file isn't Pattern Builder's to remove. It is refused
+  before anyone is asked about the places that use it, by `delete_pattern()`
+  and by the instances route alike (`guard_deletion()`). Deleting the active
+  theme's copy of one gives the parent's back. The REST controller gives a
+  pattern a new slug by writing the new name and deleting the old, so doing
+  that to a parent's pattern leaves the parent's in place beside the new one.
 - *Converting a parent's pattern to a user pattern* is refused for the same
   reason, since a conversion ends by deleting the file.
 - *A reference in a parent's file* can't be rewritten, so it stops a conversion
@@ -449,8 +462,8 @@ nearest folder that does, and the folder as well when the file is to be
 removed. The refusal, `pattern_builder_theme_not_writable`, names the place.
 
 `safe_file_write()`, `safe_file_delete()` and `safe_file_move()` are the only
-functions that touch a theme file, and each asks the guard itself, so no caller
-can go around it. A path in neither theme (a temporary file, the uploads
+functions that touch a theme file or make a theme folder, and each asks the
+guard itself, so no caller can go around it. A path in neither theme (a temporary file, the uploads
 folder) isn't the guard's business and passes. An operation of several steps
 also asks before its first, so it can't stop half-way for a reason that was
 knowable at the start: a save before it imports the pattern's images, a
@@ -462,12 +475,17 @@ can't be written; a style variation it carries is reported as refused.
 
 The same answer reaches a person before they do the work.
 `theme_write_status()` is printed into `patternBuilderSettings` as
-`themeWrite`. The browse page shows it as a notice, and the editor shows it
+`themeWrite`. It asks about the `patterns` folder, or the nearest folder above
+it when the theme has none yet, since that is all a pattern save needs: a
+theme whose own folder belongs to the deploy can still keep a `patterns` folder
+that is written to. The browse page shows it as a notice, and the editor shows it
 across the top of a theme pattern and locks Save (`ThemeWriteNotice`), as it
 does for a pattern file that is a program. When a save is refused anyway,
 `PatternSaveMonitor` puts the server's message in place of the editor's own
 notice, which since WordPress 7.2 says only that updating failed and to try
-again.
+again. It does that for a refusal only: this plugin's own, or another 4xx that
+comes in plain words. A server error, an answer that isn't JSON and a lost
+connection keep the editor's notice and its details.
 
 ## Converting between theme and user
 
@@ -573,7 +591,12 @@ trashed page that places the pattern is one.
 Two routes carry it. `GET /pattern-builder/v1/instances` takes the same `type`
 and `id` as the conversion route and answers `files`, `plugins`, `posts` (the
 first ten) and `postTotal`, in the shapes that route uses and with no
-filesystem paths; it reads and changes nothing. It is for whoever may delete
+filesystem paths; it reads and changes nothing. A file of the parent theme's
+carries `theme`, its slug, since the active theme can hold a file at the same
+path. For a theme pattern that could not be deleted at all, because its file is
+the parent theme's or the theme can't be written
+([above](#writing-to-the-theme)), it answers that refusal instead, so nobody is
+asked to confirm a delete that would then fail. It is for whoever may delete
 the pattern: `edit_theme_options` for a theme pattern, and for a user pattern
 whoever may delete that post, so an Editor is asked about the user patterns an
 Editor can delete. A post the asker may not read is counted in `postTotal` and
@@ -835,8 +858,9 @@ editing surface for them here, because the Site Editor already is one.
 `Pattern_Builder_Template_Store` is the one door, the way
 `update_theme_pattern()` is for patterns. It asks the guard
 ([above](#writing-to-the-theme)) before anything changes, a customization
-included, and writes only into the active theme's template folders (`get_block_theme_folders()`, so a theme still on
-`block-templates/` keeps them), refuses a slug that is not a flat lowercase
+included, and writes only into the active theme's template folders
+(`get_block_theme_folders()`, so a theme still on `block-templates/` keeps
+them), refuses a slug that is not a flat lowercase
 filename, and refuses `<?` on the bytes about to be written: a template file is
 read as text and never run.
 
@@ -949,10 +973,18 @@ plugin's themes directory as a theme root. A bundled theme exposes
 `Pattern_Builder_Migration` runs once on upgrade: it rewrites `wp:block` refs
 pointing at the old `tbell_pattern_block` mirror posts to `wp:pattern` slugs, in
 post content and the active theme's pattern files, *while the mirror rows still
-exist as the ID→slug map*, then deletes the rows and the old capabilities. A
-file it could not rewrite, because it is the parent theme's or the host allows
-no file changes, is named in the report's `left_files` and in a notice that
-says what to change by hand.
+exist as the ID→slug map*, then deletes the rows and the old capabilities.
+
+The mirror rows are the only record of what each reference should become, so
+the upgrade asks the guard ([above](#writing-to-the-theme)) about every file of
+the active theme's it would rewrite before it changes anything. If one can't be
+written it does nothing: the report carries `blocked`, the stored version stays
+where it was, a notice says so on every admin screen, and the upgrade finishes
+by itself on the first admin request after the files can be written. A parent
+theme's file is never rewritten. Each is recorded in the report's `left_files`
+with the references it holds and the slug each becomes, and named that way in
+a notice that stays until someone follows its dismiss link, so the parent can
+be corrected at its source.
 
 ## Code map
 
