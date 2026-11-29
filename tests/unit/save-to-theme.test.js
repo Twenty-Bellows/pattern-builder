@@ -8,6 +8,7 @@ import {
 	canSaveToTheme,
 	customizedMessage,
 	isCustomizedTemplate,
+	isFontLibraryOpen,
 	isStylesSaveRequest,
 	isTemplateCreateRequest,
 	isTemplateSaveRequest,
@@ -166,6 +167,20 @@ describe( 'themeSaveOf', () => {
 			notes: [],
 			files: [ 'assets/fonts/inter-400-normal.woff2' ],
 		} );
+	} );
+} );
+
+describe( 'isFontLibraryOpen', () => {
+	it( 'is true while the Font Library’s window is in the page', () => {
+		document.body.innerHTML = '<div class="font-library-modal"></div>';
+		expect( isFontLibraryOpen( document ) ).toBe( true );
+
+		document.body.innerHTML = '<div class="components-modal"></div>';
+		expect( isFontLibraryOpen( document ) ).toBe( false );
+	} );
+
+	it( 'is false where there is no page to look at', () => {
+		expect( isFontLibraryOpen( undefined ) ).toBe( false );
 	} );
 } );
 

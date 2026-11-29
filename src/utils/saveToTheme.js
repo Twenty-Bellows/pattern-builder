@@ -156,6 +156,17 @@ export function isStylesSaveRequest( options ) {
 }
 
 /**
+ * Whether the Font Library is open. It saves the site's styles itself as a font is
+ * installed, activated or removed, and WordPress raises no notice for that save.
+ *
+ * @param {Document|undefined} doc The editor's document.
+ * @return {boolean} Whether a styles save answering now is the Font Library's.
+ */
+export function isFontLibraryOpen( doc ) {
+	return Boolean( doc?.querySelector?.( '.font-library-modal' ) );
+}
+
+/**
  * Whether everything a Save held went to the theme: templates and template parts do, and
  * styles do when their save said so.
  *

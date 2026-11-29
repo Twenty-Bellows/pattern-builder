@@ -24,6 +24,7 @@ import {
 	isTemplateSaveRequest,
 	refusalMessage,
 	savedToThemeMessage,
+	isFontLibraryOpen,
 	pathsOf,
 	themeSaveOf,
 	wentToThemeOnly,
@@ -333,6 +334,10 @@ export function installSaveToThemeMonitor() {
 					await refreshThemeStyles();
 					stylesWentToTheme = true;
 					unannounced.push( save );
+
+					if ( isFontLibraryOpen( document ) ) {
+						setTimeout( announceSaves );
+					}
 				}
 
 				return body;
