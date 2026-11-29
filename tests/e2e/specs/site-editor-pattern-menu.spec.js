@@ -94,7 +94,7 @@ test.describe( 'The Actions menu in the Site Editor’s Patterns list', () => {
 		const afterDuplicate = await site.themeFiles();
 		expect(
 			afterDuplicate.filter( ( file ) => file.startsWith( 'patterns/' ) )
-		).toHaveLength( 8 );
+		).toHaveLength( 9 );
 
 		// Deletes one a page uses: asked first, with the page named.
 		await patternBuilder.siteEditorPatternAction(
@@ -135,7 +135,7 @@ test.describe( 'The Actions menu in the Site Editor’s Patterns list', () => {
 			( await site.themeFiles() ).filter( ( file ) =>
 				file.startsWith( 'patterns/' )
 			)
-		).toHaveLength( 8 );
+		).toHaveLength( 9 );
 		expect( await site.debugLog() ).toBe( '' );
 	} );
 
@@ -317,7 +317,7 @@ test.describe( 'The Actions menu in the Site Editor’s Patterns list', () => {
 			( await site.themeFiles() ).filter( ( file ) =>
 				file.startsWith( 'patterns/' )
 			)
-		).toHaveLength( 8 );
+		).toHaveLength( 9 );
 	} );
 
 	test( 'Move to theme asks once about a color the theme doesn’t have, and adds it', async ( {
