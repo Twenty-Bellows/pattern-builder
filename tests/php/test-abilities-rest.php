@@ -331,6 +331,19 @@ class Test_Abilities_Rest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Every input of these two is optional, so a call with none has to get as far as the
+	 * connection check, as it does over MCP, rather than be refused for having no input.
+	 */
+	public function test_a_cloud_read_with_no_input_reaches_the_connection_check() {
+		foreach ( array( 'list-collections', 'search-cloud-patterns' ) as $ability ) {
+			$response = $this->run_ability( 'GET', $ability );
+
+			$this->assertSame( 401, $response->get_status(), $ability . ' ' . wp_json_encode( $response->get_data() ) );
+			$this->assertSame( 'pattern_builder_not_connected', $response->get_data()['code'] );
+		}
+	}
+
+	/**
 	 * Disconnected, every cloud ability refuses the same way and writes nothing.
 	 */
 	public function test_every_cloud_ability_refuses_without_a_connection() {

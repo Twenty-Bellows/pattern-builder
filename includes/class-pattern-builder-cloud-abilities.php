@@ -183,6 +183,7 @@ class Pattern_Builder_Cloud_Abilities {
 						'page'   => array( 'type' => 'integer' ),
 					),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',
@@ -346,6 +347,7 @@ class Pattern_Builder_Cloud_Abilities {
 						'page'       => array( 'type' => 'integer' ),
 					),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',

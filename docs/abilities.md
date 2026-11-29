@@ -25,7 +25,10 @@ controller remains the baseline.
   means delete-like here, not "changes data". `delete-template` is the one
   ability marked both, and core accepts it over DELETE and nothing else.
 - Input arrives under an `input` key, not at the top level: `input[key]=value`
-  query args on a GET or a DELETE, `{"input":{…}}` in the body on a POST.
+  query args on a GET or a DELETE, `{"input":{…}}` in the body on a POST. A
+  call with no input at all is given the schema's top-level `default`, and is
+  refused as not an object where there is none, so every ability that can be
+  called bare declares an empty one.
 - From WordPress 7.2 core sanitizes the input against the schema once it has
   validated, and the callback gets the result: `"false"` and `"2"` from a query
   string arrive as a boolean and an integer, where before they arrived as the
