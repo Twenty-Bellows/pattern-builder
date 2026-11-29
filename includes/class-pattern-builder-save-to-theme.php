@@ -1372,11 +1372,6 @@ class Pattern_Builder_Save_To_Theme {
 					array(
 						'title'              => $work['title'] . ' ' . $word,
 						'name'               => $store->available_theme_name( self::MEDIA_PATTERN_PREFIX . $work['owner']['slug'] . '-' . $word ),
-						'description'        => sprintf(
-							/* translators: %s: the template's title. */
-							__( 'Made of a block of “%s” when it was saved to the theme, so that its media travels with the theme.', 'pattern-builder' ),
-							$work['title']
-						),
 						'content'            => $content,
 						'synced'             => false,
 						'inserter'           => false,

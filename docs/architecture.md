@@ -2434,10 +2434,13 @@ its block shows and has no generated sizes to list.
 
 **Such a pattern is marked as made here, and only a marked one is ever written
 over.** It is unsynced, kept out of the inserter and titled after the template
-and the block ("Header image"). Its name begins `template-media-`
-(`MEDIA_PATTERN_PREFIX`) followed by the template's slug, and its file's header
-carries `Template Media: parts/header`: the template it was made for, as that
-template's path in the theme. On the next save the editor sends the pattern
+and the block ("Header image"). Its file's header is `Title`, `Slug`,
+`Inserter: no` and the mark, and nothing that explains it: no `Description`
+line is written for one that has no description, where every other pattern
+file carries the line empty (`build_pattern_file_metadata()`). Its name begins
+`template-media-` (`MEDIA_PATTERN_PREFIX`) followed by the template's slug, and
+the mark is `Template Media: parts/header`: the template it was made for, as
+that template's path in the theme. On the next save the editor sends the pattern
 back inlined and unchanged, and it is restored to the same reference like any
 other, so there is still one pattern. When someone changes the image,
 `is_own_media_pattern()` decides whether the pattern can be written over: it

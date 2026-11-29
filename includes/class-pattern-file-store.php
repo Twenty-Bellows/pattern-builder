@@ -1953,11 +1953,17 @@ class Pattern_File_Store {
 		$origin        = $pattern->origin ? "\n * Origin: " . self::header_value( $pattern->origin ) : '';
 		$cloud         = $pattern->cloud ? "\n * Cloud: " . self::header_value( $pattern->cloud ) : '';
 
+		// A pattern made of a template's media has nothing to say about itself, and its file
+		// carries no header it has no use for.
+		$made      = '/^\s*' . preg_quote( Pattern_Builder_Save_To_Theme::MEDIA_PATTERN_HEADER, '/' ) . ':/mi';
+		$described = '' !== trim( $description ) || ! preg_match( $made, (string) $pattern->additionalMetadata ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+		$rest      = $categories . $keywords . $blockTypes . $postTypes . $templateTypes . $viewportWidth . $inserter . $synced . $origin . $cloud; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
+
 		$metadata  = "<?php\n";
 		$metadata .= "/**\n";
 		$metadata .= " * Title: $title\n";
-		$metadata .= " * Slug: $name\n";
-		$metadata .= " * Description: $description$categories$keywords$blockTypes$postTypes$templateTypes$viewportWidth$inserter$synced$origin$cloud\n";
+		$metadata .= " * Slug: $name";
+		$metadata .= ( $described ? "\n * Description: $description" : '' ) . $rest . "\n";
 		$metadata .= $this->build_additional_metadata( $pattern->additionalMetadata ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
 		$metadata .= " */\n";
 		$metadata .= "?>\n";

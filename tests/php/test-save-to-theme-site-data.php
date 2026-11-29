@@ -260,6 +260,29 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	}
 
 	/**
+	 * Nothing in the file says what it is for in prose: four headers and no more, on the save
+	 * that makes it and on the one that writes it over.
+	 */
+	public function test_a_pattern_made_of_media_carries_its_four_headers_and_no_more() {
+		$header = "<?php\n/**\n * Title: Header image\n * Slug: " . get_stylesheet() . "/template-media-header-image\n * Inserter: no\n *\n * Template Media: parts/header\n */\n?>\n";
+
+		$this->save( $this->image( $this->upload() ) );
+
+		$made = $this->file( 'patterns/template-media-header-image.php' );
+		$this->assertSame( $header, substr( $made, 0, strlen( $header ) ) );
+		$this->assertStringStartsWith( '<!-- wp:image ', substr( $made, strlen( $header ) ) );
+
+		$this->register_file( 'template-media-header-image.php' );
+		$this->save( $this->image( $this->upload( 'test-image.png' ) ) );
+
+		$again = $this->file( 'patterns/template-media-header-image.php' );
+		$this->assertSame( array( 'template-media-header-image.php' ), $this->patterns() );
+		$this->assertNotSame( $made, $again );
+		$this->assertSame( $header, substr( $again, 0, strlen( $header ) ) );
+		$this->assertStringStartsWith( '<!-- wp:image ', substr( $again, strlen( $header ) ) );
+	}
+
+	/**
 	 * A pattern someone wrote is theirs however it is titled and wherever it is hidden.
 	 */
 	public function test_a_person_s_own_hidden_pattern_is_never_written_over() {
