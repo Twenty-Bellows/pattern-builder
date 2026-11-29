@@ -1465,6 +1465,48 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	}
 
 	/**
+	 * A newer file came from git while an old customization is still on the site, and only
+	 * the part's menu is changed. What the editor read, and writes back as its document, is
+	 * the customization: it does not stand for the file, and nobody's Save folds it in.
+	 */
+	public function test_a_save_that_follows_a_menu_does_not_fold_a_customization_into_the_file() {
+		$file = "<!-- wp:navigation /-->\n\n<!-- wp:paragraph -->\n<p>The theme file’s newer words</p>\n<!-- /wp:paragraph -->\n";
+		file_put_contents( $this->theme_dir . '/parts/header.html', $file );
+		$custom = "<!-- wp:navigation /-->\n\n<!-- wp:paragraph -->\n<p>An old customization</p>\n<!-- /wp:paragraph -->";
+		Pattern_Builder_Save_To_Theme::set_enabled( false );
+		$this->save( $custom );
+		Pattern_Builder_Save_To_Theme::set_enabled( true );
+		$rows = get_posts(
+			array(
+				'post_type'   => 'wp_template_part',
+				'post_status' => 'any',
+				'numberposts' => -1,
+				'fields'      => 'ids',
+			)
+		);
+		$this->assertCount( 1, $rows );
+		$read = $this->as_read();
+		$this->assertSame( md5( $file ), $read['file'] );
+		$menu = $this->menu( '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->' );
+
+		$response = $this->save(
+			str_replace( '<!-- wp:navigation /-->', '<!-- wp:navigation {"ref":' . $menu . '} /-->', $custom ),
+			array(
+				Pattern_Builder_Save_To_Theme::FOLLOWS_MENU  => true,
+				Pattern_Builder_Save_To_Theme::FILE_READ     => $read['file'],
+				Pattern_Builder_Save_To_Theme::READ_AT       => $read['read'],
+				Pattern_Builder_Save_To_Theme::CHANGED_MENUS => array( $menu ),
+				Pattern_Builder_Save_To_Theme::DOCUMENT      => $custom,
+			)
+		);
+
+		$this->assertSame( 409, $response->get_status(), $this->said( $response ) );
+		$this->assertStringContainsString( 'differs from the file in more than its menu', $this->said( $response ) );
+		$this->assertSame( $file, $this->file( 'parts/header.html' ) );
+		$this->assertSame( $rows, wp_list_pluck( get_posts( array( 'post_type' => 'wp_template_part', 'post_status' => 'any', 'numberposts' => -1 ) ), 'ID' ) );
+	}
+
+	/**
 	 * The part is one pattern with a Navigation block in it, and the editor rewrote the
 	 * pattern as it showed it. With the menu written in, the copy is the pattern but for
 	 * its menu, by the editor's own writing of the pattern.

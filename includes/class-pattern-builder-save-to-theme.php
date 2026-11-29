@@ -743,8 +743,10 @@ class Pattern_Builder_Save_To_Theme {
 
 		// What the template was to the editor that sent a save after a menu, read as the
 		// save itself is read, so the two can differ only where someone made them differ.
+		// The editor's writing of what it read stands for the file only while what the site
+		// stores is the file: a customization is what the editor read otherwise.
 		$read_as = array( parse_blocks( '' === (string) $file && null !== $record ? (string) $record['content'] : (string) $file ) );
-		if ( self::$follows_menu && null !== self::$document ) {
+		if ( self::$follows_menu && null !== self::$document && null !== $record && 'theme' === $record['source'] ) {
 			$document = self::prepared( self::$document, (string) $file );
 			if ( ! is_wp_error( $document ) ) {
 				$ignored   = false;

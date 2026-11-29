@@ -1415,6 +1415,46 @@ test.describe( 'A template part someone else saved while it was open here', () =
 		expect( await site.themeFile( HEADER_FILE ) ).toBe( theirs + '\n' );
 	} );
 
+	test( 'is not written over with an old customization by the save that follows a menu', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const file =
+			'<!-- wp:navigation /-->\n\n<!-- wp:paragraph -->\n<p>The theme file’s newer words</p>\n<!-- /wp:paragraph -->\n';
+		await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/navigation',
+			data: {
+				title: 'Main',
+				status: 'publish',
+				content:
+					'<!-- wp:navigation-link {"label":"Home","url":"/","kind":"custom"} /-->',
+			},
+		} );
+		// A newer file came from git; an old customization is still on the site.
+		await site.writeThemeFile( HEADER_FILE, file );
+		await customize(
+			{ requestUtils, site },
+			'template-parts',
+			HEADER,
+			'<!-- wp:navigation /-->\n\n<!-- wp:paragraph -->\n<p>An old customization</p>\n<!-- /wp:paragraph -->'
+		);
+		const rows = await site.posts( 'wp_template_part' );
+		expect( rows ).toHaveLength( 1 );
+
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await addMenuLink( page, 'Shop' );
+		await saveInSiteEditor( page );
+
+		await expect(
+			notice( page, /parts\/header\.html was not updated with it/ )
+		).toBeVisible();
+		expect( await site.themeFile( HEADER_FILE ) ).toBe( file );
+		expect( await site.posts( 'wp_template_part' ) ).toEqual( rows );
+	} );
+
 	test( 'is still written when it is only this editor that rewrote a part written by hand', async ( {
 		admin,
 		page,

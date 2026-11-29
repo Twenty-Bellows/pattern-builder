@@ -2377,7 +2377,12 @@ Nobody pressed Save for that, so it is held to less than a save is:
   file, or the editor's own writing of the file, which the save carries as
   `pattern_builder_document`: WordPress 7.2 rewrites a part written by hand as
   it parses it, a button's `width`, a text alignment, a Post Date, so an
-  untouched part does not come back as its file. Each refusal is the same 409
+  untouched part does not come back as its file. The editor sends that writing,
+  and the server reads it, only while the template is the theme's file
+  (`source: theme`). For a customized one what the editor read is the row, not
+  the file, so the save is compared with the file alone and refused: a newer
+  file from git is never written over with an old customization by a save
+  nobody pressed. Each refusal is the same 409
   and says which of the three it was; the file is left alone, and the monitor
   says in a notice that the menu was saved and the part was not updated.
 

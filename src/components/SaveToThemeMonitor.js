@@ -455,8 +455,10 @@ async function withEvidence( options ) {
 			...( overwrite ? { [ OVERWRITE_PARAM ]: true } : {} ),
 			// A save sent after a menu may differ from the template as it was read in
 			// its menus alone, and the editor's own writing of what it read is what
-			// that is measured against: parsing rewrites blocks nobody touched.
+			// that is measured against: parsing rewrites blocks nobody touched. Only
+			// while the record is the theme's file: a customization is not the file.
 			...( options.data[ FOLLOWS_MENU_PARAM ] &&
+			record?.source === 'theme' &&
 			typeof record?.content?.raw === 'string'
 				? { [ DOCUMENT_PARAM ]: documentAsRead( record.content.raw ) }
 				: {} ),
