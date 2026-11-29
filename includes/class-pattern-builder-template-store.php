@@ -259,6 +259,24 @@ class Pattern_Builder_Template_Store {
 	}
 
 	/**
+	 * Whether a template or template part could be written now, for a caller with other
+	 * files to write first: who is asking, the slug, the theme, and the guard.
+	 *
+	 * @param string $type "template" or "template-part".
+	 * @param string $slug Template slug.
+	 * @return true|WP_Error
+	 */
+	public function can_write( $type, $slug ) {
+		$post_type = self::post_type( $type );
+		$refused   = $this->refuse_write( $post_type, $slug );
+		if ( is_wp_error( $refused ) ) {
+			return $refused;
+		}
+
+		return Pattern_Builder_Security::guard_theme_write( $this->own_path( $post_type, $slug ) );
+	}
+
+	/**
 	 * Remove a template or template part: the active theme's file, any customization of
 	 * it, and its entry in the active theme's theme.json.
 	 *
