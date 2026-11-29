@@ -462,16 +462,80 @@ this screen to users who can already edit the pattern.
 
 ## The browse page
 
-Appearance → Pattern Builder is a Site-Editor-style library: a header with five
-collection tabs (Theme, User, Plugin, Uploaded, Directory — the last two served
-by the cloud browser) and an Agents tab ([below](#the-agents-tab)), each
-collection with its own search and category rail, over a grid
-of fixed-size square tiles, plus an always-present details sidebar: an Edit
+Appearance → Pattern Builder is a Site-Editor-style library: a header with the
+screen's tabs, each collection with its own search and category rail, over a
+grid of fixed-size square tiles, plus an always-present details sidebar: an Edit
 action that opens the pattern's own editor, over the Source and Actions panels.
 Those two act on the pattern as they are used rather than staging an edit, so
 the sidebar has nothing to save — everything that is edited rather than acted on
 is edited in the editor. Plugin is the exception to the Edit action, and has its
 own sidebar: those patterns belong to a plugin and can only be copied.
+
+**Which tabs there are depends on the WordPress**, and `browseTabs()` in
+`src/admin/tabs.js` is the one place that says so.
+
+| | Tabs, in order |
+|---|---|
+| WordPress 6.8 to 7.1 | Theme, User, Plugin, My collections, Directory, Agent |
+| WordPress 7.2 | My collections, Directory, Agent, Theme, Plugin |
+
+Before 7.2 the Site Editor cannot be extended, so this screen is where every
+kind of pattern is browsed: five collections (My collections and Directory
+served by the cloud browser) and the Agent tab ([below](#the-agent-tab)). On
+7.2 the Site Editor's Patterns list is that place
+([above](#the-site-editors-patterns-list)), and this screen leads with what the
+Site Editor has no room for: the account's collections, the directory, the
+agent connection, and Add Theme Pattern in the header. 7.2 gives a plugin no
+way to add a screen inside the Site Editor, which is why it stays under
+Appearance.
+
+A tab has one name and one key on every WordPress. The keys are older than two
+of the names: My collections is `uploaded`, and Agent is `agents`.
+
+**The page says which it is.** `Pattern_Builder_Admin::browse_state()` adds two
+things to the settings the browse screen is printed with:
+`siteEditorPatternsUrl`, the address of the Site Editor's Patterns list where
+`Pattern_Builder_Site_Editor::is_available()` is true and an empty string
+anywhere else, and `connected`, whether the current user has a cloud token.
+The first is both the answer and the link, so nothing can show the link on a
+WordPress where the list is not Pattern Builder's to point at.
+
+**User is not on the 7.2 screen**, because everything it offered is on a site
+pattern's row in the Site Editor's list or one click behind it: the row has
+Move to theme and core's Edit, Rename, Duplicate, Export as JSON and Delete,
+and core's Edit opens the pattern in the Site Editor, where the plugin's
+document panels still carry Pattern Source (the conversion and the cloud
+upload) and Pattern Actions (Export markup among them).
+
+**Theme and Plugin stay on 7.2, and each shows every pattern of its kind.** The
+Site Editor's list drops every registered pattern whose `inserter` is false
+before it lists anything, so a theme pattern whose header says `Inserter: no`,
+or one a plugin registered with `inserter` false as shop plugins do by the
+dozen, is not in it at all: no row, no title to click, no menu. These two tabs
+are the only lists that have them, and a browser test holds both halves of that
+on 7.2 for each kind. They show all of their patterns rather than only the
+hidden ones, since a list of some of them would have to explain which. The
+Plugin tab is also where a plugin's pattern is exported, on every WordPress:
+its row in the Site Editor offers Copy to theme and nothing else. The category
+rail of a local tab ends with **Not shown in the inserter**, with a count,
+whenever the tab holds such a pattern. On 7.2 one line above the grid of each
+of the two says what the tab is and links to the Site Editor's list, *Manage
+all patterns*; no other tab carries it, and there is no notice to dismiss.
+
+**The tab the screen opens on** is `initialTab()`, beside `browseTabs()`. A
+`tab` in the address always wins. Without one it is Theme — except on 7.2 for
+someone connected to patternbuilderwp.com, who lands on My collections. Both
+cloud tabs are a sign-in form until there is a token, and the plugin is whole
+without an account, so a disconnected site opens on its own theme's patterns
+rather than on a form. An address naming a tab this WordPress does not show —
+`tab=user` on 7.2, or anything else — opens Theme, where on 7.2 the line above
+the grid is the way to the Site Editor.
+
+**Selecting a tab puts it in the address**, with `history.replaceState`, so
+nothing is added to the browser's history. The editor's Back button returns to
+the address the pattern was opened from, and the page reloads itself after the
+MCP Adapter is installed: both come back to the tab the person was on rather
+than to the one the screen opens on.
 
 **Every tile is a document drawn by a server.** A cloud tile is the service's
 preview document; a local tile is this site's own front-end render
@@ -580,7 +644,7 @@ rule is exact and states itself: **an origin carrying a scheme never leaves
 this site**. `Pattern_File_Store::is_cloud_origin()` is that rule, and the
 porter asks it before putting an origin in a package.
 
-## The Agents tab
+## The Agent tab
 
 The last tab connects Claude to the site over MCP (see
 [`abilities.md`](abilities.md#over-mcp)) for someone who has never configured an
@@ -594,7 +658,8 @@ does goes through core's.
   when the site is not on https and not local, `disabled` when filtered off. A
   missing or inactive adapter is installed or activated through core's
   `/wp/v2/plugins` route by someone who may, after which the page reloads with
-  `tab=agents` so it comes back to the tab rather than to Theme.
+  `tab=agents` so it comes back to the tab rather than to the one the screen
+  opens on.
 - **A connection is an Application Password** created for the current user
   through core's `/wp/v2/users/me/application-passwords`, carrying
   `Pattern_Builder_Mcp::APP_ID`. That `app_id` is how the tab lists only its own
@@ -1901,7 +1966,7 @@ files — classic handles under `dependencies`, script modules under
 the configuration names them, so the import of one stays an `import` in the
 built file rather than becoming a read of a global that does not exist.
 
-Supporting modules: `src/site-editor/` (`pattern-item`, `settings`, `edit-url`, `operations`, `dialogs`), `src/admin/` (App, PatternBrowser, editor-boot),
+Supporting modules: `src/site-editor/` (`pattern-item`, `settings`, `edit-url`, `operations`, `dialogs`), `src/admin/` (App, PatternBrowser, tabs, editor-boot),
 `src/cloud/` (see [`cloud.md`](cloud.md)), `src/components/`, `src/objects/`,
 `src/utils/` (`tileKey`, `patternTree`, `blockValidity`, `patternExport`,
 `telemetry`, `bindings`, `patternConversion`, `repointBlocks`,

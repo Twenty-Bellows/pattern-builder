@@ -4,7 +4,7 @@ namespace TwentyBellows\PatternBuilder;
 
 /**
  * Serves this plugin's abilities as MCP tools, one tool each, through the WordPress MCP
- * Adapter, and tells the Agents tab what connecting one to this site needs. Without the
+ * Adapter, and tells the Agent tab what connecting one to this site needs. Without the
  * adapter the hooks never fire and only that report runs.
  */
 class Pattern_Builder_Mcp {
@@ -14,7 +14,7 @@ class Pattern_Builder_Mcp {
 	const SERVER_ID = 'pattern-builder';
 
 	/**
-	 * The `app_id` every Application Password the Agents tab creates carries, which is how
+	 * The `app_id` every Application Password the Agent tab creates carries, which is how
 	 * the tab tells its own connections from the rest of a user's.
 	 */
 	const APP_ID = 'be57b0b1-372d-4f66-9aae-074a8867319c';
@@ -71,7 +71,7 @@ class Pattern_Builder_Mcp {
 	}
 
 	/**
-	 * What the Agents tab needs to know about connecting one to this site, for the current
+	 * What the Agent tab needs to know about connecting one to this site, for the current
 	 * user.
 	 *
 	 * @return array

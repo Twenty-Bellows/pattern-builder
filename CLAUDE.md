@@ -207,8 +207,9 @@ The things that bite. Each is expanded in the document beside it.
   `functions.php` the line can't be placed in with certainty isn't touched.
   ([architecture](docs/architecture.md#pattern-categories))
 - **A plugin pattern is read-only, and nothing is written back to one.** It
-  lives in the block pattern registry and nowhere else, so the Plugin tab offers
-  a copy rather than an edit — which is also the only way one reaches the cloud,
+  lives in the block pattern registry and nowhere else, so the Plugin tab
+  — and, on WordPress 7.2, its row in the Site Editor — offers a copy rather
+  than an edit — which is also the only way one reaches the cloud,
   since an upload needs somewhere to keep its `Cloud:` reference. The copy goes
   into the theme and takes the patterns it places with it, because a section has
   to stay reachable by `core/pattern`. ([architecture](docs/architecture.md))
