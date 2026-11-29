@@ -1809,7 +1809,7 @@ class Pattern_Builder_Save_To_Theme {
 	private static function menu_blocks( $id ) {
 		$id   = (int) $id;
 		$post = $id > 0 ? get_post( $id ) : null;
-		if ( ! $post || 'wp_navigation' !== $post->post_type || 'publish' !== $post->post_status ) {
+		if ( ! $post || 'wp_navigation' !== $post->post_type || ! in_array( $post->post_status, array( 'publish', 'draft' ), true ) ) {
 			return null;
 		}
 

@@ -2,7 +2,11 @@
  * Tests for reading whether the theme's files can be changed on this site.
  */
 
-import { themeWriteNote, themeWriteProblem } from '../utils/themeWrite';
+import {
+	templateSavesNote,
+	themeWriteNote,
+	themeWriteProblem,
+} from '../utils/themeWrite';
 import { saveFailureMessage } from '../utils/patternSaveMonitor';
 
 describe( 'themeWriteProblem', () => {
@@ -137,5 +141,28 @@ describe( 'saveFailureMessage', () => {
 		left.forEach( ( failed ) =>
 			expect( saveFailureMessage( notice, failed ) ).toBe( '' )
 		);
+	} );
+} );
+
+describe( 'templateSavesNote', () => {
+	afterEach( () => {
+		delete window.patternBuilderSettings;
+	} );
+
+	it( 'is empty unless the default was held back for a theme that cannot be written', () => {
+		expect( templateSavesNote() ).toBe( '' );
+
+		window.patternBuilderSettings = {
+			saveToTheme: { enabled: true, heldBack: false },
+		};
+		expect( templateSavesNote() ).toBe( '' );
+	} );
+
+	it( 'says that template saves stay on the site when it was', () => {
+		window.patternBuilderSettings = {
+			saveToTheme: { enabled: false, heldBack: true },
+		};
+
+		expect( templateSavesNote() ).toContain( 'stay on the site' );
 	} );
 } );

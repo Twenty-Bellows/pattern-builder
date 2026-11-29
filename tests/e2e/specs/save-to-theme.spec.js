@@ -19,6 +19,19 @@ async function openInSiteEditor( { admin, page }, postType, postId ) {
 		.frameLocator( 'iframe[name="editor-canvas"]' )
 		.locator( '.is-root-container' )
 		.waitFor();
+	// An edit made before the editor holds the record is an edit of nothing.
+	await page.waitForFunction(
+		( [ type, id ] ) =>
+			window.wp.data
+				.select( 'core' )
+				.hasFinishedResolution( 'getEntityRecord', [
+					'postType',
+					type,
+					id,
+				] ) &&
+			window.wp.data.select( 'core/block-editor' ).getBlockCount() > 0,
+		[ postType, postId ]
+	);
 }
 
 /**
@@ -216,7 +229,7 @@ test.describe( 'Saving a template part in the Site Editor', () => {
 		await expect(
 			notice(
 				page,
-				/The reference to simple-theme\/theme-unsynced-pattern is gone from the file/
+				/The file no longer references simple-theme\/theme-unsynced-pattern/
 			)
 		).toBeVisible();
 
@@ -368,6 +381,16 @@ test.describe( 'A template part with customizations that aren’t in the theme',
 			'This template part has customizations that aren’t in the theme.'
 		);
 		await noticeButton( page, 'Reset' ).click();
+
+		// It removes what is stored on the site, so it asks first, in WordPress's words.
+		const question = page.getByRole( 'dialog' ).filter( {
+			hasText: 'Reset to default and clear all customizations?',
+		} );
+		await expect( question ).toBeVisible();
+		expect( await site.posts( 'wp_template_part' ) ).toHaveLength( 1 );
+		await question
+			.getByRole( 'button', { name: 'Reset', exact: true } )
+			.click();
 
 		await expect( snackbar( page, '“Header” reset.' ) ).toBeVisible();
 		await expect( customized ).toHaveCount( 0 );
@@ -603,5 +626,239 @@ test.describe( 'The switch', () => {
 			.poll( () => site.posts( 'wp_template_part' ) )
 			.toHaveLength( 1 );
 		expect( await site.themeFile( HEADER_FILE ) ).toBe( before );
+	} );
+} );
+
+test.describe( 'A template part that is one pattern with a Navigation block in it', () => {
+	test( 'keeps its reference, though the editor gives the block the site’s menu', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/navigation',
+			data: {
+				title: 'Main',
+				status: 'publish',
+				content: '<!-- wp:page-list /-->',
+			},
+		} );
+
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template_part',
+			'simple-theme//header-pattern'
+		);
+		// The Navigation block has found the site's menu.
+		await page.waitForFunction( () => {
+			const all = ( blocks ) =>
+				blocks.flatMap( ( block ) => [
+					block,
+					...all( block.innerBlocks ),
+				] );
+
+			return all(
+				window.wp.data.select( 'core/block-editor' ).getBlocks()
+			).some(
+				( block ) =>
+					block.name === 'core/navigation' && block.attributes.ref
+			);
+		} );
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Below the header' },
+		} );
+
+		await saveInSiteEditor( page );
+
+		await expect(
+			snackbar( page, 'Saved to theme · parts/header-pattern.html' )
+		).toBeVisible();
+		expect( await site.themeFile( 'parts/header-pattern.html' ) ).toBe(
+			'<!-- wp:pattern {"slug":"simple-theme/theme-header-navigation"} /-->\n\n<!-- wp:paragraph -->\n<p>Below the header</p>\n<!-- /wp:paragraph -->\n'
+		);
+		// Nobody changed the pattern, and nothing says anyone did.
+		await expect( notice( page, /no longer references/ ) ).toHaveCount( 0 );
+	} );
+} );
+
+test.describe( 'A menu chosen for a Navigation block', () => {
+	test( 'is written into the block, and the site shows the same two menus', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const menu = ( title, label ) =>
+			requestUtils.rest( {
+				method: 'POST',
+				path: '/wp/v2/navigation',
+				data: {
+					title,
+					status: 'publish',
+					content: `<!-- wp:navigation-link {"label":"${ label }","url":"/${ label.toLowerCase() }/","kind":"custom"} /-->`,
+				},
+			} );
+		const headerMenu = await menu( 'Header menu', 'Products' );
+		const footerMenu = await menu( 'Footer menu', 'Imprint' );
+		const about = await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/pages',
+			data: { title: 'About', status: 'publish' },
+		} );
+
+		// The header is given the older menu, which is not the one a Navigation block
+		// shows by itself. The footer's block names none, and shows the newer.
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await page.evaluate( ( chosen ) => {
+			const { select, dispatch } = window.wp.data;
+			const all = ( blocks ) =>
+				blocks.flatMap( ( block ) => [
+					block,
+					...all( block.innerBlocks ),
+				] );
+			const navigation = all(
+				select( 'core/block-editor' ).getBlocks()
+			).find( ( block ) => block.name === 'core/navigation' );
+
+			dispatch( 'core/block-editor' ).updateBlockAttributes(
+				navigation.clientId,
+				{ ref: chosen }
+			);
+		}, headerMenu.id );
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · parts/header.html' )
+		).toBeVisible();
+
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template_part',
+			'simple-theme//footer'
+		);
+		await editor.canvas
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.filter( { hasText: 'Footer text' } )
+			.fill( 'Footer, saved' );
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · parts/footer.html' )
+		).toBeVisible();
+
+		const header = await site.themeFile( HEADER_FILE );
+		const footer = await site.themeFile( 'parts/footer.html' );
+		// The chosen menu is in its block; the block that named none still names none.
+		expect( header ).toContain(
+			'<!-- wp:navigation -->\n<!-- wp:navigation-link {"label":"Products","url":"/products/","kind":"custom"} /-->\n<!-- /wp:navigation -->'
+		);
+		expect( footer ).toContain( '<!-- wp:navigation /-->' );
+		expect( header + footer ).not.toMatch( /"ref":/ );
+		expect( footerMenu.id ).toBeGreaterThan( headerMenu.id );
+
+		// The front end shows each menu where it was chosen.
+		await page.goto( about.link );
+		await expect(
+			page.locator( 'header' ).getByRole( 'link', { name: 'Products' } )
+		).toBeVisible();
+		await expect(
+			page.locator( 'footer' ).getByRole( 'link', { name: 'Imprint' } )
+		).toBeVisible();
+		await expect(
+			page.locator( 'header' ).getByRole( 'link', { name: 'Imprint' } )
+		).toHaveCount( 0 );
+
+		// Opened and saved again, the file is the same and no menu was made for it.
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await page
+			.frameLocator( 'iframe[name="editor-canvas"]' )
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.filter( { hasText: 'Header tagline' } )
+			.fill( 'Saved a second time' );
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · parts/header.html' )
+		).toBeVisible();
+
+		expect( await site.themeFile( HEADER_FILE ) ).toBe(
+			header.replace( 'Header tagline', 'Saved a second time' )
+		);
+		expect( await site.posts( 'wp_navigation' ) ).toHaveLength( 2 );
+	} );
+} );
+
+test.describe( 'An image from the media library in a template part', () => {
+	test( 'is moved into the theme as one pattern, however often the part is saved', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const media = await requestUtils.uploadMedia(
+			require( 'path' ).resolve(
+				__dirname,
+				'../fixtures/simple-theme/assets/images/twenty_bellows_logo.png'
+			)
+		);
+
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await editor.insertBlock( {
+			name: 'core/image',
+			attributes: {
+				id: media.id,
+				url: media.source_url,
+				alt: 'Logo',
+				sizeSlug: 'full',
+				linkDestination: 'none',
+			},
+		} );
+		await saveInSiteEditor( page );
+
+		await expect(
+			snackbar( page, 'Saved to theme · parts/header.html' )
+		).toBeVisible();
+		await expect(
+			notice( page, /moved into the theme as the pattern “Header image”/ )
+		).toBeVisible();
+
+		const reference =
+			'<!-- wp:pattern {"slug":"simple-theme/header-image"} /-->';
+		expect( await site.themeFile( HEADER_FILE ) ).toContain( reference );
+		const pattern = await site.themeFile( 'patterns/header-image.php' );
+		expect( pattern ).toContain( 'Inserter: no' );
+		expect( pattern ).toContain( 'get_theme_file_uri(' );
+		expect( pattern ).not.toContain( 'uploads/' );
+		expect( pattern ).not.toContain( 'wp-image-' );
+		expect( await site.themeFile( HEADER_FILE ) ).not.toContain(
+			'uploads/'
+		);
+
+		// The editor is now sent the pattern as a copy; another save puts the same
+		// reference back, and makes no second pattern.
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await editor.canvas
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.filter( { hasText: 'Header tagline' } )
+			.fill( 'Saved again' );
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · parts/header.html' )
+		).toBeVisible();
+
+		const file = await site.themeFile( HEADER_FILE );
+		expect( file ).toContain( 'Saved again' );
+		expect( file ).toContain( reference );
+		expect(
+			( await site.themeFiles() ).filter( ( path ) =>
+				path.startsWith( 'patterns/header-image' )
+			)
+		).toEqual( [ 'patterns/header-image.php' ] );
+		expect( await site.posts( 'wp_template_part' ) ).toEqual( [] );
+		expect( await site.debugLog() ).toBe( '' );
 	} );
 } );
