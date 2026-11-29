@@ -952,11 +952,12 @@ class Pattern_File_Store {
 		}
 
 		// A user pattern's categories are terms, which a theme file cannot name: the ones
-		// nothing registers are declared in the theme, under the names the terms have.
+		// nothing registers are declared in the theme, under the names the terms have. A
+		// term's name is stored escaped, and a label is not.
 		$categories = array();
 		foreach ( Pattern_Builder_Theme_Categories::lacking( $pattern->categories ) as $slug ) {
 			$term                = get_term_by( 'slug', $slug, 'wp_pattern_category' );
-			$categories[ $slug ] = $term instanceof \WP_Term ? $term->name : '';
+			$categories[ $slug ] = $term instanceof \WP_Term ? html_entity_decode( $term->name, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : '';
 		}
 
 		if ( $categories ) {

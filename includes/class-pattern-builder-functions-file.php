@@ -90,7 +90,7 @@ class Pattern_Builder_Functions_File {
 
 		$changed = substr( $code, 0, $at ) . $text . substr( $code, $at );
 
-		if ( ! self::differs_by_the_line_alone( $tokens, $changed, $is_child ) ) {
+		if ( ! self::differs_by_the_line_alone( $tokens, $at, $changed, $is_child ) ) {
 			return self::refusal( __( 'the change could not be checked', 'pattern-builder' ) );
 		}
 
@@ -175,7 +175,7 @@ class Pattern_Builder_Functions_File {
 
 			for ( $j = $i + 1; $j < $count && ';' !== $tokens[ $j ][0] && T_CLOSE_TAG !== $tokens[ $j ][0]; $j++ ) {
 				if ( T_CONSTANT_ENCAPSED_STRING === $tokens[ $j ][0] ) {
-					$path .= stripslashes( substr( $tokens[ $j ][1], 1, -1 ) );
+					$path .= preg_replace( '/\\\\([\\\\\'"])/', '$1', substr( $tokens[ $j ][1], 1, -1 ) );
 				} elseif ( T_STRING === $tokens[ $j ][0] && in_array( strtolower( $tokens[ $j ][1] ), array( 'get_template_directory', 'get_parent_theme_file_path' ), true ) ) {
 					$parents = true;
 				}
@@ -290,11 +290,12 @@ class Pattern_Builder_Functions_File {
 	 * tokens back out leaves the code it had.
 	 *
 	 * @param array[] $before The original's tokens.
+	 * @param int     $at Where in the original the statement went.
 	 * @param string  $changed The changed source.
 	 * @param bool    $is_child Whether the theme is a child theme.
 	 * @return bool
 	 */
-	private static function differs_by_the_line_alone( $before, $changed, $is_child ) {
+	private static function differs_by_the_line_alone( $before, $at, $changed, $is_child ) {
 		$after = self::tokens( $changed );
 
 		if ( null === $after || ! self::requires( $after, $is_child ) ) {
@@ -321,19 +322,16 @@ class Pattern_Builder_Functions_File {
 		$old[0][1] = rtrim( $old[0][1] );
 		$new[0][1] = rtrim( $new[0][1] );
 
-		$length = count( $line );
-		$total  = count( $old );
-
-		if ( count( $new ) !== $total + $length ) {
-			return false;
+		$index = 0;
+		foreach ( $before as $token ) {
+			if ( T_WHITESPACE !== $token[0] && $token[2] < $at ) {
+				++$index;
+			}
 		}
 
-		for ( $at = 0; $at < $total && $old[ $at ] === $new[ $at ]; $at++ ) {
-			continue;
-		}
+		array_splice( $old, $index, 0, $line );
 
-		return array_slice( $new, $at, $length ) === $line
-			&& array_slice( $new, $at + $length ) === array_slice( $old, $at );
+		return $old === $new;
 	}
 
 	/**
