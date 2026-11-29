@@ -321,7 +321,13 @@ from the media library into the theme's `assets/media`, as it moves images into
 `core/block` is the one thing refused rather than removed,
 `pattern_builder_site_pattern_in_theme` (400), naming the site pattern: store it
 as a theme pattern and reference it with `core/pattern`. A user pattern
-(`source: "user"`) is written as sent.
+(`source: "user"`) is written as sent. The same write takes out a
+`Template Media:` line, the mark of a pattern a template save made of its media,
+so a pattern an agent updated is the agent's work from then on: a template save
+never writes over it or reuses it
+([`architecture.md`](architecture.md#nothing-of-this-sites-is-written)). A
+rename, which changes the `Title:` line alone, leaves the line, and the new
+title already makes the pattern no longer the one that save made.
 
 A reference resolves through the registry *or* the theme's files, because a
 pattern written a request ago is registered only on the next `init` — which is

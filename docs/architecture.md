@@ -1669,7 +1669,11 @@ it could not be.
 the order it was written. Preserved rather than parsed, because a docblock tail
 is freeform: tags, a note to the next reader, a license paragraph. A user
 pattern has no file and so always has an empty one, and nothing carries it to
-the cloud, where a tag naming this theme would be wrong in anybody else's.
+the cloud, where a tag naming this theme would be wrong in anybody else's. One
+line of it is not kept: `Template Media:`, which marks a pattern a template save
+made of its media, goes on every write but that save's, so a pattern someone
+wrote again through Pattern Builder is no longer one a template save may write
+over ([below](#nothing-of-this-sites-is-written)).
 
 The value is free text from the editor written into a PHP comment, so the
 writer breaks apart the one sequence that escapes one rather than refusing the
@@ -2150,6 +2154,21 @@ editor that was opened while the switch was off: it was sent no mark, and its
 saves are unchecked until its page is loaded again. When one Save holds several
 files that changed, each has its own notice and its own Save anyway.
 
+**So is a save over one of the template's media patterns that changed.** The
+editor is also given, in `pattern_builder_theme.patterns`, the mark of each
+pattern made of the template's media ([below](#nothing-of-this-sites-is-written))
+that the template references, by name, and sends them back as
+`pattern_builder_patterns`. A save that would write over one whose file is no
+longer the one marked, because it was edited by hand or checked out while the
+page was open, is refused in the same words, naming the pattern's file, and
+**Save anyway** writes over it. Each answer carries the marks as that save left
+them, so the page's own saves, and a save after an undo, go on. A pattern the
+template did not reference when the editor read it has no mark: it is a
+pattern left behind, and is reused only while its file is no newer than the
+`read` time the save carries (`may_write_over()`); one changed after that is
+someone's newer work, and the picture gets a pattern of its own. A save that
+sends no marks, which is every client but the editor, is not checked.
+
 **The answer is core's own.** Once the file is written the template is read
 back with `get_block_template()` and prepared by the same controller, so the
 editor receives what WordPress answers for a theme file: `source: theme`,
@@ -2249,13 +2268,20 @@ back as the reference, which now shows the new picture: the save would answer
 template's own media patterns before anything is compared, and such a pattern is
 compared with its file as it is now. Blocks that differ from it are a copy
 holding a picture and go through the media move, which writes them back into
-the pattern: a reload shows what the editor showed. No other theme pattern can
-be made stale by a save, because a save writes no other. One rewritten
-elsewhere while the page was open, in Pattern Builder's editor or in git, has
-an old witness too, and blocks that equal it are put back as the reference: they
-are the copy the editor was given of a pattern the file referenced and nobody
-changed here, which is what the reference stands for, so nothing of the
-template's is lost. The editor also stops sending a witness for a pattern a save
+the pattern: a reload shows what the editor showed.
+
+Compared with its file, the page's copy of such a pattern is a difference too
+when the pattern was changed elsewhere while the page was open, and the move
+would write the old copy over the newer file. That is what the pattern's mark is
+for ([above](#save-goes-to-the-theme)): the save is refused, and only **Save
+anyway** writes over it. A pattern rewritten in Pattern Builder's editor is no
+longer the template's own ([below](#nothing-of-this-sites-is-written)), so its
+witness is read like any other's. Every theme pattern but the template's own is
+written by no save, and one rewritten elsewhere has an old witness: blocks that
+equal it are put back as the reference. They are the copy the editor was given
+of a pattern the file referenced and nobody changed here, which is what the
+reference stands for, so nothing of the template's is lost and the newer
+pattern stays. The editor also stops sending a witness for a pattern a save
 reported writing, and reads the theme's patterns again
 ([below](#what-the-editor-shows)), but the server does not rely on either.
 
@@ -2473,8 +2499,8 @@ other sizes of a picture, listed from this site in a `srcset`, are left out
 with a note, along with `sizes` when none is left: a theme carries the one file
 its block shows and has no generated sizes to list.
 
-**Such a pattern is marked as made here, and only one still as it was made is
-ever written over or reused.** It is unsynced, kept out of the inserter and
+**Such a pattern is marked as made here, and only one still as it was made, and
+as the editor read it, is ever written over or reused.** It is unsynced, kept out of the inserter and
 titled after the template and the block ("Header image"), numbered like its name
 when the name is taken ("Header image 2"), so two pictures of one template are
 told apart in a list too. Its file's header is `Title`, `Slug`,
@@ -2494,66 +2520,112 @@ is the template's title and the word for the block, numbered when the name is,
 the slug, `Inserter: no` and the mark naming *this* template, and not one line
 more; and nothing else places it — no other file of the theme, no pattern a
 plugin registered, no post but this template's own customization
-(`Pattern_Builder_References::places()`). Pattern Builder keeps the mark through
-a person's edits, so the mark alone says nothing about whose the pattern now
-is: one a person put in the inserter, retitled, described, filed under a
-category, gave keywords or made synced, or wrote a line of their own into, has
-a header that is no longer the one made, and is theirs. So is one whose
-template has since been given another title. The test reads the header and
-nothing else: a person who changed only the blocks of such a pattern in
-Pattern Builder's editor leaves no trace a file can show. A pattern that passes
-is written over: the block the editor marked with it, or for an unmarked block
-the copy of it found by its place (below). A block that would get a new pattern
-first takes one of the template's own that nothing references any more, by its
-name (`orphaned_media_patterns()`): a picture placed and saved, then taken out
-and saved, leaves its pattern behind, and the next picture that would be named
-the same is written into it rather than into `…-image-2`. Such a pattern passes
-the same test, with the template's own file not placing it either. It is reused
-rather than removed: nothing is deleted from the theme, and a pattern stays put
-until the template has a picture for it. The picture it held before stays in
-the theme's `assets` folder, and once the pattern holds the new one nothing in
-the theme uses it: a save never removes or writes over a file in `assets`,
-since the editor's undo may still show it and a file there may be something
-else's. In every other case the block gets a new pattern, numbered when the
-name is taken. So a hidden pattern someone wrote and titled "Header …" is never
-touched, nor one a person has made their own, a pattern another template has
-come to place is left for it, and two parts with one title each get their own.
+(`Pattern_Builder_References::places()`). The title is compared letter for
+letter: its word has to be one of the words for a block, or the title of a
+registered pattern a copy was named after (`is_made_word()`), so a title changed
+by hand in a letter's case or its punctuation alone is a title changed.
+
+**Every write of Pattern Builder's but the one that makes such a pattern takes
+the mark out.** `update_theme_pattern()` drops the `Template Media:` line unless
+the save of a template's media asks it to keep the line (`template_media`). So a
+pattern a person saved in Pattern Builder's editor, through an agent or by any
+other of its writes is theirs from then on, even when only its blocks changed,
+and the template's next picture gets a pattern of its own; the one they edited
+stays as it is, a pattern the template no longer uses. A rename in the editor
+changes the `Title:` line alone and leaves the mark, and the new title is enough.
+By hand, the header is what a file can show: one a person put in the inserter,
+retitled, described, filed under a category, gave keywords or made synced, or
+wrote a line of their own into, is theirs. So is one whose template has since
+been given another title. Only a person who changes the blocks of such a pattern
+by hand, and leaves its header as it was, leaves no trace a file can show.
+
+A pattern that passes is written over: the block the editor marked with it, or
+for an unmarked block the copy of it found by its place (below), unless its file
+changed after the editor read the template, which refuses the save
+([above](#save-goes-to-the-theme)). A block that would get a new pattern first
+takes one of the template's own that nothing references any more, by its name
+(`orphaned_media_patterns()`): a picture placed and saved, then taken out and
+saved, leaves its pattern behind, and the next picture that would be named the
+same is written into it rather than into `…-image-2`. Such a pattern passes the
+same test, with the template's own file not placing it either, and its file is
+no newer than the editor's reading of the template. It is reused rather than
+removed: nothing is deleted from the theme, and a pattern stays put until the
+template has a picture for it. The picture it held before stays in the theme's
+`assets` folder, and once the pattern holds the new one nothing in the theme
+uses it: a save never removes or writes over a file in `assets`, since the
+editor's undo may still show it and a file there may be something else's. In
+every other case the block gets a new pattern, numbered when the name is taken.
+So a hidden pattern someone wrote and titled "Header …" is never touched, nor
+one a person has made their own, a pattern another template has come to place
+is left for it, and two parts with one title each get their own.
 
 **A copy of a pattern that holds a picture moves whole.** Blocks that came from
 a pattern and were changed in the template are saved, never refused. With no
 picture in them they are written as blocks. With one, they are written as a
 pattern of the template's own, named after the pattern they were ("Header
 Hero"), and the note says so and that the pattern itself was not changed. The
-copy moves as one piece, so a picture is never split from the group it came in,
-and that is the same on every WordPress although the editors differ: 7.2 marks
-the one block of a one-block pattern and `media_by_copy()` goes by the mark;
-6.8 marks nothing, and nothing marks a pattern of several blocks, so
-`media_by_lost_pattern()` goes by place.
+copy moves as one piece, so a picture is never split from the group it came in.
 
-A copy is known by where it stands, never by its settings or its shape. The
+WordPress 7.2 marks the one block of a one-block pattern, and 6.8 marks
+nothing; no WordPress marks a pattern of several blocks. A mark is the editor's
+word: `media_by_copy()` moves a marked block as that pattern's copy wherever it
+stands, and each block marked with a pattern the file lost accounts for one of
+the references lost, so nothing else is looked for in its place. What no mark
+accounts for, `media_by_lost_pattern()` finds by place and by shape, the same
+way on every version.
+
+A copy is known by where it stands and by its shape, never by its settings. The
 file's blocks and the saved ones are laid side by side, list by list, every
 reference on both sides followed to the blocks it stands for, so a pattern of
 several blocks takes as many places on either side and a reference the save put
-back stands beside the reference it was (`placed_side_by_side()`). The two lists
-are matched by the longest run of blocks of the same names in the same order, a
-block the same on both sides counting for more (`side_by_side()`), so a block
-someone added or took out moves nothing else from its place. Then:
+back stands beside the reference it was (`placed_side_by_side()`). Two blocks
+can stand in each other's place when they have the same name and are the same
+block, or are alike enough (`likeness()`): the longest run of block names the
+two share in order, depth first, their own names included, has to be more than
+the name alone when the file's block holds blocks, while a block that holds
+none is stood in for by any block of its name. Of the ways to lay the two lists
+side by side in their order, `side_by_side()` takes the one that pairs the most
+blocks, a block the same on both sides counting twice, and of those the one
+whose pairs are most alike, by that run first and then by the nearer size. So a
+block someone added, moved or took out moves nothing else from its place, and of
+two blocks of one name the one more like what stood there is taken for it: a
+group someone placed in front of the copy, holding a picture alone, is not the
+copy of a group of a heading and a picture, and a block of the file moved past
+the copy stays that block. Then:
 
-- a saved block at the place of one of the lost reference's top-level blocks,
-  with that block's name, is its copy, whatever it gained or lost inside: a
-  group of a heading and a picture that gained a paragraph is still the copy,
-  and moves whole. For a pattern of several blocks each top-level block is a
-  unit of its own, the one that holds a picture moves and the others are
-  written as blocks;
-- a saved block at the place of a block the file had around the reference, with
-  that block's name, is that block, whatever its settings, and is never taken
-  for the copy. So when a header group held the pattern, and the pattern was
-  taken out and a picture placed in the group instead, the group stays in the
-  template, with a background colour given to it or not, and the picture alone
-  becomes a pattern;
-- a place nothing stands at decides nothing: a block of another name there, or a
-  saved list in which the block around the reference is gone, finds no copy, and
-  each picture there moves by itself.
+- a saved block laid beside one of the lost reference's top-level blocks is its
+  copy, whatever it gained or lost inside: a group of a heading and a picture
+  that gained a paragraph is still the copy, and moves whole. For a pattern of
+  several blocks each top-level block is a unit of its own, the one that holds
+  a picture moves and the others are written as blocks;
+- a saved block laid beside a block the file had around the reference is that
+  block, whatever its settings, and is never taken for the copy. So when a
+  header group held the pattern, and the pattern was taken out and a picture
+  placed in the group instead, the group stays in the template, with a
+  background colour given to it or not, and the picture alone becomes a
+  pattern;
+- a place nothing is laid beside decides nothing: a block of another name
+  there, one that shares no more than its name with the pattern's block, or a
+  saved list in which the block around the reference is gone, finds no copy,
+  and each picture there moves by itself.
+
+A copy laid beside no place, because it was moved past another block of the
+file, is looked for among the saved blocks nothing was laid beside
+(`moved_copy()`): a block with the name of the pattern's block that holds a
+picture, is alike enough, and is the most alike, in no copy already found. That
+is done only for a block 7.2 would have marked, the one block of a one-block
+pattern or a one-block pattern placed among the blocks of another, so a moved
+copy moves whole on 6.8 as its mark moves it on 7.2. A copy that is a one-block
+pattern placed in another is named after that one-block pattern, by its mark on
+7.2 and by its place on 6.8.
+
+So an edit gives the same files on 7.2 and 6.8. The two differ only where the
+mark tells more than the shape can: when the copy is less like the pattern's
+block than another block of its name in its place, or, moved, than another
+block holding a picture that nothing was laid beside, 7.2 follows the mark and
+6.8 takes the more alike block. Either way every block is written and the
+pattern the copy came from is not changed; what differs is which blocks go into
+the new pattern and what it is called.
 
 One pattern placed twice is two places, each looked at by itself, as many as
 the save lost: when the copy inside a group is untouched and goes back as the
@@ -2563,6 +2635,9 @@ other. Each reference the file lost gets one note: that its copy became a
 pattern of the template's own, or that the file no longer references it, never
 both. The second is said only when the file as written references the pattern
 nowhere: a pattern placed twice and edited in one place is still referenced.
+It says that what is there is written as blocks only when the save made no
+pattern; otherwise the notes about the patterns it made say where the pictures
+went.
 
 **The pattern is read back, and one thing still refuses.** After the write the
 pattern file is read, and if any of the files' paths is still in it the file
@@ -2639,8 +2714,9 @@ the warning that a part was not updated after a menu was saved.
 Its `apiFetch` middleware does the rest, none of which shows:
 
 - with each template save it sends what the server compares against: the
-  editor's witnesses, when the template was read, the mark of the file as read,
-  the menus changed in this session and the menus that were only made
+  editor's witnesses, when the template was read, the marks of the file and of
+  the template's media patterns as read, the menus changed in this session and
+  the menus that were only made
   ([above](#references-are-restored));
 - it holds a template's save for the menus saved with it, and fails it when one
   of them failed;

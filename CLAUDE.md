@@ -155,16 +155,20 @@ The things that bite. Each is expanded in the document beside it.
   in one case, after a menu shown in that template's own blocks was changed,
   and the server writes it only if the file is the one that editor read and
   nothing but the menus its Navigation blocks name would differ. Every editor
-  save says which file it read and is refused when the file has changed; a
+  save says which file it read, and which file of each of the template's media
+  patterns, and is refused when one it would write over has changed; a
   person can then choose to save anyway, and the script's own save cannot. A file moved
   into `assets` never replaces a different file of the same name.
   ([architecture](docs/architecture.md#save-goes-to-the-theme))
 - **A save to the theme writes over a pattern only if it made it.** A pattern
   made of a template's media is named `template-media-…` and its header names
   the template; it is written over or reused for that template alone, while its
-  header is still exactly the one written for it and nothing else places it.
-  Anything else gets a new pattern; a pattern someone wrote or made their own is
-  never written over, and an untouched one stays the reference it was.
+  header is still exactly the one written for it, nothing else places it, and
+  its file is the one the editor read. Every other write of Pattern Builder's
+  takes the header's `Template Media:` line out, so a pattern a person edited
+  there, if only its blocks, is theirs. Anything else gets a new pattern; a
+  pattern someone wrote or made their own is never written over, and an
+  untouched one stays the reference it was.
   ([architecture](docs/architecture.md#nothing-of-this-sites-is-written))
 - **A template shows a picture by way of a pattern.** A template file cannot
   load a file from the theme, so a save never writes this site's address for a
