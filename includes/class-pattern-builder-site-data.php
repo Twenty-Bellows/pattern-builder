@@ -275,12 +275,12 @@ class Pattern_Builder_Site_Data {
 	 * @return string
 	 */
 	private static function strip_media_text_size( $content ) {
-		if ( false === strpos( $content, 'wp:media-text' ) ) {
+		if ( false === strpos( $content, 'wp-block-media-text__media' ) ) {
 			return $content;
 		}
 
 		return preg_replace_callback(
-			'/(<!--\s+wp:media-text\s+(?:\{(?:(?!-->).)*?\}\s+)?-->\s*<div[^>]*>\s*<figure[^>]*>\s*(?:<a[^>]*>\s*)?<img)([^>]*>)/s',
+			'/(<figure[^>]*\bwp-block-media-text__media\b[^>]*>\s*(?:<a[^>]*>\s*)?<img)([^>]*>)/',
 			static function ( $matches ) {
 				$image = preg_replace_callback(
 					'/\sclass="([^"]*)"/',
