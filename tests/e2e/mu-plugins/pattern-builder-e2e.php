@@ -3,12 +3,24 @@
  * Plugin Name: Pattern Builder browser test helper
  * Description: Lets the browser tests ask the site its version, read a file of the active theme, read the debug log, and put the theme and the database back. Installed on the test sites only: by tests/e2e/wp-env/*.json and by bin/sqlite-site.sh.
  *
- * The theme the tests run against is a copy of the fixture theme, made here, so
- * a test that saves a theme pattern writes into the site and never into
- * dev-assets/themes in the working tree.
+ * The theme the tests run against is a copy of the fixture theme in
+ * tests/e2e/fixtures, made here, so a test that saves a theme pattern writes
+ * into the site and never into the working tree.
+ *
+ * Everything here deletes or discloses, so none of it is reachable unless the
+ * site says twice that it is a test site.
  */
 
 namespace TwentyBellows\PatternBuilder\E2E;
+
+/**
+ * Whether this is a site the helper may act on.
+ *
+ * @return bool Whether it is a local site whose config names it a test site.
+ */
+function is_test_site(): bool {
+	return defined( 'PATTERN_BUILDER_E2E' ) && true === PATTERN_BUILDER_E2E && 'local' === wp_get_environment_type();
+}
 
 const REST_NAMESPACE = 'pattern-builder-e2e/v1';
 const THEME          = 'simple-theme';
@@ -80,15 +92,26 @@ function copy_dir( string $from, string $to ): void {
 }
 
 /**
- * Puts the site back to where every test starts: a fresh copy of the fixture
- * theme, active; no posts of any type; none of Pattern Builder's stored state;
- * the editor's welcome guides off; an empty debug log.
+ * Puts the site back to where every test starts.
  *
- * @return true|\WP_Error True, or the reason the theme could not be restored.
+ * - The theme: a fresh copy of the fixture, active, with no theme mods.
+ * - Content: no posts of any type — which takes global styles, template and
+ *   template part customizations, font families, navigation menus and user
+ *   patterns with it — no terms, no uploads, no user but the first.
+ * - Settings: `/%postname%/` permalinks, none of Pattern Builder's stored state
+ *   but telemetry declined, the editor's welcome guides off.
+ * - An empty debug log.
+ *
+ * Any other option a test changes stays changed.
+ *
+ * @return true|\WP_Error True, or the reason the site was left alone.
  */
 function reset_site() {
-	global $wpdb;
+	global $wpdb, $wp_rewrite;
 
+	if ( ! is_test_site() ) {
+		return new \WP_Error( 'e2e_not_a_test_site', 'Not a local site with PATTERN_BUILDER_E2E defined true.', array( 'status' => 403 ) );
+	}
 	if ( ! is_dir( fixture_theme_dir() ) ) {
 		return new \WP_Error( 'e2e_no_fixture', 'No fixture theme at ' . fixture_theme_dir(), array( 'status' => 500 ) );
 	}
@@ -100,12 +123,37 @@ function reset_site() {
 	if ( get_stylesheet() !== THEME ) {
 		switch_theme( THEME );
 	}
+	remove_theme_mods();
 
 	foreach ( $wpdb->get_col( "SELECT ID FROM {$wpdb->posts} WHERE post_type != 'revision'" ) as $post_id ) {
 		wp_delete_post( (int) $post_id, true );
 	}
-	foreach ( get_terms( array( 'taxonomy' => 'wp_pattern_category', 'hide_empty' => false, 'fields' => 'ids' ) ) as $term_id ) {
-		wp_delete_term( (int) $term_id, 'wp_pattern_category' );
+	foreach ( get_taxonomies() as $taxonomy ) {
+		$terms = get_terms(
+			array(
+				'taxonomy'   => $taxonomy,
+				'hide_empty' => false,
+				'fields'     => 'ids',
+			)
+		);
+		foreach ( is_array( $terms ) ? $terms : array() as $term_id ) {
+			// The default category is refused, which is right: it stays.
+			wp_delete_term( (int) $term_id, $taxonomy );
+		}
+	}
+
+	require_once ABSPATH . 'wp-admin/includes/user.php';
+	foreach ( get_users( array( 'fields' => 'ID' ) ) as $user_id ) {
+		if ( 1 !== (int) $user_id ) {
+			wp_delete_user( (int) $user_id );
+		}
+	}
+
+	$uploads = wp_get_upload_dir()['basedir'];
+	if ( is_dir( $uploads ) && 0 === strpos( $uploads, WP_CONTENT_DIR . '/' ) ) {
+		foreach ( array_diff( scandir( $uploads ), array( '.', '..' ) ) as $entry ) {
+			remove_dir( $uploads . '/' . $entry );
+		}
 	}
 
 	foreach ( $wpdb->get_col( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE 'pattern\_builder\_%' OR option_name LIKE '\_transient\_%' OR option_name LIKE '\_site\_transient\_%'" ) as $option ) {
@@ -116,23 +164,30 @@ function reset_site() {
 	$wpdb->query( "DELETE FROM {$wpdb->usermeta} WHERE meta_key LIKE '%pattern\_builder\_%'" );
 	wp_cache_flush();
 
+	// wp-env and bin/sqlite-site.sh install with different permalinks; the tests see one.
+	$wp_rewrite->set_permalink_structure( '/%postname%/' );
+	flush_rewrite_rules( false );
+
 	// Answered, and with no: a test site reports nothing, and the question is a modal over the screen.
 	if ( class_exists( '\\TwentyBellows\\PatternBuilder\\Pattern_Builder_Telemetry' ) ) {
 		\TwentyBellows\PatternBuilder\Pattern_Builder_Telemetry::set_consent( false );
 	}
 
-	foreach ( get_users( array( 'fields' => 'ID' ) ) as $user_id ) {
-		update_user_meta(
-			(int) $user_id,
-			$wpdb->get_blog_prefix() . 'persisted_preferences',
-			array(
-				'core'           => array( 'enableChoosePatternModal' => false ),
-				'core/edit-post' => array( 'welcomeGuide' => false ),
-				'core/edit-site' => array( 'welcomeGuide' => false, 'welcomeGuideStyles' => false, 'welcomeGuidePage' => false, 'welcomeGuideTemplate' => false ),
-				'_modified'      => gmdate( 'c' ),
-			)
-		);
-	}
+	update_user_meta(
+		1,
+		$wpdb->get_blog_prefix() . 'persisted_preferences',
+		array(
+			'core'           => array( 'enableChoosePatternModal' => false ),
+			'core/edit-post' => array( 'welcomeGuide' => false ),
+			'core/edit-site' => array(
+				'welcomeGuide'         => false,
+				'welcomeGuideStyles'   => false,
+				'welcomeGuidePage'     => false,
+				'welcomeGuideTemplate' => false,
+			),
+			'_modified'      => gmdate( 'c' ),
+		)
+	);
 
 	file_put_contents( debug_log_path(), '' );
 
@@ -142,6 +197,10 @@ function reset_site() {
 add_action(
 	'rest_api_init',
 	static function () {
+		if ( ! is_test_site() ) {
+			return;
+		}
+
 		$admin_only = static function () {
 			return current_user_can( 'manage_options' );
 		};
