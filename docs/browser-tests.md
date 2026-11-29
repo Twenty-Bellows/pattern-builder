@@ -178,9 +178,6 @@ would have one test's reset delete the file another is reading.
 
 ### Known noise
 
-- Opening a theme pattern in the editor logs a 404 for an `autosaves` route the
-  `pb_pattern` entity does not have, so the edit spec does not assert
-  `browserErrors` empty.
 - The fixture's Localization Test Pattern holds one block the editor reports as
   invalid.
 

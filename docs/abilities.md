@@ -17,7 +17,9 @@ controller remains the baseline. On 6.8 there are therefore no abilities, no
 MCP server, and neither of the two routes registered with them, the skill
 downloads and `/pattern-builder/v1/editor-scripts`: only an ability's answer
 hands out a link to the first, and a validator pointed at a 6.8 site with
-`--site` stops and says to point it at a WordPress install with `--wp` instead.
+`--site` is answered 404, says that listing the scripts takes WordPress 6.9,
+and offers the one thing that still works there: a WordPress install, with
+`--wp`.
 
 ## Six behaviors of core's that are load-bearing
 

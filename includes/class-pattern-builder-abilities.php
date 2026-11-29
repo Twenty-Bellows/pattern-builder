@@ -400,7 +400,6 @@ class Pattern_Builder_Abilities {
 				'category'            => self::CATEGORY,
 				'input_schema'        => array(
 					'type'                 => 'object',
-					'properties'           => array(),
 					'additionalProperties' => false,
 					'default'              => array(),
 				),
@@ -2084,7 +2083,6 @@ class Pattern_Builder_Abilities {
 				'category'            => self::CATEGORY,
 				'input_schema'        => array(
 					'type'                 => 'object',
-					'properties'           => array(),
 					'additionalProperties' => false,
 					'default'              => array(),
 				),
@@ -2172,7 +2170,6 @@ class Pattern_Builder_Abilities {
 				'category'            => self::CATEGORY,
 				'input_schema'        => array(
 					'type'                 => 'object',
-					'properties'           => array(),
 					'additionalProperties' => false,
 					'default'              => array(),
 				),

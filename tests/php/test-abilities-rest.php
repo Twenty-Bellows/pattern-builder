@@ -495,6 +495,9 @@ class Test_Abilities_Rest extends WP_UnitTestCase {
 			$this->assertSame( 200, $this->run_ability( 'GET', $ability )->get_status(), $ability . ' with no input' );
 			$this->assertSame( 200, $this->run_ability( 'GET', $ability, '' )->get_status(), $ability . ' with ?input=' );
 			$this->assertNotWPError( wp_get_ability( 'pattern-builder/' . $ability )->execute( array() ), $ability . ' given {}' );
+
+			// An empty PHP array of properties is a list in the JSON core's listing serves.
+			$this->assertArrayNotHasKey( 'properties', wp_get_ability( 'pattern-builder/' . $ability )->get_input_schema(), $ability );
 		}
 	}
 
@@ -645,6 +648,18 @@ class Test_Abilities_Rest extends WP_UnitTestCase {
 
 			$direct = $ability->execute( $input );
 			$this->assertNotWPError( $direct, $label . ' through execute()' );
+
+			if ( 'install-cloud-pattern' === $name ) {
+				$this->assertSame( 'wp_block', get_post_type( $direct['pattern']['id'] ), $label );
+				$this->assertSame( 'Bold Hero', get_post( $direct['pattern']['id'] )->post_title );
+			}
+			if ( 'upload-pattern' === $name ) {
+				$this->assertSame( 'studio/personal/fresh', $direct['pattern']['namespace'], $label );
+				$this->assertSame( 'wp_block', get_post_type( $direct['local']['id'] ), $label );
+			}
+			if ( 'create-collection' === $name ) {
+				$this->assertSame( 'quiet', $direct['collection']['slug'] );
+			}
 			$this->assertMatchesShape( $ability->get_output_schema(), json_decode( (string) wp_json_encode( $direct ) ), $name . ' through execute()' );
 		}
 
