@@ -369,7 +369,7 @@ class Pattern_File_Store {
 	 *
 	 * @param Abstract_Pattern $pattern The plugin pattern to copy.
 	 * @param array            $overrides Fields to set on the copy before it is written.
-	 * @return array|WP_Error { pattern: Abstract_Pattern, created: bool, copied: string[],
+	 * @return array|WP_Error { pattern: Abstract_Pattern, created: bool, copied: string[], categoriesLeft: string[],
 	 * unresolved: string[] }
 	 */
 	public function copy_plugin_pattern( Abstract_Pattern $pattern, $overrides = array() ) {
@@ -380,6 +380,10 @@ class Pattern_File_Store {
 
 		// A copy can be several files, so whether they can be written is asked before the first.
 		$writable = Pattern_Builder_Security::guard_theme_write( get_stylesheet_directory() . '/patterns' );
+		$bring    = $this->plugin_categories_to_bring( $pattern );
+		if ( $bring && ! is_wp_error( $writable ) ) {
+			$writable = Pattern_Builder_Theme_Categories::plan( $bring );
+		}
 		if ( is_wp_error( $writable ) ) {
 			return $writable;
 		}
@@ -391,11 +395,18 @@ class Pattern_File_Store {
 		}
 
 		return array(
-			'pattern'    => $copy['pattern'],
-			'created'    => $copy['created'],
-			'copied'     => $copied,
-			'unresolved' => array_values( array_unique( $unresolved ) ),
-			'removed'    => $this->copy_removed,
+			'pattern'        => $copy['pattern'],
+			'created'        => $copy['created'],
+			'copied'         => $copied,
+			'unresolved'     => array_values( array_unique( $unresolved ) ),
+			// Registered under a name a theme's file cannot carry, so still the plugin's.
+			'categoriesLeft' => array_values(
+				array_filter(
+					Pattern_Builder_Theme_Categories::not_carried( (array) $pattern->categories ),
+					array( \WP_Block_Pattern_Categories_Registry::get_instance(), 'is_registered' )
+				)
+			),
+			'removed'        => $this->copy_removed,
 		);
 	}
 
@@ -501,12 +512,57 @@ class Pattern_File_Store {
 			return $saved;
 		}
 
+		// After the file, so a copy that failed leaves no category behind. Whether it can be
+		// declared was asked before the first file; a refusal now leaves the copy filed under
+		// a category that goes when the plugin does, which is where it started.
+		$bring = $this->plugin_categories_to_bring( $pattern );
+		if ( $bring ) {
+			Pattern_Builder_Theme_Categories::add( $bring );
+		}
+
 		$copied[] = $saved->name;
 
 		return array(
 			'pattern' => $saved,
 			'created' => true,
 		);
+	}
+
+	/**
+	 * The categories a copy of a plugin pattern has to bring into the theme: the ones some
+	 * plugin registered, which would go when that plugin does. WordPress's own stay
+	 * WordPress's, one the theme or its parent registers in its own files is already the
+	 * theme's, and one nothing registered has no label to bring.
+	 *
+	 * @param Abstract_Pattern $pattern The plugin pattern.
+	 * @return array Slug => label.
+	 */
+	private function plugin_categories_to_bring( Abstract_Pattern $pattern ) {
+		$registry = \WP_Block_Pattern_Categories_Registry::get_instance();
+		$declared = Pattern_Builder_Theme_Categories::declared();
+		$themes   = null;
+		$bring    = array();
+
+		foreach ( (array) $pattern->categories as $slug ) {
+			$slug = (string) $slug;
+
+			if ( in_array( $slug, Pattern_Builder_Theme_Categories::CORE, true ) || Pattern_Builder_Theme_Categories::not_carried( array( $slug ) ) || ! $registry->is_registered( $slug ) ) {
+				continue;
+			}
+
+			$themes = null === $themes ? Pattern_Builder_Theme_Categories::registered_by_the_theme() : $themes;
+			if ( in_array( $slug, $themes, true ) ) {
+				continue;
+			}
+			if ( ! is_wp_error( $declared ) && isset( $declared[ $slug ] ) ) {
+				continue;
+			}
+
+			$registered     = $registry->get_registered( $slug );
+			$bring[ $slug ] = isset( $registered['label'] ) ? (string) $registered['label'] : '';
+		}
+
+		return $bring;
 	}
 
 	/**
@@ -573,11 +629,17 @@ class Pattern_File_Store {
 	 * @param string $title The pattern's title.
 	 * @param string $content Block markup, or '' for a pattern to be filled in the editor.
 	 * @param bool   $synced Whether the pattern is synced.
-	 * @param array  $options Optional settings passed to update_theme_pattern().
+	 * @param array  $options Optional: `categories`, the slugs the pattern is filed under;
+	 * `new_categories`, slug => label, for the ones among them the theme has to declare,
+	 * as Pattern_Builder_Theme_Categories::plan() takes them; and the settings
+	 * update_theme_pattern() takes.
 	 * @return array|WP_Error {
-	 *     @type Abstract_Pattern $pattern The pattern as written.
-	 *     @type array[]          $removed What was removed from the blocks, as
-	 *                                     Pattern_Builder_Site_Data::strip() reports it.
+	 *     @type Abstract_Pattern $pattern    The pattern as written.
+	 *     @type array[]          $removed    What was removed from the blocks, as
+	 *                                        Pattern_Builder_Site_Data::strip() reports it.
+	 *     @type array|WP_Error|null $categories What Pattern_Builder_Theme_Categories::add()
+	 *                                        answered for `new_categories`; null when none
+	 *                                        were asked for. The pattern is written either way.
 	 * }
 	 */
 	public function create_theme_pattern( $title, $content = '', $synced = true, $options = array() ) {
@@ -591,15 +653,33 @@ class Pattern_File_Store {
 			);
 		}
 
+		$categories     = array_values( array_filter( array_map( 'strval', (array) ( $options['categories'] ?? array() ) ), 'strlen' ) );
+		$new_categories = (array) ( $options['new_categories'] ?? array() );
+		unset( $options['categories'], $options['new_categories'] );
+
+		// Whether the theme can declare them is asked before the pattern is written.
+		if ( $new_categories ) {
+			$declarable = Pattern_Builder_Theme_Categories::plan( $new_categories );
+			if ( is_wp_error( $declarable ) ) {
+				return $declarable;
+			}
+
+			foreach ( $new_categories as $key => $category ) {
+				$categories[] = is_array( $category ) ? (string) ( $category['name'] ?? '' ) : (string) $key;
+			}
+			$categories = array_values( array_unique( array_filter( $categories, 'strlen' ) ) );
+		}
+
 		$removed = array();
 		$saved   = $this->update_theme_pattern(
 			new Abstract_Pattern(
 				array(
-					'title'   => $title,
-					'name'    => $this->available_theme_name( $title ),
-					'content' => (string) $content,
-					'synced'  => (bool) $synced,
-					'source'  => 'theme',
+					'title'      => $title,
+					'name'       => $this->available_theme_name( $title ),
+					'content'    => (string) $content,
+					'synced'     => (bool) $synced,
+					'categories' => $categories,
+					'source'     => 'theme',
 				)
 			),
 			$options,
@@ -611,8 +691,9 @@ class Pattern_File_Store {
 		}
 
 		return array(
-			'pattern' => $saved,
-			'removed' => $removed,
+			'pattern'    => $saved,
+			'removed'    => $removed,
+			'categories' => $new_categories ? Pattern_Builder_Theme_Categories::add( $new_categories ) : null,
 		);
 	}
 
@@ -768,7 +849,11 @@ class Pattern_File_Store {
 		}
 
 		$path    = $this->write_path( $pattern );
-		$written = Pattern_Builder_Security::safe_file_write( $path, $rewritten, array( get_stylesheet_directory() . '/patterns' ) );
+		$allowed = array( get_stylesheet_directory() . '/patterns' );
+		// A pattern file is run to be read, so a reader must never find half of one.
+		$written = file_exists( $path )
+			? Pattern_Builder_Security::safe_file_replace( $path, $rewritten, $allowed )
+			: Pattern_Builder_Security::safe_file_write( $path, $rewritten, $allowed );
 
 		if ( is_wp_error( $written ) ) {
 			return $written;
@@ -1233,6 +1318,23 @@ class Pattern_File_Store {
 			return $writable;
 		}
 
+		// A user pattern's categories are terms, which a theme file cannot name: the ones
+		// nothing registers are declared in the theme, under the names the terms have, once
+		// the pattern is written; whether they can be is asked here. A term's name is stored
+		// escaped, and a label is not.
+		$categories = array();
+		foreach ( Pattern_Builder_Theme_Categories::lacking( $pattern->categories ) as $slug ) {
+			$term                = get_term_by( 'slug', $slug, 'wp_pattern_category' );
+			$categories[ $slug ] = $term instanceof \WP_Term ? html_entity_decode( $term->name, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : '';
+		}
+
+		if ( $categories ) {
+			$declarable = Pattern_Builder_Theme_Categories::plan( $categories );
+			if ( is_wp_error( $declarable ) ) {
+				return $declarable;
+			}
+		}
+
 		$saved = $this->update_theme_pattern( $pattern, $options, $removed );
 
 		if ( is_wp_error( $saved ) ) {
@@ -1252,6 +1354,12 @@ class Pattern_File_Store {
 
 		// A reference rewritten in a pattern file changes what that pattern is registered as.
 		$this->flush_pattern_caches();
+
+		// Once nothing can undo the conversion: a category declared for a pattern that was
+		// never written would be the theme's for good.
+		if ( $categories ) {
+			Pattern_Builder_Theme_Categories::add( $categories );
+		}
 
 		wp_delete_post( $post->ID, true );
 

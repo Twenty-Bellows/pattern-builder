@@ -1168,4 +1168,36 @@ class Test_Site_Data extends Pattern_Test_Case {
 		$this->assertNotWPError( $created );
 		$this->assertFileExists( $created['pattern']->filePath );
 	}
+
+	/**
+	 * A pattern created from blocks is filed as one created through an ability is: under
+	 * the categories given, with the new ones declared in the theme once it is written.
+	 */
+	public function test_a_created_pattern_is_filed_and_its_new_categories_declared() {
+		$created = $this->store->create_theme_pattern(
+			'Filed',
+			'<!-- wp:paragraph --><p>Hello</p><!-- /wp:paragraph -->',
+			false,
+			array(
+				'categories'     => array( 'featured' ),
+				'new_categories' => array( 'case-studies' => 'Case Studies' ),
+			)
+		);
+
+		$this->assertNotWPError( $created );
+		$this->assertSame( array( 'featured', 'case-studies' ), $created['pattern']->categories );
+		$this->assertStringContainsString( 'Categories: featured, case-studies', $this->written( 'filed.php' ) );
+		$this->assertNotWPError( $created['categories'] );
+		$this->assertSame( array( 'case-studies' => 'Case Studies' ), $created['categories']['added'] );
+		$this->assertArrayHasKey( 'case-studies', \TwentyBellows\PatternBuilder\Pattern_Builder_Theme_Categories::declared() );
+
+		// Registered for the rest of the request, which here is the rest of the suite.
+		if ( WP_Block_Pattern_Categories_Registry::get_instance()->is_registered( 'case-studies' ) ) {
+			unregister_block_pattern_category( 'case-studies' );
+		}
+
+		$plain = $this->store->create_theme_pattern( 'Unfiled' );
+
+		$this->assertNull( $plain['categories'] );
+	}
 }

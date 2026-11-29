@@ -198,6 +198,14 @@ The things that bite. Each is expanded in the document beside it.
   answers with nothing. No pattern in the stripper holds a whole block comment,
   and `update_theme_pattern()` refuses markup a step has lost.
   ([architecture](docs/architecture.md#what-a-theme-write-removes))
+- **Outside pattern files, the only PHP Pattern Builder writes into a theme is
+  `inc/pattern-categories.php` and the one line in `functions.php` that loads
+  it.** WordPress has no way to declare a pattern category without PHP. The
+  file is generated from names and labels alone, every value an escaped
+  string, and a copy changed by hand is reported and left alone. The line is
+  fixed text; nothing from a request reaches `functions.php`, and a
+  `functions.php` the line can't be placed in with certainty isn't touched.
+  ([architecture](docs/architecture.md#pattern-categories))
 - **A plugin pattern is read-only, and nothing is written back to one.** It
   lives in the block pattern registry and nowhere else, so the Plugin tab offers
   a copy rather than an edit — which is also the only way one reaches the cloud,
