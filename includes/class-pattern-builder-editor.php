@@ -40,6 +40,7 @@ class Pattern_Builder_Editor {
 					array(
 						'adminEditorUrl' => admin_url( 'themes.php?page=pattern-builder' ),
 						'themeWrite'     => Pattern_Builder_Security::theme_write_status(),
+						'saveToTheme'    => Pattern_Builder_Save_To_Theme::client_state(),
 					)
 				)
 			),
