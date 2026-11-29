@@ -163,10 +163,11 @@ class Site {
 	}
 
 	/**
-	 * Puts a file into the active theme's copy on the site, as someone working on the
-	 * theme would have.
+	 * Writes a pattern, a template, a template part, theme.json or a file of
+	 * `styles/` into the site's copy of the theme, as someone editing the
+	 * theme's files would. It lasts until the next reset.
 	 *
-	 * @param {string} path    Path inside the theme, such as `styles/dark.json`.
+	 * @param {string} path    Path inside the theme, such as `patterns/hero.php`.
 	 * @param {string} content What the file holds.
 	 */
 	async writeThemeFile( path, content ) {

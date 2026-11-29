@@ -522,3 +522,74 @@ export function witnessesOf( slugs, patterns, parse, serialize ) {
 
 	return witnesses;
 }
+
+/**
+ * Whether a request is one that saves a menu.
+ *
+ * @param {Object} options The options `apiFetch` was called with.
+ * @return {boolean} Whether it creates or updates a `wp_navigation` post.
+ */
+export function isMenuSaveRequest( options ) {
+	const method = String( options?.method ?? 'GET' ).toUpperCase();
+	const target = String( options?.path ?? options?.url ?? '' );
+
+	return (
+		[ 'POST', 'PUT' ].includes( method ) &&
+		/\/wp\/v2\/navigation(\/|\?|$)/.test( target )
+	);
+}
+
+/**
+ * The templates and template parts on screen whose blocks show a menu by its ID.
+ *
+ * A Navigation block belongs to the template part it is inside, and to the template on
+ * screen when it is inside none. Only the active theme's are answered: another theme's
+ * part is not this theme's to write.
+ *
+ * @param {Object[]} blocks The editor's blocks.
+ * @param {number}   menuId A `wp_navigation` post's ID.
+ * @param {?Object}  root   The template the blocks are of: `postType` and `id`, or null
+ *                          when they are of something else.
+ * @param {string}   theme  The active theme's stylesheet.
+ * @return {{postType: string, id: string, blocks: Object[]}[]} Each with its own blocks.
+ */
+export function templatesShowingMenu( blocks, menuId, root, theme ) {
+	const found = new Map();
+	const walk = ( list, owner ) => {
+		for ( const block of list ?? [] ) {
+			let inside = owner;
+
+			if (
+				block?.name === 'core/template-part' &&
+				block.attributes?.slug
+			) {
+				inside = {
+					postType: 'wp_template_part',
+					id: `${ block.attributes.theme || theme }//${
+						block.attributes.slug
+					}`,
+					blocks: block.innerBlocks ?? [],
+				};
+			} else if (
+				block?.name === 'core/navigation' &&
+				owner &&
+				Number( block.attributes?.ref ) === Number( menuId )
+			) {
+				found.set( `${ owner.postType }/${ owner.id }`, owner );
+			}
+
+			walk( block?.innerBlocks, inside );
+		}
+	};
+
+	walk(
+		blocks,
+		TEMPLATE_POST_TYPES.includes( root?.postType ) && root.id
+			? { postType: root.postType, id: root.id, blocks: blocks ?? [] }
+			: null
+	);
+
+	return [ ...found.values() ].filter( ( { id } ) =>
+		String( id ).startsWith( `${ theme }//` )
+	);
+}

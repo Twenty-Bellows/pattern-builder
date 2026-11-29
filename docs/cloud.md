@@ -226,7 +226,8 @@ card's Edit button, the collection view's installed markers, the tiles'
 
 ## The per-pattern control
 
-Connected users get `PatternCloudControls` inside the Pattern Source panel, so
+Connected users get `PatternCloudControls` — in the browse screen's Pattern
+Source panel, and in the editor in a Cloud panel under the pattern's own — so
 it appears in both the browse sidebar and the editor:
 
 - *Update pattern on the cloud* and *Delete from cloud* when

@@ -150,9 +150,10 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 	 *
 	 * @param array  $capture What `captured()` returned.
 	 * @param string $name    The capture's name.
+	 * @param array  $with    What else the request carries.
 	 * @return WP_REST_Response
 	 */
-	private function save_captured( $capture, $name ) {
+	private function save_captured( $capture, $name, $with = array() ) {
 		$save = $capture['saves'][ $name ];
 		$base = 0 === strpos( $save['file'], 'parts/' ) ? 'template-parts' : 'templates';
 		if ( isset( $save['fileContent'] ) ) {
@@ -160,7 +161,7 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 		}
 		$slug = basename( $save['file'], '.html' );
 
-		return $this->request( 'PUT', '/wp/v2/' . $base . '/' . get_stylesheet() . '//' . $slug, array( 'content' => $save['saved'] ) );
+		return $this->request( 'PUT', '/wp/v2/' . $base . '/' . get_stylesheet() . '//' . $slug, array( 'content' => $save['saved'] ) + $with );
 	}
 
 	/**
@@ -664,8 +665,10 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 		$this->use_the_captured_theme( $capture );
 		$capture['saves']['headerImage']['saved'] = str_replace( 'This is a Media and Text Block', 'Changed here', $capture['saves']['headerImage']['saved'] );
 		$patterns                                 = glob( $this->theme_dir . '/patterns/*.php' );
+		$registered                               = WP_Block_Patterns_Registry::get_instance()->get_registered( 'simple-theme/theme-image-test' );
 
-		$response = $this->save_captured( $capture, 'headerImage' );
+		// The editor's own writing of the pattern says the difference is someone's change.
+		$response = $this->save_captured( $capture, 'headerImage', array( Pattern_Builder_Save_To_Theme::WITNESSES => array( 'simple-theme/theme-image-test' => $registered['content'] ) ) );
 
 		$this->assertSame( 400, $response->get_status() );
 		$this->assertSame( 'pattern_builder_site_data', $response->get_data()['code'] );
@@ -958,7 +961,10 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 			. '<!-- /wp:navigation -->' . "\n\n"
 			. '<!-- wp:navigation -->' . "\n" . '<!-- wp:page-list /-->' . "\n" . '<!-- /wp:navigation -->' . "\n";
 		$this->assertSame( $written, $this->file( 'parts/header.html' ) );
-		$this->assertSame( array(), $data[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] );
+		$notes = $data[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'];
+		$this->assertCount( 2, $notes );
+		$this->assertStringContainsString( 'was written into its Navigation block', $notes[0] );
+		$this->assertStringContainsString( get_the_title( $header ), $notes[0] );
 
 		// The editor names the menus by ID again the next time; the file does not change.
 		$this->request( 'PUT', '/wp/v2/template-parts/' . get_stylesheet() . '//header', array( 'content' => $saved ) );
@@ -1217,11 +1223,12 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 
 		$data = $this->request( 'PUT', $route, array( 'content' => "<!-- wp:site-title /-->\n\n" . $image( $first ) ) )->get_data();
 
-		$reference = '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/header-image"} /-->';
+		$reference = '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-header-image"} /-->';
 		$this->assertSame( "<!-- wp:site-title /-->\n\n" . $reference . "\n", $this->file( 'parts/header.html' ) );
-		$pattern = $this->file( 'patterns/header-image.php' );
+		$pattern = $this->file( 'patterns/template-media-header-image.php' );
 		$this->assertStringContainsString( 'Title: Header image', $pattern );
 		$this->assertStringContainsString( 'Inserter: no', $pattern );
+		$this->assertStringContainsString( ' * Template Media: parts/header', $pattern );
 		$this->assertStringContainsString( "get_theme_file_uri( 'assets/images/" . basename( wp_get_attachment_url( $first ) ), $pattern );
 		$this->assertStringNotContainsString( '/uploads/', $pattern );
 		$this->assertStringNotContainsString( 'wp-image-', $pattern );
@@ -1229,8 +1236,8 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 		$this->assertStringContainsString( '“Header image”', implode( ' ', $data[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] ) );
 
 		// The editor is sent the pattern as a copy, and saves it back unchanged.
-		$copy = $this->rendered( $this->theme_dir . '/patterns/header-image.php' );
-		$this->register_pattern( get_stylesheet() . '/header-image', $copy, array( 'title' => 'Header image' ) );
+		$copy = $this->rendered( $this->theme_dir . '/patterns/template-media-header-image.php' );
+		$this->register_pattern( get_stylesheet() . '/template-media-header-image', $copy, array( 'title' => 'Header image' ) );
 		$data = $this->request( 'PUT', $route, array( 'content' => "<!-- wp:site-title /-->\n\n" . $copy ) )->get_data();
 
 		$this->assertSame( "<!-- wp:site-title /-->\n\n" . $reference . "\n", $this->file( 'parts/header.html' ) );
@@ -1242,7 +1249,7 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 
 		$this->assertSame( "<!-- wp:site-title /-->\n\n" . $reference . "\n", $this->file( 'parts/header.html' ) );
 		$this->assertCount( 1, glob( $this->theme_dir . '/patterns/*.php' ) );
-		$this->assertStringContainsString( basename( wp_get_attachment_url( $second ) ), $this->file( 'patterns/header-image.php' ) );
+		$this->assertStringContainsString( basename( wp_get_attachment_url( $second ) ), $this->file( 'patterns/template-media-header-image.php' ) );
 		$this->assertSame( 0, $this->rows() );
 	}
 
@@ -1263,5 +1270,103 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 		$this->assertSame( 400, $response->get_status() );
 		$this->assertSame( $before, $this->file( 'parts/header.html' ) );
 		$this->assertSame( array(), glob( $this->theme_dir . '/patterns/*.php' ) );
+	}
+
+	/**
+	 * What the editor made of each of the patterns in `tests/e2e/fixtures/save-to-theme-patterns`
+	 * on one WordPress: the pattern as registered, what was saved in its place with a
+	 * paragraph after it, and the editor's own writing of the pattern. The browser test
+	 * that saves them writes this file when `PATTERN_BUILDER_CAPTURE` names one.
+	 *
+	 * @param string $version "7.2" or "6.8".
+	 * @return array[] By slug.
+	 */
+	private function survivors( $version ) {
+		$json    = file_get_contents( __DIR__ . '/fixtures/save-to-theme/survivors-' . $version . '.json' );
+		$capture = json_decode( $json, true );
+		$json    = str_replace(
+			array( $capture['siteUrl'] . '/wp-content/themes/simple-theme', $capture['siteUrl'] ),
+			array( get_stylesheet_directory_uri(), home_url() ),
+			$json
+		);
+
+		return array_column( json_decode( $json, true )['patterns'], null, 'slug' );
+	}
+
+	/**
+	 * Every captured pattern on both versions.
+	 *
+	 * @return array[]
+	 */
+	public function every_survivor() {
+		$cases = array();
+		foreach ( array( '7.2', '6.8' ) as $version ) {
+			$capture = json_decode( file_get_contents( __DIR__ . '/fixtures/save-to-theme/survivors-' . $version . '.json' ), true );
+			foreach ( $capture['patterns'] as $pattern ) {
+				$cases[ $pattern['slug'] . ' on ' . $version ] = array( $version, $pattern['slug'] );
+			}
+		}
+
+		return $cases;
+	}
+
+	/**
+	 * Nobody touched the pattern: the editor rewrote it as it showed it, and said how it
+	 * writes the pattern by itself.
+	 *
+	 * @dataProvider every_survivor
+	 *
+	 * @param string $version The WordPress the editor ran on.
+	 * @param string $slug    The pattern.
+	 */
+	public function test_a_pattern_nobody_touched_keeps_its_reference_whatever_the_editor_rewrote( $version, $slug ) {
+		$pattern   = $this->survivors( $version )[ $slug ];
+		$reference = '<!-- wp:pattern {"slug":"' . $slug . '"} /-->';
+		$this->register_pattern( $slug, $pattern['content'], array( 'title' => $pattern['title'] ) );
+		file_put_contents( $this->theme_dir . '/parts/header.html', $reference . "\n" );
+
+		$response = $this->request(
+			'PUT',
+			'/wp/v2/template-parts/' . get_stylesheet() . '//header',
+			array(
+				'content'                                => $pattern['saved'],
+				Pattern_Builder_Save_To_Theme::WITNESSES => array( $slug => $pattern['witness'] ),
+				Pattern_Builder_Save_To_Theme::READ_AT   => time(),
+			)
+		);
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( $reference . "\n\n<!-- wp:paragraph -->\n<p>Below</p>\n<!-- /wp:paragraph -->\n", $this->file( 'parts/header.html' ) );
+		$this->assertSame( array(), $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] );
+		$this->assertSame( array(), (array) glob( $this->theme_dir . '/patterns/*.php' ) );
+	}
+
+	/**
+	 * With no witness there is only the pattern's file to compare with, and some of what
+	 * the editor does cannot be told from a change. Whatever is decided then, no pattern
+	 * file is made of it, and a reference that goes is said to have gone.
+	 *
+	 * @dataProvider every_survivor
+	 *
+	 * @param string $version The WordPress the editor ran on.
+	 * @param string $slug    The pattern.
+	 */
+	public function test_without_its_witness_a_pattern_is_never_copied_into_new_files( $version, $slug ) {
+		$pattern   = $this->survivors( $version )[ $slug ];
+		$reference = '<!-- wp:pattern {"slug":"' . $slug . '"} /-->';
+		$this->register_pattern( $slug, $pattern['content'], array( 'title' => $pattern['title'] ) );
+		file_put_contents( $this->theme_dir . '/parts/header.html', $reference . "\n" );
+
+		$response = $this->request( 'PUT', '/wp/v2/template-parts/' . get_stylesheet() . '//header', array( 'content' => $pattern['saved'] ) );
+		$data     = $response->get_data();
+
+		$this->assertSame( array(), (array) glob( $this->theme_dir . '/patterns/*.php' ) );
+		if ( 200 !== $response->get_status() ) {
+			$this->assertSame( 'pattern_builder_site_data', $data['code'] );
+			$this->assertStringContainsString( 'The blocks placed from the pattern ' . $slug, $data['message'] );
+			$this->assertSame( $reference . "\n", $this->file( 'parts/header.html' ) );
+		} elseif ( 0 !== strpos( (string) $this->file( 'parts/header.html' ), $reference ) ) {
+			$this->assertStringContainsString( 'The file no longer references ' . $slug, implode( ' ', $data[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] ) );
+		}
 	}
 }

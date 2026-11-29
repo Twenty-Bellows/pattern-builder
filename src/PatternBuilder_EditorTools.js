@@ -13,9 +13,13 @@ import { PatternSaveMonitor } from './utils/patternSaveMonitor';
 import { SaveToThemeMonitor } from './components/SaveToThemeMonitor';
 import { registerEditPatternToolbarButton } from './components/EditPatternToolbarButton';
 import { registerPatternPostContent } from './components/PatternPostContent';
+import { registerPatternBlockSettings } from './components/PatternBlockSettings';
+import { registerOverrideChangeGuard } from './utils/overrideChangeGuard';
 
 registerEditPatternToolbarButton();
 registerPatternPostContent();
+registerPatternBlockSettings();
+registerOverrideChangeGuard();
 
 registerPlugin( 'pattern-builder-editor-side-panel', {
 	render: EditorSidePanel,

@@ -4,18 +4,12 @@
 
 import {
 	DEFAULT_ATTRIBUTE,
-	MODE,
 	OVERRIDES_SOURCE,
 	applyRows,
-	bindEverything,
-	bindNothing,
-	collectBindableBlocks,
 	expandBindings,
 	getAttributeType,
-	getBindingMode,
 	hasDefaultOverrides,
 	isSameBinding,
-	needsRows,
 	normalizeFields,
 	withBindings,
 } from '../utils/bindings';
@@ -25,46 +19,6 @@ const HEADING = [ 'content' ];
 
 const overridden = { source: OVERRIDES_SOURCE };
 const subtitle = { source: 'core/post-meta', args: { key: 'subtitle' } };
-
-describe( 'collectBindableBlocks', () => {
-	const table = { 'core/heading': HEADING, 'core/button': BUTTON };
-
-	it( 'walks inner blocks and keeps document order', () => {
-		const tree = [
-			{
-				name: 'core/group',
-				innerBlocks: [
-					{ name: 'core/heading' },
-					{
-						name: 'core/buttons',
-						innerBlocks: [ { name: 'core/button' } ],
-					},
-				],
-			},
-		];
-
-		expect(
-			collectBindableBlocks( tree, table ).map(
-				( { block } ) => block.name
-			)
-		).toEqual( [ 'core/heading', 'core/button' ] );
-	} );
-
-	it( 'reports the attributes each block can bind', () => {
-		const found = collectBindableBlocks(
-			[ { name: 'core/button' } ],
-			table
-		);
-
-		expect( found[ 0 ].supported ).toEqual( BUTTON );
-	} );
-
-	it( 'skips blocks the table does not name', () => {
-		expect(
-			collectBindableBlocks( [ { name: 'core/group' } ], table )
-		).toEqual( [] );
-	} );
-} );
 
 describe( 'expandBindings', () => {
 	it( 'turns __default into one override per supported attribute', () => {
@@ -92,53 +46,6 @@ describe( 'expandBindings', () => {
 		expect(
 			expandBindings( { content: subtitle, legacy: subtitle }, HEADING )
 		).toEqual( { content: subtitle } );
-	} );
-} );
-
-describe( 'needsRows', () => {
-	it( 'is false for a block with nothing bound', () => {
-		expect( needsRows( undefined, BUTTON ) ).toBe( false );
-		expect( needsRows( {}, BUTTON ) ).toBe( false );
-	} );
-
-	it( 'is false for a block that is entirely overridable', () => {
-		expect(
-			needsRows( { [ DEFAULT_ATTRIBUTE ]: overridden }, BUTTON )
-		).toBe( false );
-	} );
-
-	it( 'is false for a hand-expanded block that is entirely overridable', () => {
-		expect(
-			needsRows(
-				{
-					url: overridden,
-					text: overridden,
-					linkTarget: overridden,
-					rel: overridden,
-				},
-				BUTTON
-			)
-		).toBe( false );
-	} );
-
-	it( 'is true when only some attributes are overridable', () => {
-		expect( needsRows( { text: overridden }, BUTTON ) ).toBe( true );
-	} );
-
-	it( 'is true for a binding to any other source', () => {
-		expect( needsRows( { content: subtitle }, HEADING ) ).toBe( true );
-	} );
-} );
-
-describe( 'getBindingMode', () => {
-	it( 'reads no bindings as static', () => {
-		expect( getBindingMode( undefined, HEADING ) ).toBe( MODE.STATIC );
-	} );
-
-	it( 'reads __default as overridable', () => {
-		expect(
-			getBindingMode( { [ DEFAULT_ATTRIBUTE ]: overridden }, BUTTON )
-		).toBe( MODE.OVERRIDES );
 	} );
 } );
 
@@ -192,24 +99,6 @@ describe( 'applyRows', () => {
 		expect(
 			applyRows( original, expandBindings( original, BUTTON ), BUTTON )
 		).toEqual( original );
-	} );
-} );
-
-describe( 'bindEverything / bindNothing', () => {
-	it( 'binds every supported attribute as one __default', () => {
-		expect( bindEverything( null, BUTTON ) ).toEqual( {
-			[ DEFAULT_ATTRIBUTE ]: overridden,
-		} );
-	} );
-
-	it( 'unbinds everything it manages', () => {
-		expect( bindNothing( { content: subtitle }, HEADING ) ).toBeUndefined();
-	} );
-
-	it( 'still leaves foreign bindings alone when unbinding', () => {
-		expect( bindNothing( { legacy: subtitle }, HEADING ) ).toEqual( {
-			legacy: subtitle,
-		} );
 	} );
 } );
 

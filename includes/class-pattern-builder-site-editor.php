@@ -52,14 +52,33 @@ class Pattern_Builder_Site_Editor {
 	const TEMPLATE_ACTIONS_MODULE = '@pattern-builder/template-actions';
 
 	/**
+	 * The script module holding the JavaScript half of a theme pattern's settings, which the
+	 * editor of one lists in its own settings sidebar.
+	 */
+	const SETTINGS_MODULE = '@pattern-builder/pattern-settings-fields';
+
+	/**
+	 * The script module holding the JavaScript half of a theme pattern's own actions, in the
+	 * menu the editor of one keeps beside its name.
+	 */
+	const EDITOR_ACTIONS_MODULE = '@pattern-builder/theme-pattern-actions';
+
+	/**
 	 * The plugin's script modules, as id => path below `build/` without its extension.
 	 */
 	const MODULES = array(
 		self::ACTIONS_MODULE          => 'site-editor/pattern-actions',
 		self::CORE_ACTIONS_MODULE     => 'site-editor/core-pattern-actions',
 		self::FIELDS_MODULE           => 'site-editor/pattern-fields',
+		self::SETTINGS_MODULE         => 'site-editor/pattern-settings-fields',
+		self::EDITOR_ACTIONS_MODULE   => 'site-editor/theme-pattern-actions',
 		self::TEMPLATE_ACTIONS_MODULE => 'site-editor/template-actions',
 	);
+
+	/**
+	 * A theme pattern's settings that are folded away under Advanced, in order.
+	 */
+	const ADVANCED_FIELDS = array( 'keywords', 'viewportWidth', 'blockTypes', 'templateTypes', 'pattern-slug', 'additionalMetadata' );
 
 	/**
 	 * The route the editors read the registered patterns from.
@@ -101,6 +120,10 @@ class Pattern_Builder_Site_Editor {
 		add_action( 'wp_entity_actions_api_init', array( $this, 'narrow_core_duplicate' ) );
 		add_action( 'wp_entity_fields_api_init', array( $this, 'update_fields' ) );
 		add_action( 'wp_entity_actions_api_init', array( $this, 'register_template_actions' ) );
+		// After anyone else has registered an action for a theme pattern, so that none is left.
+		add_action( 'wp_entity_actions_api_init', array( $this, 'register_theme_pattern_actions' ), PHP_INT_MAX );
+		add_action( 'wp_entity_fields_api_init', array( $this, 'register_pattern_settings' ) );
+		add_filter( 'get_entity_view_config_posttype_' . Pattern_Builder_Entity::POST_TYPE, array( $this, 'pattern_settings_form' ) );
 		// After Editor_Support has added the entries that insert a synced pattern.
 		add_filter( 'rest_request_after_callbacks', array( $this, 'mark_pattern_sources' ), 20, 3 );
 	}
@@ -341,6 +364,284 @@ class Pattern_Builder_Site_Editor {
 				'id'      => 'pattern-builder-save-to-theme',
 				'label'   => __( 'Save to theme', 'pattern-builder' ),
 				'context' => 'list',
+			),
+		);
+	}
+
+	/**
+	 * What can be done with a theme pattern from its own editor, in the menu the editor keeps
+	 * beside the pattern's name. They are registered for the theme pattern's own entity, which
+	 * no list shows, so they are never a row's.
+	 *
+	 * Someone who cannot manage the theme is offered none of them, and the ones that write the
+	 * theme are offered only where the theme can be written.
+	 *
+	 * @return array[] The action definitions.
+	 */
+	public static function theme_pattern_actions(): array {
+		if ( ! current_user_can( 'edit_theme_options' ) ) {
+			return array();
+		}
+
+		$exports = array(
+			array(
+				'id'    => 'pattern-builder-editor-export-json',
+				'label' => __( 'Export JSON', 'pattern-builder' ),
+			),
+			array(
+				'id'    => 'pattern-builder-editor-export-markup',
+				'label' => __( 'Export markup', 'pattern-builder' ),
+			),
+		);
+
+		if ( ! Pattern_Builder_Security::theme_write_status()['allowed'] ) {
+			return $exports;
+		}
+
+		return array_merge(
+			array(
+				array(
+					'id'                => 'pattern-builder-editor-duplicate',
+					'label'             => _x( 'Duplicate', 'action label', 'pattern-builder' ),
+					'modalHeader'       => _x( 'Duplicate pattern', 'action label', 'pattern-builder' ),
+					'modalFocusOnMount' => 'firstContentElement',
+				),
+			),
+			$exports,
+			array(
+				array(
+					'id'    => 'pattern-builder-editor-move-to-site',
+					'label' => __( 'Move to site', 'pattern-builder' ),
+				),
+				array(
+					'id'    => 'pattern-builder-editor-delete',
+					'label' => __( 'Delete', 'pattern-builder' ),
+				),
+			)
+		);
+	}
+
+	/**
+	 * Leaves a theme pattern's own menu holding the plugin's actions and nothing else.
+	 *
+	 * WordPress gives every post type actions that act on a row — its Trash would delete a
+	 * theme pattern's file outright — and adds to them from one release to the next, as any
+	 * plugin may. None of them can know what a pattern kept as a file is, so every one is
+	 * taken away, whoever registered it, after everyone has had their turn.
+	 *
+	 * @return void
+	 */
+	public function register_theme_pattern_actions(): void {
+		wp_unregister_entity_actions( self::ENTITY_KIND, Pattern_Builder_Entity::POST_TYPE );
+
+		$actions = self::has_module( self::EDITOR_ACTIONS_MODULE ) ? self::theme_pattern_actions() : array();
+
+		if ( $actions ) {
+			wp_register_entity_actions( self::ORIGIN, self::ENTITY_KIND, Pattern_Builder_Entity::POST_TYPE, $actions, self::EDITOR_ACTIONS_MODULE );
+		}
+	}
+
+	/**
+	 * Whether a theme pattern's settings are fields of the editor's own settings sidebar on
+	 * this WordPress, rather than a panel of the plugin's.
+	 *
+	 * @return bool Whether the fields are registered with a module to complete them.
+	 */
+	public static function shows_pattern_settings(): bool {
+		return self::is_available() && self::has_module( self::SETTINGS_MODULE );
+	}
+
+	/**
+	 * Registers a theme pattern's settings as the fields of its entity, in place of the ones
+	 * WordPress gives every post type, which describe a row a theme pattern does not have.
+	 *
+	 * @return void
+	 */
+	public function register_pattern_settings(): void {
+		if ( ! self::has_module( self::SETTINGS_MODULE ) ) {
+			return;
+		}
+
+		wp_unregister_entity_fields( self::ENTITY_KIND, Pattern_Builder_Entity::POST_TYPE );
+		wp_register_entity_fields(
+			self::ORIGIN,
+			self::ENTITY_KIND,
+			Pattern_Builder_Entity::POST_TYPE,
+			self::pattern_settings_fields(),
+			self::SETTINGS_MODULE
+		);
+	}
+
+	/**
+	 * A theme pattern's settings, as far as they can be said in PHP. Each is named after the
+	 * field of the pattern's record it edits, but for the slug, which is part of the name.
+	 *
+	 * @return array[] The field definitions.
+	 */
+	public static function pattern_settings_fields(): array {
+		$unlisted = array(
+			'enableSorting' => false,
+			'enableHiding'  => false,
+			'filterBy'      => false,
+		);
+
+		$fields = array(
+			array(
+				'id'    => 'title',
+				'type'  => 'text',
+				'label' => __( 'Name', 'pattern-builder' ),
+			),
+			array(
+				'id'          => 'description',
+				'type'        => 'text',
+				'label'       => __( 'Description', 'pattern-builder' ),
+				'placeholder' => __( '(no description)', 'pattern-builder' ),
+				'Edit'        => array(
+					'control' => 'textarea',
+					'rows'    => 4,
+				),
+			),
+			array(
+				'id'          => 'categories',
+				'type'        => 'array',
+				'label'       => __( 'Categories', 'pattern-builder' ),
+				'placeholder' => __( 'None', 'pattern-builder' ),
+			),
+			array(
+				'id'          => 'synced',
+				'type'        => 'boolean',
+				'Edit'        => 'toggle',
+				'label'       => __( 'Synced', 'pattern-builder' ),
+				'description' => __( 'A synced pattern stays the same everywhere it is used, and changes everywhere when it is edited.', 'pattern-builder' ),
+			),
+			array(
+				'id'    => 'inserter',
+				'type'  => 'boolean',
+				'Edit'  => 'toggle',
+				'label' => __( 'Show in inserter', 'pattern-builder' ),
+			),
+			array(
+				'id'          => 'postTypes',
+				'type'        => 'array',
+				'label'       => __( 'Starter pattern for', 'pattern-builder' ),
+				'placeholder' => __( 'Nothing', 'pattern-builder' ),
+			),
+			array(
+				'id'    => 'keywords',
+				'type'  => 'array',
+				'label' => __( 'Keywords', 'pattern-builder' ),
+			),
+			array(
+				'id'          => 'viewportWidth',
+				'type'        => 'integer',
+				'label'       => __( 'Viewport Width', 'pattern-builder' ),
+				'description' => __( 'The width, in pixels, the pattern is previewed at in the inserter.', 'pattern-builder' ),
+			),
+			array(
+				'id'    => 'blockTypes',
+				'type'  => 'array',
+				'label' => __( 'Block Types', 'pattern-builder' ),
+			),
+			array(
+				'id'    => 'templateTypes',
+				'type'  => 'array',
+				'label' => __( 'Template Types', 'pattern-builder' ),
+			),
+			array(
+				'id'          => 'pattern-slug',
+				'type'        => 'text',
+				'label'       => __( 'Slug', 'pattern-builder' ),
+				'description' => __( 'Changing the slug moves the pattern’s file. Pages, templates and patterns that use this pattern are not updated, and show nothing in its place until they are.', 'pattern-builder' ),
+			),
+			array(
+				'id'          => 'additionalMetadata',
+				'type'        => 'text',
+				'label'       => __( 'Additional Metadata', 'pattern-builder' ),
+				'description' => __( 'Anything else the pattern file’s header comment carries, such as the theme’s @package tags. Kept as written.', 'pattern-builder' ),
+				'Edit'        => array(
+					'control' => 'textarea',
+					'rows'    => 4,
+				),
+			),
+		);
+
+		return array_map(
+			static function ( $field ) use ( $unlisted ) {
+				return array_merge( $unlisted, $field );
+			},
+			$fields
+		);
+	}
+
+	/**
+	 * Lays a theme pattern's settings out in the editor's settings sidebar: the main ones as
+	 * the sidebar lays out any post's, the rest folded under Advanced.
+	 *
+	 * @param \WP_View_Config_Data|mixed $data The view configuration of the entity.
+	 * @return \WP_View_Config_Data|mixed The configuration, with the form set.
+	 */
+	public function pattern_settings_form( $data ) {
+		if ( ! is_object( $data ) || ! method_exists( $data, 'set' ) || ! self::has_module( self::SETTINGS_MODULE ) ) {
+			return $data;
+		}
+
+		return $data->set( array( 'form' => self::pattern_settings_layout() ), 1 );
+	}
+
+	/**
+	 * The form a theme pattern's settings are shown in.
+	 *
+	 * @return array A DataForm configuration.
+	 */
+	public static function pattern_settings_layout(): array {
+		$inline = array(
+			'type'          => 'regular',
+			'labelPosition' => 'none',
+		);
+
+		return array(
+			'layout' => array( 'type' => 'panel' ),
+			'fields' => array(
+				'title',
+				array(
+					'id'     => 'description',
+					'layout' => array(
+						'type'                   => 'panel',
+						'labelPosition'          => 'top',
+						'showPlaceholderIfEmpty' => true,
+					),
+				),
+				array(
+					'id'     => 'categories',
+					'layout' => array(
+						'type'                   => 'panel',
+						'showPlaceholderIfEmpty' => true,
+					),
+				),
+				array(
+					'id'     => 'synced',
+					'layout' => $inline,
+				),
+				array(
+					'id'     => 'inserter',
+					'layout' => $inline,
+				),
+				array(
+					'id'     => 'postTypes',
+					'layout' => array(
+						'type'                   => 'panel',
+						'showPlaceholderIfEmpty' => true,
+					),
+				),
+				array(
+					'id'       => 'advanced',
+					'label'    => __( 'Advanced', 'pattern-builder' ),
+					'layout'   => array(
+						'type'    => 'details',
+						'summary' => __( 'Advanced', 'pattern-builder' ),
+					),
+					'children' => self::ADVANCED_FIELDS,
+				),
 			),
 		);
 	}

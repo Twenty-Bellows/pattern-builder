@@ -148,12 +148,21 @@ The things that bite. Each is expanded in the document beside it.
   ([architecture](docs/architecture.md#save-goes-to-the-theme))
 - **A change is never taken for the pattern.** A pattern the editor was sent as
   a copy goes back as a reference only while its blocks equal the pattern's, by
-  name, by attributes under their keys, by HTML and by inner blocks. What may
-  be evened out is a short table of what the editor rewrites by itself, each
-  row with a capture or a test behind it; anything else is a difference, which
-  costs a reference and says so. The other mistake replaces someone's work with
-  the reference, and nothing keeps a copy.
+  name, by attributes under their keys, by HTML and by inner blocks. They are
+  compared with the editor's own writing of the pattern, which the editor sends
+  with the save, and with the pattern's file where it sent none. What may be
+  evened out is a short table of what the editor does only once it shows a
+  block, each row with a capture or a test behind it; anything else is a
+  difference, which costs a reference and says so. The other mistake replaces
+  someone's work with the reference, and nothing keeps a copy. A witness can
+  only put back a reference the file had.
   ([architecture](docs/architecture.md#references-are-restored))
+- **A save to the theme writes over a pattern only if it made it.** A pattern
+  made of a template's media is named `template-media-…` and its header names
+  the template; it is written over for that template alone, while nothing else
+  places it. Anything else gets a new pattern, and blocks that lost their
+  reference to a pattern holding media are refused rather than copied out.
+  ([architecture](docs/architecture.md#nothing-of-this-sites-is-written))
 - **The vendored runtime must stay logic-identical** to
   [synced-patterns-for-themes](https://github.com/Twenty-Bellows/synced-patterns-for-themes):
   `Pattern_Block`, `Pattern_Resolver`, `Block_Markup`,

@@ -101,6 +101,69 @@ class Pattern_Builder_Usage {
 	}
 
 	/**
+	 * The places that fill any of the named overrides of a pattern: what would go back to the
+	 * pattern's own content if those names were taken away. Every such place is named, however
+	 * many there are, because the answer is what someone is asked to agree to.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern.
+	 * @param string[]         $names   Names of blocks that allow overrides.
+	 * @return array[] Each place as of() gives it — `kind`, `id`, `title`, and `postType` for a
+	 * post — with `keys`: which of the names it fills.
+	 */
+	public static function filling( Abstract_Pattern $pattern, array $names ) {
+		if ( ! $names ) {
+			return array();
+		}
+
+		$filled = array();
+
+		foreach ( self::of( $pattern, PHP_INT_MAX )['places'] as $place ) {
+			$keys = empty( $place['fills'] ) ? array() : array_values( array_intersect( $place['fills'], $names ) );
+
+			if ( ! $keys ) {
+				continue;
+			}
+
+			$found = array(
+				'kind'  => $place['kind'],
+				'id'    => $place['id'],
+				'title' => $place['title'],
+				'keys'  => $keys,
+			);
+
+			if ( isset( $place['postType'] ) ) {
+				$found['postType'] = $place['postType'];
+			}
+
+			$filled[] = $found;
+		}
+
+		return $filled;
+	}
+
+	/**
+	 * What a change of a pattern's markup takes away from the places that fill it: the names
+	 * of the blocks that allowed overrides and no longer do, the names that are new — a block
+	 * renamed is one of each — and the places that fill a name that goes.
+	 *
+	 * @param Abstract_Pattern $existing The pattern as it is stored.
+	 * @param string           $content  The markup about to be stored.
+	 * @return array { removed: string[], added: string[], places: array[] } `places` as
+	 * filling() gives them; empty when nothing fills a name that goes.
+	 */
+	public static function overrides_lost( Abstract_Pattern $existing, $content ) {
+		$before  = Pattern_Builder_Markup_Checks::slot_names( (string) $existing->content );
+		$after   = Pattern_Builder_Markup_Checks::slot_names( (string) $content );
+		$removed = array_values( array_diff( $before, $after ) );
+
+		return array(
+			'removed' => $removed,
+			'added'   => array_values( array_diff( $after, $before ) ),
+			'places'  => self::filling( $existing, $removed ),
+		);
+	}
+
+	/**
 	 * The patterns that carry the target at any depth, as places, plus the name of each
 	 * carrier so an indirect place can say what it goes through.
 	 *
