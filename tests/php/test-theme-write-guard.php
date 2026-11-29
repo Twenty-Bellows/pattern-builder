@@ -53,6 +53,20 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 	 */
 	private $contexts = array();
 
+	/**
+	 * Folders outside the themes that the running test made.
+	 *
+	 * @var string[]
+	 */
+	private $scratch = array();
+
+	/**
+	 * Filters pointing the themes somewhere else, by hook.
+	 *
+	 * @var callable[]
+	 */
+	private $pointed = array();
+
 	public function set_up() {
 		parent::set_up();
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
@@ -67,6 +81,19 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 
 	public function tear_down() {
 		remove_filter( 'file_mod_allowed', array( $this, 'disallow' ), 10 );
+		foreach ( $this->pointed as $hook => $callback ) {
+			remove_filter( $hook, $callback, 99 );
+		}
+		$this->pointed = array();
+		foreach ( $this->scratch as $directory ) {
+			$this->remove_scratch( $directory );
+		}
+		$this->scratch = array();
+		if ( is_link( $this->child . '/patterns' ) ) {
+			unlink( $this->child . '/patterns' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+		}
+		delete_option( Pattern_Builder_Migration::VERSION_OPTION );
+		delete_option( Pattern_Builder_Migration::REPORT_OPTION );
 		parent::tear_down();
 	}
 
@@ -90,6 +117,59 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 		$this->contexts[] = $context;
 
 		return false;
+	}
+
+	/**
+	 * Remove a scratch folder and everything in it.
+	 *
+	 * @param string $directory Directory.
+	 * @return void
+	 */
+	private function remove_scratch( $directory ) {
+		foreach ( array_diff( (array) scandir( $directory ), array( '.', '..' ) ) as $name ) {
+			$entry = $directory . '/' . $name;
+			if ( is_dir( $entry ) && ! is_link( $entry ) ) {
+				$this->remove_scratch( $entry );
+			} else {
+				unlink( $entry ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+			}
+		}
+		rmdir( $directory ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+	}
+
+	/**
+	 * A folder of the test's own, outside every theme, removed with the test.
+	 *
+	 * @return string
+	 */
+	private function scratch_directory() {
+		$directory = sys_get_temp_dir() . '/' . uniqid( 'pb-guard-', true );
+		mkdir( $directory, 0777, true );
+		$this->scratch[] = $directory;
+
+		return $directory;
+	}
+
+	/**
+	 * Make two folders the active theme's and its parent's, for the rest of the test.
+	 *
+	 * @param string $active The active theme's directory.
+	 * @param string $parent The parent theme's directory.
+	 * @return void
+	 */
+	private function point_themes_at( $active, $parent ) {
+		$this->pointed = array(
+			'stylesheet_directory' => static function () use ( $active ) {
+				return $active;
+			},
+			'template_directory'   => static function () use ( $parent ) {
+				return $parent;
+			},
+		);
+
+		foreach ( $this->pointed as $hook => $callback ) {
+			add_filter( $hook, $callback, 99 );
+		}
 	}
 
 	/**
@@ -194,10 +274,49 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 	}
 
 	public function test_a_theme_whose_name_begins_with_its_parents_is_still_its_own() {
-		$this->assertSame( 'active', Security::theme_of( $this->child . '/patterns/x.php' ) );
-		$this->assertSame( 'parent', Security::theme_of( $this->parent . '/patterns/x.php' ) );
-		$this->assertSame( '', Security::theme_of( $this->parent . '-sibling/patterns/x.php' ) );
-		$this->assertWPError( Security::validate_file_path( $this->child . '/patterns-evil/x.php', array( $this->child . '/patterns' ) ) );
+		$root = $this->scratch_directory();
+		mkdir( $root . '/acme/patterns', 0777, true );
+		mkdir( $root . '/acme-child/patterns', 0777, true );
+		$this->point_themes_at( $root . '/acme-child', $root . '/acme' );
+
+		$this->assertSame( 'active', Security::theme_of( $root . '/acme-child/patterns/x.php' ) );
+		$this->assertSame( 'parent', Security::theme_of( $root . '/acme/patterns/x.php' ) );
+		$this->assertSame( '', Security::theme_of( $root . '/acme-sibling/patterns/x.php' ) );
+		$this->assertTrue( Security::guard_theme_write( $root . '/acme-child/patterns/x.php' ) );
+		$this->assertRefused( self::PARENTS, Security::guard_theme_write( $root . '/acme/patterns/x.php' ) );
+		$this->assertWPError( Security::validate_file_path( $root . '/acme-child/patterns-evil/x.php', array( $root . '/acme-child/patterns' ) ) );
+	}
+
+	/**
+	 * A folder of the theme's that is a link to somewhere outside both themes is still the
+	 * theme's, so the host's say on file changes still holds there.
+	 */
+	public function test_a_linked_folder_of_the_active_themes_does_not_slip_past_the_guard() {
+		$root = $this->scratch_directory();
+		mkdir( $root . '/shared' );
+		rmdir( $this->child . '/patterns' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+		symlink( $root . '/shared', $this->child . '/patterns' );
+
+		$this->assertSame( 'active', Security::theme_of( $this->child . '/patterns/hero.php' ) );
+		$this->assertTrue( Security::guard_theme_write( $this->child . '/patterns/hero.php' ) );
+
+		$this->disallow_file_mods();
+		$this->assertRefused( self::DISALLOWED, Security::guard_theme_write( $this->child . '/patterns/hero.php' ) );
+		$this->assertRefused( self::DISALLOWED, Security::safe_file_write( $this->child . '/patterns/hero.php', 'x', array( $this->child . '/patterns' ) ) );
+		$this->assertFileDoesNotExist( $root . '/shared/hero.php' );
+
+		unlink( $this->child . '/patterns' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+	}
+
+	public function test_a_folder_of_the_active_themes_linked_into_the_parent_is_the_parents() {
+		rmdir( $this->child . '/patterns' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+		symlink( $this->parent . '/patterns', $this->child . '/patterns' );
+
+		$this->assertSame( 'parent', Security::theme_of( $this->child . '/patterns/hero.php' ) );
+		$this->assertRefused( self::PARENTS, Security::safe_file_write( $this->child . '/patterns/hero.php', 'x', array( $this->child . '/patterns' ) ) );
+		$this->assertFileDoesNotExist( $this->parent . '/patterns/hero.php' );
+
+		unlink( $this->child . '/patterns' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
 	}
 
 	/**
@@ -225,10 +344,49 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 			$this->assertRefused( self::UNWRITABLE, Security::guard_theme_write( $this->child . '/patterns/new.php' ) );
 			$this->assertRefused( self::UNWRITABLE, Security::guard_theme_write( $path, true ) );
 			$this->assertRefused( self::UNWRITABLE, $this->store->delete_theme_pattern( Abstract_Pattern::from_file( $path ) ) );
+			$this->assertRefused( self::UNWRITABLE, $this->store->delete_pattern( Abstract_Pattern::from_file( $path ), true ) );
 			$this->assertFalse( Security::theme_write_status()['allowed'] );
+			$this->assertFileExists( $path );
 		} finally {
 			chmod( $this->child . '/patterns', 0755 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
 		}
+	}
+
+	/**
+	 * A theme whose own folder belongs to the deploy can keep a patterns folder that is
+	 * written to, and a pattern save needs no more than that.
+	 */
+	public function test_a_read_only_theme_folder_with_a_writable_patterns_folder_can_be_saved_into() {
+		if ( function_exists( 'posix_geteuid' ) && 0 === posix_geteuid() ) {
+			$this->markTestSkipped( 'The superuser can write to a read-only folder, so there is nothing to tell apart.' );
+		}
+
+		chmod( $this->child, 0555 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
+
+		try {
+			$this->assertTrue( Security::theme_write_status()['allowed'] );
+			$this->assertTrue( $this->store->guard_conversion() );
+			$this->assertRefused( self::UNWRITABLE, Security::guard_theme_write( $this->child . '/assets/images/x.png' ) );
+		} finally {
+			chmod( $this->child, 0755 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
+		}
+	}
+
+	/**
+	 * With no patterns folder yet, the nearest folder above is what a save would write into;
+	 * a file standing there is the refusal the suite can make whoever it runs as.
+	 */
+	public function test_the_status_probes_the_patterns_folder_or_the_nearest_folder_above_it() {
+		rmdir( $this->child . '/patterns' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir
+		$this->assertTrue( Security::theme_write_status()['allowed'] );
+
+		$root = $this->scratch_directory();
+		file_put_contents( $root . '/not-a-theme', 'a file' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		$this->point_themes_at( $root . '/not-a-theme/child', $this->parent );
+
+		$status = Security::theme_write_status();
+		$this->assertFalse( $status['allowed'] );
+		$this->assertSame( self::UNWRITABLE, $status['code'] );
 	}
 
 	public function test_the_status_a_screen_is_told_carries_the_reason() {
@@ -446,6 +604,52 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 		$this->assertSame( 0, $requests );
 	}
 
+	/**
+	 * The mirror posts are the only record of what each reference should become, so an
+	 * upgrade that cannot rewrite the active theme's files does nothing, and waits.
+	 */
+	public function test_the_migration_waits_while_the_active_themes_files_cannot_be_written() {
+		$mirror    = self::factory()->post->create(
+			array(
+				'post_type' => 'tbell_pattern_block',
+				'post_name' => 'pb-template-test-x-x-hero',
+			)
+		);
+		$reference = '<!-- wp:block {"ref":' . $mirror . '} /-->';
+		$child     = $this->pattern_file( $this->child, 'page.php', 'pb-template-test/page', $reference );
+		$page      = self::factory()->post->create( array( 'post_content' => $reference ) );
+		$before    = file_get_contents( $child ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		update_option( Pattern_Builder_Migration::VERSION_OPTION, '1.4.0' );
+		$migration = new Pattern_Builder_Migration();
+		$this->disallow_file_mods();
+
+		$migration->maybe_migrate();
+
+		$report = get_option( Pattern_Builder_Migration::REPORT_OPTION );
+		$this->assertStringContainsString( 'does not allow file changes', $report['blocked'] );
+		$this->assertSame( '1.4.0', get_option( Pattern_Builder_Migration::VERSION_OPTION ) );
+		$this->assertNotNull( get_post( $mirror ) );
+		$this->assertSame( $before, file_get_contents( $child ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$this->assertSame( $reference, get_post( $page )->post_content );
+
+		// Said on every screen for as long as it holds.
+		foreach ( array( 1, 2 ) as $unused ) {
+			$notice = get_echo( array( $migration, 'render_report_notice' ) );
+			$this->assertStringContainsString( 'has not been done yet', $notice );
+			$this->assertStringContainsString( 'does not allow file changes', $notice );
+		}
+
+		// And finished the next time it can be.
+		remove_filter( 'file_mod_allowed', array( $this, 'disallow' ), 10 );
+		$migration->maybe_migrate();
+
+		$this->assertSame( PATTERN_BUILDER_VERSION, get_option( Pattern_Builder_Migration::VERSION_OPTION ) );
+		$this->assertNull( get_post( $mirror ) );
+		$this->assertStringContainsString( '<!-- wp:pattern {"slug":"pb-template-test/hero"} /-->', file_get_contents( $child ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$this->assertSame( '<!-- wp:pattern {"slug":"pb-template-test/hero"} /-->', get_post( $page )->post_content );
+		$this->assertStringNotContainsString( 'has not been done yet', get_echo( array( $migration, 'render_report_notice' ) ) );
+	}
+
 	public function test_the_migration_reports_the_files_it_could_not_rewrite() {
 		$mirror = self::factory()->post->create(
 			array(
@@ -457,12 +661,34 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 		$parent = $this->pattern_file( $this->parent, 'landing.php', 'pb-template-parent/landing', '<!-- wp:block {"ref":' . $mirror . '} /-->' );
 		$before = file_get_contents( $parent ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
 
-		$report = ( new Pattern_Builder_Migration() )->migrate();
+		update_option( Pattern_Builder_Migration::VERSION_OPTION, '1.4.0' );
+		$migration = new Pattern_Builder_Migration();
+		$migration->maybe_migrate();
+		$report = get_option( Pattern_Builder_Migration::REPORT_OPTION );
 
 		$this->assertSame( array( $child ), $report['rewritten_files'] );
 		$this->assertStringContainsString( '<!-- wp:pattern {"slug":"pb-template-test/hero"} /-->', file_get_contents( $child ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-		$this->assertSame( array( 'pb-template-parent/patterns/landing.php' ), $report['left_files'] );
+		$this->assertSame(
+			array( 'pb-template-parent/patterns/landing.php' => array( $mirror => 'pb-template-test/hero' ) ),
+			$report['left_files']
+		);
 		$this->assertSame( $before, file_get_contents( $parent ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$this->assertSame( PATTERN_BUILDER_VERSION, get_option( Pattern_Builder_Migration::VERSION_OPTION ) );
+
+		// The notice says what each reference becomes, and stays until someone dismisses it.
+		foreach ( array( 1, 2 ) as $unused ) {
+			$notice = get_echo( array( $migration, 'render_report_notice' ) );
+			$this->assertStringContainsString( 'pb-template-parent/patterns/landing.php', $notice );
+			$this->assertStringContainsString( esc_html( 'wp:block {"ref":' . $mirror . '} becomes wp:pattern {"slug":"pb-template-test/hero"}' ), $notice );
+			$this->assertStringContainsString( Pattern_Builder_Migration::DISMISS_ARG, $notice );
+		}
+
+		$_GET[ Pattern_Builder_Migration::DISMISS_ARG ] = '1';
+		$_REQUEST['_wpnonce']                           = wp_create_nonce( Pattern_Builder_Migration::DISMISS_ARG );
+		$migration->maybe_dismiss_left_files();
+		unset( $_GET[ Pattern_Builder_Migration::DISMISS_ARG ], $_REQUEST['_wpnonce'] );
+
+		$this->assertStringNotContainsString( 'landing.php', get_echo( array( $migration, 'render_report_notice' ) ) );
 	}
 
 	// ---- Where the refusal surfaces. ----
@@ -822,5 +1048,254 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 		$this->assertFileExists( $this->child . '/assets/images/mark.svg' );
 
 		$this->assertSame( $parent, $this->snapshot( $this->parent ) );
+	}
+
+	// ---- A name's file, and whose it is. ----
+
+	/**
+	 * An agent names a pattern and carries no file. The file the name implies can be another
+	 * pattern's, and is not written over.
+	 */
+	public function test_an_agents_update_of_a_parents_pattern_does_not_take_another_patterns_file() {
+		$this->pattern_file( $this->parent, 'hero.php', 'pb-template-parent/hero' );
+		$own    = $this->pattern_file( $this->child, 'hero.php', 'pb-template-test/hero', '<!-- wp:paragraph --><p>The child’s own</p><!-- /wp:paragraph -->' );
+		$before = file_get_contents( $own ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$parent = $this->snapshot( $this->parent );
+
+		$updated = ( new Pattern_Builder_Abilities() )->execute_update_pattern(
+			array(
+				'id'      => 'pb-template-parent/hero',
+				'content' => '<!-- wp:paragraph --><p>Edited by an agent</p><!-- /wp:paragraph -->',
+			)
+		);
+
+		$this->assertNotWPError( $updated );
+		$this->assertSame( $before, file_get_contents( $own ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$this->assertSame( $parent, $this->snapshot( $this->parent ) );
+		$this->assertStringContainsString( 'Slug: pb-template-parent/hero', file_get_contents( $this->child . '/patterns/hero-2.php' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$this->assertStringContainsString( 'Edited by an agent', $this->store->find_theme_pattern( 'pb-template-parent/hero' )->content );
+		$this->assertStringContainsString( 'child’s own', $this->store->find_theme_pattern( 'pb-template-test/hero' )->content );
+	}
+
+	public function test_a_new_pattern_does_not_take_the_file_of_one_kept_under_its_name() {
+		$other  = $this->pattern_file( $this->child, 'banner.php', 'pb-template-test/something-else' );
+		$before = file_get_contents( $other ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$named  = array(
+			'title' => 'Banner',
+			'name'  => 'pb-template-test/banner',
+		);
+
+		$saved = $this->store->update_theme_pattern( new Abstract_Pattern( array_merge( $named, array( 'content' => '<!-- wp:paragraph --><p>Banner</p><!-- /wp:paragraph -->' ) ) ) );
+
+		$this->assertNotWPError( $saved );
+		$this->assertSame( $this->child . '/patterns/banner-2.php', $saved->filePath );
+		$this->assertSame( $before, file_get_contents( $other ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+
+		// Nor is that file what a delete by name removes.
+		$this->store->delete_theme_pattern( new Abstract_Pattern( $named ) );
+		$this->assertFileExists( $other );
+		$this->assertFileDoesNotExist( $this->child . '/patterns/banner-2.php' );
+	}
+
+	// ---- Delete, duplicate and rename. ----
+
+	/**
+	 * Dispatch a request.
+	 *
+	 * @param string $method HTTP method.
+	 * @param string $route Route.
+	 * @param array  $params Parameters.
+	 * @return WP_REST_Response
+	 */
+	private function dispatch( $method, $route, $params = array() ) {
+		$request = new WP_REST_Request( $method, $route );
+		if ( 'GET' === $method ) {
+			$request->set_query_params( $params );
+		} else {
+			$request->set_body_params( $params );
+		}
+
+		return rest_get_server()->dispatch( $request );
+	}
+
+	/**
+	 * Only the title changes, and the copy the active theme gets is the parent's file with
+	 * that one line changed.
+	 */
+	public function test_retitling_a_parent_themes_pattern_writes_the_retitled_file_into_the_active_theme() {
+		$path   = $this->pattern_file( $this->parent, 'hero.php', 'pb-template-parent/hero' );
+		$parent = $this->snapshot( $this->parent );
+
+		$response = $this->dispatch( 'PUT', '/pattern-builder/v1/patterns/pb-template-parent/hero', array( 'title' => 'Renamed Hero' ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 'Renamed Hero', $response->get_data()['title']['raw'] );
+		$this->assertSame( $parent, $this->snapshot( $this->parent ) );
+		$this->assertSame(
+			str_replace( ' * Title: Hero', ' * Title: Renamed Hero', file_get_contents( $path ) ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			file_get_contents( $this->child . '/patterns/hero.php' ) // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		);
+		$this->assertSame( 'Renamed Hero', $this->store->find_theme_pattern( 'pb-template-parent/hero' )->title );
+	}
+
+	/**
+	 * The controller renames by writing the new name and deleting the old. The old is the
+	 * parent's, which stays.
+	 */
+	public function test_giving_a_parent_themes_pattern_a_new_name_leaves_the_parents_beside_it() {
+		$this->pattern_file( $this->parent, 'hero.php', 'pb-template-parent/hero' );
+		$parent = $this->snapshot( $this->parent );
+
+		$response = $this->dispatch( 'PUT', '/pattern-builder/v1/patterns/pb-template-parent/hero', array( 'name' => 'pb-template-test/renamed' ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( $parent, $this->snapshot( $this->parent ) );
+		$this->assertFileExists( $this->child . '/patterns/renamed.php' );
+		$this->assertEqualsCanonicalizing(
+			array( 'pb-template-parent/hero', 'pb-template-test/renamed' ),
+			wp_list_pluck( $this->store->get_theme_patterns(), 'name' )
+		);
+	}
+
+	public function test_duplicating_a_parent_themes_pattern_writes_the_copy_into_the_active_theme() {
+		$this->pattern_file( $this->parent, 'hero.php', 'pb-template-parent/hero' );
+		$parent = $this->snapshot( $this->parent );
+
+		$response = $this->dispatch( 'POST', '/pattern-builder/v1/patterns', array( 'duplicateOf' => 'pb-template-parent/hero' ) );
+
+		$this->assertSame( 201, $response->get_status() );
+		$this->assertSame( 'pb-template-test/hero-copy', $response->get_data()['name'] );
+		$this->assertFileExists( $this->child . '/patterns/hero-copy.php' );
+		$this->assertSame( $parent, $this->snapshot( $this->parent ) );
+	}
+
+	/**
+	 * Refused before anyone is asked to confirm it: the question of where it is used has no
+	 * answer worth acting on.
+	 */
+	public function test_a_parent_themes_pattern_in_use_is_refused_rather_than_asked_about() {
+		new Pattern_Builder_API();
+		do_action( 'rest_api_init' );
+		$this->pattern_file( $this->parent, 'hero.php', 'pb-template-parent/hero' );
+		self::factory()->post->create( array( 'post_content' => '<!-- wp:pattern {"slug":"pb-template-parent/hero"} /-->' ) );
+		$parent = $this->snapshot( $this->parent );
+		$named  = array(
+			'type' => 'theme',
+			'id'   => 'pb-template-parent/hero',
+		);
+
+		$asked = $this->dispatch( 'GET', '/pattern-builder/v1/instances', $named );
+		$this->assertSame( 403, $asked->get_status() );
+		$this->assertSame( self::PARENTS, $asked->get_data()['code'] );
+		$this->assertStringContainsString( 'cannot be deleted from here', $asked->get_data()['message'] );
+
+		foreach ( array( array(), array( 'confirmed' => 'true' ) ) as $params ) {
+			$deleted = $this->dispatch( 'DELETE', '/pattern-builder/v1/patterns/pb-template-parent/hero', $params );
+			$this->assertSame( 403, $deleted->get_status() );
+			$this->assertSame( self::PARENTS, $deleted->get_data()['code'] );
+		}
+
+		$this->assertSame( $parent, $this->snapshot( $this->parent ) );
+	}
+
+	public function test_a_parent_themes_file_that_places_a_pattern_is_named_with_its_theme() {
+		new Pattern_Builder_API();
+		do_action( 'rest_api_init' );
+		$this->pattern_file( $this->child, 'hero.php', 'pb-template-test/hero' );
+		$reference = '<!-- wp:pattern {"slug":"pb-template-test/hero"} /-->';
+		file_put_contents( $this->parent . '/templates/index.html', $reference ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		file_put_contents( $this->child . '/templates/index.html', $reference ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+
+		$expected = array(
+			array(
+				'kind'  => 'template',
+				'file'  => 'templates/index.html',
+				'theme' => 'pb-template-parent',
+			),
+			array(
+				'kind' => 'template',
+				'file' => 'templates/index.html',
+			),
+		);
+		$named    = array(
+			'type' => 'theme',
+			'id'   => 'pb-template-test/hero',
+		);
+
+		$asked = $this->dispatch( 'GET', '/pattern-builder/v1/instances', $named );
+		$this->assertEqualsCanonicalizing( $expected, $asked->get_data()['files'] );
+
+		$deleted = $this->dispatch( 'DELETE', '/pattern-builder/v1/patterns/pb-template-test/hero' );
+		$this->assertSame( 409, $deleted->get_status() );
+		$this->assertEqualsCanonicalizing( $expected, $deleted->get_data()['data']['instances']['files'] );
+	}
+
+	public function test_delete_duplicate_and_rename_answer_the_guard_with_file_changes_off() {
+		new Pattern_Builder_API();
+		do_action( 'rest_api_init' );
+		$this->pattern_file( $this->child, 'hero.php', 'pb-template-test/hero' );
+		self::factory()->post->create( array( 'post_content' => '<!-- wp:pattern {"slug":"pb-template-test/hero"} /-->' ) );
+		$before = $this->snapshot( $this->child );
+		$named  = array(
+			'type' => 'theme',
+			'id'   => 'pb-template-test/hero',
+		);
+		$this->disallow_file_mods();
+
+		$responses = array(
+			$this->dispatch( 'POST', '/pattern-builder/v1/patterns', array( 'duplicateOf' => 'pb-template-test/hero' ) ),
+			$this->dispatch( 'PUT', '/pattern-builder/v1/patterns/pb-template-test/hero', array( 'title' => 'Renamed' ) ),
+			$this->dispatch( 'DELETE', '/pattern-builder/v1/patterns/pb-template-test/hero' ),
+			$this->dispatch( 'DELETE', '/pattern-builder/v1/patterns/pb-template-test/hero', array( 'confirmed' => 'true' ) ),
+			$this->dispatch( 'GET', '/pattern-builder/v1/instances', $named ),
+		);
+
+		foreach ( $responses as $response ) {
+			$this->assertSame( 403, $response->get_status() );
+			$this->assertSame( self::DISALLOWED, $response->get_data()['code'] );
+		}
+		$this->assertSame( $before, $this->snapshot( $this->child ) );
+	}
+
+	public function test_a_user_pattern_is_still_duplicated_and_deleted_with_file_changes_off() {
+		$post = $this->user_pattern();
+		$this->disallow_file_mods();
+
+		$copy = $this->store->duplicate_pattern( Abstract_Pattern::from_post( $post ) );
+		$this->assertNotWPError( $copy );
+		$this->assertTrue( $this->store->delete_pattern( Abstract_Pattern::from_post( $post ), true ) );
+	}
+
+	// ---- What else stops a conversion, and what the preview says. ----
+
+	public function test_a_user_pattern_a_plugins_pattern_places_does_not_become_a_theme_pattern() {
+		$post = $this->user_pattern();
+		$this->register_pattern( 'a-plugin/landing', '<!-- wp:block {"ref":' . $post->ID . '} /-->' );
+		$before = $this->snapshot( $this->child );
+
+		$result = $this->store->convert_user_pattern_to_theme( $post, Abstract_Pattern::from_post( $post ) );
+
+		$this->assertRefused( 'pattern_builder_unreachable_place', $result );
+		$this->assertStringContainsString( 'a-plugin/landing', $result->get_error_message() );
+		$this->assertStringContainsString( 'at their source', $result->get_error_message() );
+		$this->assertSame( 'plugin-pattern', $result->get_error_data()['blockers'][0]['kind'] );
+		$this->assertSame( 'wp_block', get_post_type( $post->ID ) );
+		$this->assertSame( $before, $this->snapshot( $this->child ) );
+	}
+
+	public function test_the_preview_for_a_parent_themes_pattern_says_why_it_cannot_be_converted() {
+		new Pattern_Builder_API();
+		do_action( 'rest_api_init' );
+		$this->pattern_file( $this->parent, 'hero.php', 'pb-template-parent/hero' );
+		$named = array(
+			'type' => 'theme',
+			'id'   => 'pb-template-parent/hero',
+		);
+
+		$response = $this->dispatch( 'GET', '/pattern-builder/v1/conversion', $named );
+
+		$this->assertSame( 403, $response->get_status() );
+		$this->assertSame( self::PARENTS, $response->get_data()['code'] );
+		$this->assertStringContainsString( 'cannot become a user pattern from here', $response->get_data()['message'] );
 	}
 }
