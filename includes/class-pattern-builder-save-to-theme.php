@@ -97,7 +97,7 @@ class Pattern_Builder_Save_To_Theme {
 		$stored  = get_option( self::OPTION, '' );
 		$enabled = in_array( $stored, array( 'yes', 'no' ), true )
 			? 'yes' === $stored
-			: in_array( wp_get_environment_type(), self::DEVELOPMENT_ENVIRONMENTS, true );
+			: self::default_for( wp_get_environment_type() );
 
 		/**
 		 * Filters whether saving a template or a template part in the Site Editor writes the
@@ -108,6 +108,16 @@ class Pattern_Builder_Save_To_Theme {
 		 *                      default for this environment type when nobody has set it.
 		 */
 		return (bool) apply_filters( 'pattern_builder_save_to_theme', $enabled );
+	}
+
+	/**
+	 * Whether the switch is on in an environment where nobody has set it.
+	 *
+	 * @param string $environment An environment type, as `wp_get_environment_type()` names it.
+	 * @return bool
+	 */
+	public static function default_for( $environment ) {
+		return in_array( $environment, self::DEVELOPMENT_ENVIRONMENTS, true );
 	}
 
 	/**
@@ -386,7 +396,7 @@ class Pattern_Builder_Save_To_Theme {
 	 * @param string                         $content The markup the editor saved.
 	 * @param array                          $meta    Metadata for the store.
 	 * @param array|null                     $record  The template as it stands, or null.
-	 * @return array|WP_Error { path, notes }.
+	 * @return array|WP_Error { path, notes, template }.
 	 */
 	private function write( $store, $type, $slug, $content, $meta, $record ) {
 		$file      = null === $record ? '' : self::file_content( $record );
@@ -432,8 +442,9 @@ class Pattern_Builder_Save_To_Theme {
 		}
 
 		return array(
-			'path'  => $saved['template']['path'],
-			'notes' => $notes,
+			'path'     => $saved['template']['path'],
+			'notes'    => $notes,
+			'template' => $saved['template'],
 		);
 	}
 
@@ -471,6 +482,7 @@ class Pattern_Builder_Save_To_Theme {
 		// The first load of a template in a request is the one Editor_Support recomposes the
 		// response from, so nothing above may load it before the file is written.
 		$template = get_block_template( get_stylesheet() . '//' . $slug, Pattern_Builder_Template_Store::post_type( $type ) );
+		$template = self::with_recorded_metadata( $template, $saved['template'] );
 		$response = $controller->prepare_item_for_response( $template, $request );
 		if ( is_wp_error( $response ) ) {
 			return $response;
@@ -488,6 +500,35 @@ class Pattern_Builder_Save_To_Theme {
 		$response->header( self::RESPONSE_HEADER, $saved['path'] );
 
 		return $response;
+	}
+
+	/**
+	 * A template with the title, area and post types theme.json holds for it now.
+	 *
+	 * Core keeps each theme.json it has decoded for the rest of the request, so a template
+	 * it builds after one was written still carries what the file said before.
+	 *
+	 * @param \WP_Block_Template|null $template The template as core built it.
+	 * @param array|null              $record   The template as the store reads it.
+	 * @return \WP_Block_Template|null
+	 */
+	private static function with_recorded_metadata( $template, $record ) {
+		if ( ! $template || ! is_array( $record ) ) {
+			return $template;
+		}
+
+		if ( isset( $record['title'] ) && '' !== (string) $record['title'] ) {
+			$template->title = (string) $record['title'];
+		}
+		if ( 'wp_template_part' === $template->type && isset( $record['area'] ) ) {
+			$template->area = (string) $record['area'];
+		}
+		if ( 'wp_template' === $template->type && isset( $record['postTypes'] ) ) {
+			$template->is_custom  = true;
+			$template->post_types = $record['postTypes'];
+		}
+
+		return $template;
 	}
 
 	/**
