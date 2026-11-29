@@ -38,9 +38,10 @@ class Pattern_Builder_Editor {
 				'window.patternBuilderSettings = %s;',
 				wp_json_encode(
 					array(
-						'adminEditorUrl' => admin_url( 'themes.php?page=pattern-builder' ),
-						'themeWrite'     => Pattern_Builder_Security::theme_write_status(),
-						'categoriesNote' => Pattern_Builder_Theme_Categories::unloaded_notice(),
+						'adminEditorUrl'    => admin_url( 'themes.php?page=pattern-builder' ),
+						'themeWrite'        => Pattern_Builder_Security::theme_write_status(),
+						'categoriesNote'    => Pattern_Builder_Theme_Categories::unloaded_notice(),
+						'settingsInSidebar' => Pattern_Builder_Site_Editor::shows_pattern_settings(),
 					)
 				)
 			),

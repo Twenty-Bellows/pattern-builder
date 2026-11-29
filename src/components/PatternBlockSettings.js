@@ -39,7 +39,11 @@ import {
 	withOverrides,
 	withoutOverrides,
 } from '../utils/overrides';
-import { PATTERN_POST_TYPES, readSetting } from '../utils/patternSettings';
+import {
+	PATTERN_POST_TYPES,
+	THEME_PATTERN,
+	readSetting,
+} from '../utils/patternSettings';
 import { AttributeBindingRow } from './bindings/AttributeBindingRow';
 import {
 	useBindablePostTypes,
@@ -52,6 +56,11 @@ import './bindings/bindings.scss';
  * The class the page carries while the document being edited is a pattern.
  */
 const EDITING_PATTERN_CLASS = 'pattern-builder-is-editing-pattern';
+
+/**
+ * The class the page carries while that pattern is a file in the theme.
+ */
+const EDITING_THEME_PATTERN_CLASS = 'pattern-builder-is-editing-theme-pattern';
 
 /**
  * The pattern being edited, as far as a block's settings need to know it.
@@ -377,19 +386,29 @@ export function registerPatternBlockSettings() {
  * styles read to put WordPress's own two controls for the same job away.
  */
 export function PatternEditingMarker() {
-	const isPattern = useSelect(
-		( select ) =>
-			PATTERN_POST_TYPES.includes(
-				select( editorStore ).getCurrentPostType()
-			),
+	const postType = useSelect(
+		( select ) => select( editorStore ).getCurrentPostType(),
 		[]
 	);
 
 	useEffect( () => {
-		document.body.classList.toggle( EDITING_PATTERN_CLASS, isPattern );
+		const { classList } = document.body;
 
-		return () => document.body.classList.remove( EDITING_PATTERN_CLASS );
-	}, [ isPattern ] );
+		classList.toggle(
+			EDITING_PATTERN_CLASS,
+			PATTERN_POST_TYPES.includes( postType )
+		);
+		classList.toggle(
+			EDITING_THEME_PATTERN_CLASS,
+			postType === THEME_PATTERN
+		);
+
+		return () =>
+			classList.remove(
+				EDITING_PATTERN_CLASS,
+				EDITING_THEME_PATTERN_CLASS
+			);
+	}, [ postType ] );
 
 	return null;
 }

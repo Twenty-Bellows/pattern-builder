@@ -26,3 +26,14 @@ body.pattern-builder-is-editing-pattern {
 	display: block;
 	margin-top: 16px;
 }
+
+// WordPress offers to delete any post from its summary. For a pattern that is
+// a file it would delete the file without saying where the pattern is used,
+// which the Delete in the pattern's own Actions does.
+body.pattern-builder-is-editing-theme-pattern .editor-post-trash {
+	display: none;
+}
+
+.pattern-builder-settings__status {
+	display: block;
+}

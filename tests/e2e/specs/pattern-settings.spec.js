@@ -1,4 +1,4 @@
-const { test, expect } = require( '../support' );
+const { test, expect, skipUnlessWordPress } = require( '../support' );
 
 const SYNCED = 'simple-theme/theme-synced-pattern';
 const SYNCED_FILE = 'patterns/theme_synced_pattern.php';
@@ -17,7 +17,28 @@ const OLD_PANELS = [
 	'Pattern Actions',
 ];
 
-test.describe( 'A theme pattern’s settings', () => {
+/**
+ * Shows a pattern's settings: the plugin's panel, or on a WordPress that lists a theme
+ * pattern's settings itself, the pattern's tab of the settings sidebar.
+ *
+ * @param {Object} patternBuilder The plugin's screens.
+ * @param {Object} site           The site under test.
+ * @param {string} title          The panel's title.
+ * @return {Promise<import('@playwright/test').Locator>} Where the settings are.
+ */
+async function showSettings( patternBuilder, site, title = 'Theme Pattern' ) {
+	if ( title === 'Theme Pattern' && site.isWordPress( '>= 7.2' ) ) {
+		await patternBuilder.settings.getByRole( 'tab' ).first().click();
+
+		return patternBuilder.settings;
+	}
+
+	return patternBuilder.openSettingsPanel( title );
+}
+
+test.describe( 'A theme pattern’s settings, before WordPress 7.2', () => {
+	skipUnlessWordPress( '< 7.2' );
+
 	test( 'are in one panel, and save into the pattern file’s header', async ( {
 		page,
 		patternBuilder,
@@ -121,8 +142,161 @@ test.describe( 'A theme pattern’s settings', () => {
 		expect( await site.debugLog() ).toBe( '' );
 		expect( browserErrors ).toEqual( [] );
 	} );
+} );
 
-	test( 'come with one menu of what can be done with the pattern', async ( {
+test.describe( 'A theme pattern’s settings, on WordPress 7.2', () => {
+	skipUnlessWordPress( '>= 7.2' );
+
+	test( 'are fields of the editor’s own settings sidebar, and save into the pattern file’s header', async ( {
+		page,
+		patternBuilder,
+		browserErrors,
+		site,
+	} ) => {
+		await patternBuilder.edit( SYNCED );
+
+		const settings = await showSettings( patternBuilder, site );
+		const summary = settings.locator( '.editor-post-summary' );
+
+		// No panel of the plugin's: the six are gone, and nothing took their place.
+		await expect(
+			summary.getByRole( 'button', { name: 'Edit Name' } )
+		).toBeVisible();
+		await expect( patternBuilder.settingsPanels ).toHaveCount( 0 );
+		for ( const title of [ ...OLD_PANELS, 'Theme Pattern' ] ) {
+			await expect(
+				settings.getByRole( 'button', { name: title, exact: true } )
+			).toHaveCount( 0 );
+		}
+
+		// The main settings, in order, with the rest folded away.
+		await expect
+			.poll( () =>
+				summary
+					.locator(
+						'button[aria-label^="Edit "], input[type="checkbox"]'
+					)
+					.evaluateAll( ( controls ) =>
+						controls.map(
+							( control ) =>
+								control.getAttribute( 'aria-label' ) ||
+								control.labels[ 0 ].textContent
+						)
+					)
+			)
+			.toEqual( [
+				'Edit Name',
+				'Edit Description',
+				'Edit Categories',
+				'Synced',
+				'Show in inserter',
+				'Edit Starter pattern for',
+			] );
+		await expect(
+			summary.getByText( 'Nothing', { exact: true } )
+		).toBeVisible();
+		await expect( summary.getByLabel( 'Keywords' ) ).toBeHidden();
+
+		// WordPress's own offers for a post that a file has no use for.
+		await expect(
+			summary.getByRole( 'button', {
+				name: /Delete permanently|Move to trash/,
+			} )
+		).toBeHidden();
+		await expect(
+			summary.getByRole( 'button', { name: 'Actions', exact: true } )
+		).toHaveCount( 1 );
+
+		await summary
+			.getByRole( 'button', { name: 'Edit Description' } )
+			.click();
+		await page
+			.getByRole( 'textbox', { name: 'Description' } )
+			.fill( 'Described in a browser test.' );
+		await page.keyboard.press( 'Escape' );
+
+		await summary.getByLabel( 'Show in inserter' ).uncheck();
+
+		await summary
+			.getByRole( 'button', { name: 'Edit Starter pattern for' } )
+			.click();
+		await page.getByRole( 'option', { name: 'Page', exact: true } ).click();
+		await page.keyboard.press( 'Escape' );
+		await page.keyboard.press( 'Escape' );
+
+		await summary.getByText( 'Advanced', { exact: true } ).click();
+		for ( const label of [
+			'Keywords',
+			'Viewport Width',
+			'Block Types',
+			'Template Types',
+			'Slug',
+		] ) {
+			await expect( summary.getByLabel( label ) ).toBeVisible();
+		}
+		await summary.getByLabel( 'Keywords' ).fill( 'browser' );
+		await summary.getByLabel( 'Keywords' ).press( 'Enter' );
+		await summary.getByLabel( 'Viewport Width' ).fill( '1200' );
+
+		await patternBuilder.save();
+
+		await expect
+			.poll( () => site.themeFile( SYNCED_FILE ) )
+			.toContain( ' * Description: Described in a browser test.' );
+		const file = await site.themeFile( SYNCED_FILE );
+		expect( file ).toContain( ' * Title: Theme Synced Pattern' );
+		expect( file ).toContain( ' * Inserter: no' );
+		expect( file ).toContain( ' * Post Types: page' );
+		expect( file ).toContain( ' * Keywords: browser' );
+		expect( file ).toContain( ' * Viewport Width: 1200' );
+		expect( file ).toContain( ' * Categories: text' );
+		expect( file ).toContain( ' * Synced: yes' );
+
+		// The file is what the editor reads back.
+		await page.reload();
+		await patternBuilder.waitForEditor();
+		await showSettings( patternBuilder, site );
+		await expect(
+			summary.getByText( 'Described in a browser test.' )
+		).toBeVisible();
+		await expect(
+			summary.getByLabel( 'Show in inserter' )
+		).not.toBeChecked();
+		await expect( summary.getByLabel( 'Synced' ) ).toBeChecked();
+		await expect(
+			summary.getByText( 'Page', { exact: true } )
+		).toBeVisible();
+
+		expect( await site.debugLog() ).toBe( '' );
+		expect( browserErrors ).toEqual( [] );
+	} );
+
+	test( 'keep the offer to add a category to the theme', async ( {
+		page,
+		patternBuilder,
+		site,
+	} ) => {
+		await patternBuilder.edit( SYNCED );
+
+		const settings = await showSettings( patternBuilder, site );
+		await settings
+			.getByRole( 'button', { name: 'Edit Categories' } )
+			.click();
+
+		const categories = page.getByRole( 'combobox', { name: 'Categories' } );
+		await categories.fill( 'Launch offers' );
+		await page
+			.getByRole( 'option', { name: /Add "Launch offers" to the theme/ } )
+			.click();
+
+		await expect
+			.poll( () => site.themeFiles() )
+			.toContain( 'inc/pattern-categories.php' );
+	} );
+} );
+
+test.describe( 'A theme pattern', () => {
+	test( 'comes with one menu of what can be done with it', async ( {
 		page,
 		patternBuilder,
 		requestUtils,
@@ -135,8 +309,15 @@ test.describe( 'A theme pattern’s settings', () => {
 		} );
 		await patternBuilder.edit( SYNCED );
 
-		const panel = await patternBuilder.openSettingsPanel( 'Theme Pattern' );
-		await panel.getByRole( 'button', { name: 'Actions' } ).click();
+		const settings = await showSettings( patternBuilder, site );
+
+		// One menu: the editor's own where it has one, the panel's otherwise.
+		const actions = settings.getByRole( 'button', {
+			name: 'Actions',
+			exact: true,
+		} );
+		await expect( actions ).toHaveCount( 1 );
+		await actions.click();
 
 		const menu = page.getByRole( 'menu', { name: 'Actions' } );
 		await expect( menu.getByRole( 'menuitem' ) ).toHaveText( [
@@ -181,9 +362,9 @@ test.describe( 'A block in a theme pattern', () => {
 		const settings = patternBuilder.settings;
 		const allow = settings.getByLabel( 'Allow overrides' );
 		await expect( allow ).not.toBeChecked();
-		await expect( settings.getByLabel( 'Name', { exact: true } ) ).toHaveCount(
-			0
-		);
+		await expect(
+			settings.getByLabel( 'Name', { exact: true } )
+		).toHaveCount( 0 );
 
 		// One panel, titled with the block: WordPress's own two controls for
 		// the same job are not shown beside it.
@@ -306,7 +487,9 @@ test.describe( 'A block in a theme pattern', () => {
 		const settings = patternBuilder.settings;
 
 		// Overrides belong to a synced pattern; this one is not.
-		await expect( settings.getByLabel( 'Allow overrides' ) ).toHaveCount( 0 );
+		await expect( settings.getByLabel( 'Allow overrides' ) ).toHaveCount(
+			0
+		);
 
 		await settings
 			.getByRole( 'button', { name: 'content: Not connected' } )
@@ -333,9 +516,11 @@ test.describe( 'A block in a theme pattern', () => {
 
 test.describe( 'A site pattern’s settings', () => {
 	test( 'are the same panel, with what a post can hold', async ( {
+		page,
 		patternBuilder,
 		requestUtils,
 		browserErrors,
+		site,
 	} ) => {
 		const block = await requestUtils.rest( {
 			method: 'POST',
@@ -349,7 +534,8 @@ test.describe( 'A site pattern’s settings', () => {
 		} );
 		await patternBuilder.edit( block.id, { user: true } );
 
-		const panel = await patternBuilder.openSettingsPanel( 'Pattern' );
+		const panel = await showSettings( patternBuilder, site, 'Pattern' );
+		const coreShowsThem = site.isWordPress( '>= 7.2' );
 
 		for ( const title of OLD_PANELS ) {
 			await expect(
@@ -359,18 +545,34 @@ test.describe( 'A site pattern’s settings', () => {
 				} )
 			).toHaveCount( 0 );
 		}
-		await expect( panel.getByLabel( 'Name', { exact: true } ) ).toHaveValue(
-			'Site pattern'
-		);
 		await expect( panel.getByLabel( 'Synced' ) ).toBeChecked();
 		await expect( panel.getByLabel( 'Show in inserter' ) ).toHaveCount( 0 );
 		await expect( panel.getByLabel( 'Starter pattern for' ) ).toHaveCount(
 			0
 		);
 
-		await panel
-			.getByLabel( 'Description' )
-			.fill( 'Described in a browser test.' );
+		if ( coreShowsThem ) {
+			// WordPress 7.2 shows a site pattern's name and description itself.
+			await expect(
+				panel.getByLabel( 'Name', { exact: true } )
+			).toHaveCount( 0 );
+			await expect( panel.getByLabel( 'Description' ) ).toHaveCount( 0 );
+			await patternBuilder.settings
+				.getByRole( 'button', { name: 'Edit Description' } )
+				.click();
+			await page
+				.getByRole( 'textbox', { name: 'Description' } )
+				.fill( 'Described in a browser test.' );
+			await page.keyboard.press( 'Escape' );
+		} else {
+			await expect(
+				panel.getByLabel( 'Name', { exact: true } )
+			).toHaveValue( 'Site pattern' );
+			await panel
+				.getByLabel( 'Description' )
+				.fill( 'Described in a browser test.' );
+		}
+
 		await patternBuilder.save();
 
 		await expect

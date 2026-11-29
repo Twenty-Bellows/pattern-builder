@@ -91,14 +91,16 @@ function Advanced( { children } ) {
  * A pattern's settings, in one panel: the ones its kind of pattern has, the less used of
  * them folded away under Advanced.
  *
- * @param {Object} props          Component props.
- * @param {Object} props.record   The pattern's record, as edited.
- * @param {string} props.postType 'pb_pattern' or 'wp_block'.
+ * @param {Object}   props          Component props.
+ * @param {Object}   props.record   The pattern's record, as edited.
+ * @param {string}   props.postType 'pb_pattern' or 'wp_block'.
+ * @param {string[]} props.omit     Settings shown somewhere else, to leave out.
  */
-export const PatternSettingsPanel = ( { record, postType } ) => {
+export const PatternSettingsPanel = ( { record, postType, omit = [] } ) => {
 	const { editEntityRecord } = useDispatch( coreStore );
 	const isThemePattern = postType === THEME_PATTERN;
-	const has = ( key ) => hasSetting( postType, key );
+	const has = ( key ) =>
+		hasSetting( postType, key ) && ! omit.includes( key );
 	const read = ( key ) => readSetting( record, postType, key );
 	const change = ( key ) => ( value ) =>
 		editEntityRecord(
@@ -121,20 +123,24 @@ export const PatternSettingsPanel = ( { record, postType } ) => {
 
 	return (
 		<VStack spacing={ 4 } className="pattern-builder-settings">
-			<TextControl
-				__next40pxDefaultSize
-				__nextHasNoMarginBottom
-				label={ __( 'Name', 'pattern-builder' ) }
-				value={ read( 'title' ) }
-				onChange={ change( 'title' ) }
-			/>
-			<TextareaControl
-				__nextHasNoMarginBottom
-				label={ __( 'Description', 'pattern-builder' ) }
-				value={ read( 'description' ) }
-				rows={ 3 }
-				onChange={ change( 'description' ) }
-			/>
+			{ has( 'title' ) && (
+				<TextControl
+					__next40pxDefaultSize
+					__nextHasNoMarginBottom
+					label={ __( 'Name', 'pattern-builder' ) }
+					value={ read( 'title' ) }
+					onChange={ change( 'title' ) }
+				/>
+			) }
+			{ has( 'description' ) && (
+				<TextareaControl
+					__nextHasNoMarginBottom
+					label={ __( 'Description', 'pattern-builder' ) }
+					value={ read( 'description' ) }
+					rows={ 3 }
+					onChange={ change( 'description' ) }
+				/>
+			) }
 			{ has( 'categories' ) && (
 				<VStack spacing={ 1 }>
 					<PatternCategoriesControl

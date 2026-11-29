@@ -29,6 +29,24 @@ class Pattern_Builder_Admin {
 		add_action( 'admin_menu', array( $this, 'create_admin_menu' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_filter( 'block_editor_settings_all', array( $this, 'allow_block_bindings_editing' ), 10, 2 );
+		add_filter( 'admin_body_class', array( $this, 'mark_settings_in_sidebar' ) );
+	}
+
+	/**
+	 * Marks the edit-mode screen on a WordPress whose editor shows a pattern's settings in
+	 * its own settings sidebar, so that the screen's styles leave that part of it in view.
+	 *
+	 * @param string $classes The body's classes, space-separated.
+	 * @return string The classes.
+	 */
+	public function mark_settings_in_sidebar( $classes ) {
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+
+		if ( ! $screen || ! $this->page_hook || $screen->id !== $this->page_hook || ! Pattern_Builder_Site_Editor::shows_pattern_settings() ) {
+			return $classes;
+		}
+
+		return $classes . ' pattern-builder-settings-in-sidebar';
 	}
 
 	/**
@@ -204,16 +222,17 @@ class Pattern_Builder_Admin {
 				'window.patternBuilderAdmin = %s;',
 				wp_json_encode(
 					array(
-						'editorSettings'   => $settings,
-						'pattern'          => $pattern ? $pattern : null,
-						'patternType'      => $this->get_requested_pattern_type(),
-						'adminUrl'         => $browse_url,
-						'backUrl'          => $back_url ? $back_url : $browse_url,
-						'telemetry'        => Pattern_Builder_Telemetry::client_state(),
-						'wordPressVersion' => Pattern_Builder_Cloud_Porter::wordpress_version(),
-						'tileBase'         => $pattern ? '' : Pattern_Builder_Preview::tile_base(),
-						'designVersion'    => $pattern ? '' : Pattern_Builder_Preview::design_version(),
-						'agents'           => $pattern ? null : Pattern_Builder_Mcp::client_state(),
+						'editorSettings'    => $settings,
+						'settingsInSidebar' => Pattern_Builder_Site_Editor::shows_pattern_settings(),
+						'pattern'           => $pattern ? $pattern : null,
+						'patternType'       => $this->get_requested_pattern_type(),
+						'adminUrl'          => $browse_url,
+						'backUrl'           => $back_url ? $back_url : $browse_url,
+						'telemetry'         => Pattern_Builder_Telemetry::client_state(),
+						'wordPressVersion'  => Pattern_Builder_Cloud_Porter::wordpress_version(),
+						'tileBase'          => $pattern ? '' : Pattern_Builder_Preview::tile_base(),
+						'designVersion'     => $pattern ? '' : Pattern_Builder_Preview::design_version(),
+						'agents'            => $pattern ? null : Pattern_Builder_Mcp::client_state(),
 					)
 				)
 			),
