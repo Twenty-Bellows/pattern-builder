@@ -221,6 +221,12 @@ export const FILE_PARAM = 'pattern_builder_file';
 export const OVERWRITE_PARAM = 'pattern_builder_overwrite';
 
 /**
+ * The request parameter that says, by name, which file of each of the template's media
+ * patterns the editor read, as the server marked them in `EDITOR_FIELD`.
+ */
+export const PATTERNS_PARAM = 'pattern_builder_patterns';
+
+/**
  * The request parameter on a save nobody pressed Save for: the one sent after a menu.
  */
 export const FOLLOWS_MENU_PARAM = 'pattern_builder_follows_menu';
@@ -249,8 +255,8 @@ export const FILE_CHANGED = 'pattern_builder_theme_file_changed';
 const OTHER_DOCUMENTS = [ 'core/block', 'core/post-content' ];
 
 /**
- * The field of a template's REST response that says which patterns its file references
- * and when it was read.
+ * The field of a template's REST response that says which patterns its file references,
+ * when it was read, and the marks of its file and of its media patterns.
  */
 export const EDITOR_FIELD = 'pattern_builder_theme';
 

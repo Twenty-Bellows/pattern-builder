@@ -102,9 +102,16 @@ class Pattern_Builder_Save_To_Theme {
 	 * the editor was given in `EDITOR_FIELD`. A save over a file that is no longer that
 	 * file is refused, unless `OVERWRITE` says the person has been told and chose to.
 	 */
-	const FILE_READ     = 'pattern_builder_file';
+	const FILE_READ = 'pattern_builder_file';
+	const OVERWRITE = 'pattern_builder_overwrite';
+
+	/**
+	 * The request parameter that carries the mark of each of the template's media patterns
+	 * as the editor read them, by name, which the editor was given in `EDITOR_FIELD`. A
+	 * save that would write over one that is no longer that file is refused as a save
+	 * over the template's file is.
+	 */
 	const PATTERNS_READ = 'pattern_builder_patterns';
-	const OVERWRITE     = 'pattern_builder_overwrite';
 
 	/**
 	 * The request parameter the editor's script sets on a save nobody pressed Save for:
@@ -201,6 +208,14 @@ class Pattern_Builder_Save_To_Theme {
 	private static $file_read = null;
 
 	/**
+	 * The mark of each of the template's media patterns as the editor read them, by name,
+	 * or null when it did not say.
+	 *
+	 * @var string[]|null
+	 */
+	private static $patterns_read = null;
+
+	/**
 	 * Whether the person chose to write over a file that changed under the editor.
 	 *
 	 * @var bool
@@ -233,7 +248,8 @@ class Pattern_Builder_Save_To_Theme {
 
 	/**
 	 * Tells the editor, with each template and template part it reads for editing, which
-	 * patterns the file references, the ones those place included, and when it was read.
+	 * patterns the file references, the ones those place included, when it was read, and
+	 * the marks of the file and of each media pattern of the template's it references.
 	 *
 	 * @return void
 	 */
@@ -254,10 +270,13 @@ class Pattern_Builder_Save_To_Theme {
 							return null;
 						}
 
+						$markups = array( self::file_content( $record ), (string) $record['content'] );
+
 						return array(
-							'references' => self::every_reference( array( self::file_content( $record ), (string) $record['content'] ) ),
+							'references' => self::every_reference( $markups ),
 							'read'       => time(),
-							'file'       => self::file_mark( self::file_content( $record ) ),
+							'file'       => self::file_mark( $markups[0] ),
+							'patterns'   => self::media_pattern_marks( $markups ),
 						);
 					},
 					'schema'       => array(
@@ -316,6 +335,7 @@ class Pattern_Builder_Save_To_Theme {
 		$made                 = $request[ self::FALLBACK_MENU ];
 		self::$fallback_menus = array_slice( array_map( 'intval', array_filter( is_array( $made ) ? $made : array( $made ), 'is_numeric' ) ), 0, self::MOST_WITNESSES );
 		self::$file_read      = is_string( $request[ self::FILE_READ ] ) ? $request[ self::FILE_READ ] : null;
+		self::$patterns_read  = is_array( $request[ self::PATTERNS_READ ] ) ? array_slice( array_filter( $request[ self::PATTERNS_READ ], 'is_string' ), 0, self::MOST_WITNESSES, true ) : null;
 		self::$overwrite      = true === rest_sanitize_boolean( $request[ self::OVERWRITE ] );
 		self::$follows_menu   = true === rest_sanitize_boolean( $request[ self::FOLLOWS_MENU ] );
 		self::$document       = is_string( $request[ self::DOCUMENT ] ) && strlen( $request[ self::DOCUMENT ] ) <= self::MOST_WITNESS_BYTES ? $request[ self::DOCUMENT ] : null;
@@ -374,6 +394,101 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
+	 * The mark of each pattern made of a template's media that some markup references,
+	 * by name: what the editor sends back so a save never writes over one changed since.
+	 *
+	 * @param string[] $markups Block markup.
+	 * @return string[]
+	 */
+	private static function media_pattern_marks( $markups ) {
+		$marks = array();
+		$store = null;
+		foreach ( array_unique( array_merge( self::references_in( $markups ), self::every_reference( $markups ) ) ) as $slug ) {
+			if ( ! self::has_media_pattern_name( $slug ) ) {
+				continue;
+			}
+			$store = $store ? $store : new Pattern_File_Store();
+			$file  = self::pattern_file( $store, $slug );
+			if ( null !== $file ) {
+				$marks[ $slug ] = self::file_mark( $file['content'] );
+			}
+		}
+
+		return $marks;
+	}
+
+	/**
+	 * A theme pattern's file.
+	 *
+	 * @param Pattern_File_Store $store The pattern store.
+	 * @param string             $slug  The pattern's name.
+	 * @return array|null `path` (inside the theme), `content` and `modified`; null when
+	 *                    there is no readable file.
+	 */
+	private static function pattern_file( $store, $slug ) {
+		$pattern = $store->find_theme_pattern( $slug );
+		$path    = $pattern ? $store->get_pattern_filepath( $pattern ) : null;
+		if ( ! is_string( $path ) || ! is_readable( $path ) ) {
+			return null;
+		}
+		clearstatcache( true, $path );
+
+		return array(
+			'path'     => ltrim( str_replace( wp_normalize_path( get_stylesheet_directory() ), '', wp_normalize_path( $path ) ), '/' ),
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reading a theme's own pattern file.
+			'content'  => (string) file_get_contents( $path ),
+			'modified' => (int) filemtime( $path ),
+		);
+	}
+
+	/**
+	 * Whether a save may write over one of the template's own media patterns, as far as the
+	 * editor that sent it can tell: the pattern is the file that editor read, or, where it
+	 * read none, is no newer than its reading. A save that says nothing of what it read,
+	 * which is every client but the editor, and one the person chose to send anyway, may.
+	 *
+	 * @param Pattern_File_Store $store The pattern store.
+	 * @param string             $slug  The pattern's name.
+	 * @return true|false|WP_Error True when it may; false when the pattern is newer than
+	 *                             what the editor read and the save has to make its own;
+	 *                             the refusal when the editor read the pattern and it has
+	 *                             changed since.
+	 */
+	private static function may_write_over( $store, $slug ) {
+		if ( self::$overwrite ) {
+			return true;
+		}
+
+		$file = self::pattern_file( $store, $slug );
+		if ( null === $file ) {
+			return true;
+		}
+		if ( null !== self::$patterns_read && isset( self::$patterns_read[ $slug ] ) ) {
+			return self::file_mark( $file['content'] ) === self::$patterns_read[ $slug ] ? true : self::file_changed( $file['path'] );
+		}
+
+		return self::$read_at <= 0 || $file['modified'] <= self::$read_at;
+	}
+
+	/**
+	 * The refusal of a save over a file that changed after its editor read it.
+	 *
+	 * @param string $path The file's path inside the theme.
+	 * @return WP_Error
+	 */
+	private static function file_changed( $path ) {
+		return new WP_Error(
+			self::FILE_CHANGED,
+			sprintf(
+				/* translators: %s: the theme file's path. */
+				__( 'Nothing was saved, because %s changed after this editor read it: someone else saved it, or the file was edited. Saving now would write over that change. Reload the editor to see the file as it is, or choose Save anyway to keep what is here instead.', 'pattern-builder' ),
+				$path
+			),
+			array( 'status' => 409 )
+		);
+	}
+
+	/**
 	 * Forgets what the editor sent, once the save it came with is answered: it speaks for
 	 * that save and no other.
 	 *
@@ -386,6 +501,7 @@ class Pattern_Builder_Save_To_Theme {
 		self::$changed_menus  = array();
 		self::$fallback_menus = array();
 		self::$file_read      = null;
+		self::$patterns_read  = null;
 		self::$overwrite      = false;
 		self::$follows_menu   = false;
 		self::$document       = null;
@@ -957,15 +1073,7 @@ class Pattern_Builder_Save_To_Theme {
 			}
 		}
 
-		return new WP_Error(
-			self::FILE_CHANGED,
-			sprintf(
-				/* translators: %s: the theme file's path. */
-				__( 'Nothing was saved, because %s changed after this editor read it: someone else saved it, or the file was edited. Saving now would write over that change. Reload the editor to see the file as it is, or choose Save anyway to keep what is here instead.', 'pattern-builder' ),
-				$path
-			),
-			array( 'status' => 409 )
-		);
+		return self::file_changed( $path );
 	}
 
 	/**
@@ -1912,7 +2020,8 @@ class Pattern_Builder_Save_To_Theme {
 			if ( 0 !== strpos( $slug, $prefix ) || in_array( $slug, $held, true ) || in_array( $slug, $work['own'], true ) ) {
 				continue;
 			}
-			if ( self::is_own_media_pattern( $work['store'], $slug, $work['owner'] ) ) {
+			// One changed after the editor read the template is someone's newer work.
+			if ( self::is_own_media_pattern( $work['store'], $slug, $work['owner'] ) && true === self::may_write_over( $work['store'], $slug ) ) {
 				$orphans[] = $slug;
 			}
 		}
@@ -1979,6 +2088,11 @@ class Pattern_Builder_Save_To_Theme {
 				$over = $work['own'][0];
 			}
 			$work['own'] = array_values( array_diff( $work['own'], array( $over ) ) );
+			$allowed     = '' === $over ? true : self::may_write_over( $store, $over );
+			if ( is_wp_error( $allowed ) ) {
+				return $allowed;
+			}
+			$over = true === $allowed ? $over : '';
 
 			// A new pattern's name, numbered when it is taken, unless one of this template's
 			// own that nothing references any more already has it.

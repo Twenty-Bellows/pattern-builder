@@ -31,6 +31,7 @@ import {
 	FOLLOWS_MENU_PARAM,
 	MENUS_PARAM,
 	OVERWRITE_PARAM,
+	PATTERNS_PARAM,
 	READ_PARAM,
 	TEMPLATE_POST_TYPES,
 	WITNESSES_PARAM,
@@ -417,8 +418,8 @@ function documentAsRead( content ) {
 
 /**
  * A template's save request with what the server compares the saved blocks against: the
- * editor's own writing of each pattern the template may hold a copy of, and when the
- * template was read.
+ * editor's own writing of each pattern the template may hold a copy of, when the template
+ * was read, and the marks of its file and of its media patterns as they were read.
  *
  * @param {Object} options The options `apiFetch` was called with.
  * @return {Promise<Object>} The options to send.
@@ -443,6 +444,7 @@ async function withEvidence( options ) {
 	const slugs = candidatePatterns( record, content );
 	const read = record?.[ EDITOR_FIELD ]?.read;
 	const file = record?.[ EDITOR_FIELD ]?.file;
+	const marks = record?.[ EDITOR_FIELD ]?.patterns;
 	const key = template ? `${ template.postType }/${ template.id }` : '';
 	const overwrite = overwriteNext.delete( key );
 
@@ -461,6 +463,11 @@ async function withEvidence( options ) {
 			// or not it holds a pattern.
 			...( read ? { [ READ_PARAM ]: read } : {} ),
 			...( typeof file === 'string' ? { [ FILE_PARAM ]: file } : {} ),
+			// The template's media patterns as read: a save never writes over one that
+			// changed since. An empty list is sent too, and says none was referenced.
+			...( marks && typeof marks === 'object'
+				? { [ PATTERNS_PARAM ]: marks }
+				: {} ),
 			...( overwrite ? { [ OVERWRITE_PARAM ]: true } : {} ),
 			// A save sent after a menu may differ from the template as it was read in
 			// its menus alone, and the editor's own writing of what it read is what
