@@ -13,7 +13,11 @@ ships its own fixed tool set does not.
 
 Registration is conditional on `function_exists( 'wp_register_ability' )`: the
 API postdates the plugin's 6.8 floor and nothing depends on it, so the REST
-controller remains the baseline.
+controller remains the baseline. On 6.8 there are therefore no abilities, no
+MCP server, and neither of the two routes registered with them, the skill
+downloads and `/pattern-builder/v1/editor-scripts`: only an ability's answer
+hands out a link to the first, and a validator pointed at a 6.8 site with
+`--site` stops and says to point it at a WordPress install with `--wp` instead.
 
 ## Six behaviors of core's that are load-bearing
 
