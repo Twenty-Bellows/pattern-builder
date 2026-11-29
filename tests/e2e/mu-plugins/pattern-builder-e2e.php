@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Pattern Builder browser test helper
- * Description: Lets the browser tests ask the site its version, read a file of the active theme, list the posts of a type, read the debug log, and put the theme and the database back. Installed on the test sites only: by tests/e2e/wp-env/*.json and by bin/sqlite-site.sh.
+ * Description: Lets the browser tests ask the site its version, read or write a file of the active theme, list the posts of a type, read the debug log, and put the theme and the database back. Installed on the test sites only: by tests/e2e/wp-env/*.json and by bin/sqlite-site.sh.
  *
  * The theme the tests run against is a copy of the fixture theme in
  * tests/e2e/fixtures, made here, so a test that saves a theme pattern writes
@@ -422,6 +422,37 @@ add_action(
 						'exists'  => is_file( $file ),
 						'content' => is_file( $file ) ? file_get_contents( $file ) : null,
 					);
+				},
+			)
+		);
+
+		register_rest_route(
+			REST_NAMESPACE,
+			'/theme-file',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => $admin_only,
+				'args'                => array(
+					'path'    => array(
+						'type'     => 'string',
+						'required' => true,
+					),
+					'content' => array(
+						'type'     => 'string',
+						'required' => true,
+					),
+				),
+				'callback'            => static function ( \WP_REST_Request $request ) {
+					$path = ltrim( (string) $request['path'], '/' );
+					if ( 0 !== validate_file( $path ) || ! preg_match( '#^(patterns|parts|templates)/[^/]+\.(php|html)$#', $path ) ) {
+						return new \WP_Error( 'e2e_bad_path', 'A pattern, part or template of the theme, please.', array( 'status' => 400 ) );
+					}
+					$file = site_theme_dir() . '/' . $path;
+					wp_mkdir_p( dirname( $file ) );
+					file_put_contents( $file, (string) $request['content'] );
+					// WordPress remembers which pattern files a theme has.
+					wp_get_theme()->delete_pattern_cache();
+					return array( 'written' => true );
 				},
 			)
 		);

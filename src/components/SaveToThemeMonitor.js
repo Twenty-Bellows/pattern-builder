@@ -32,11 +32,13 @@ import {
 	canSaveToTheme,
 	customizedMessage,
 	isCustomizedTemplate,
+	isMenuSaveRequest,
 	isTemplateCreateRequest,
 	isTemplateSaveRequest,
 	refusalMessage,
 	savedToThemeMessage,
 	templateOfRequest,
+	templatesShowingMenu,
 	themeSaveOf,
 	witnessesOf,
 } from '../utils/saveToTheme';
@@ -399,6 +401,102 @@ async function withEvidence( options ) {
 }
 
 /**
+ * When each template's save was last sent, by `postType/id`.
+ *
+ * @type {Map<string, number>}
+ */
+const templateSaveSent = new Map();
+
+/**
+ * The menus saved since the templates showing them were last looked for, each with when
+ * its save was sent.
+ *
+ * @type {Map<number, number>}
+ */
+const menusJustSaved = new Map();
+
+let followingMenus = false;
+
+/**
+ * How far before a menu's save a template's can have been sent and still be of the same
+ * Save: the editor sends every save of one Save in one turn.
+ */
+const SAME_SAVE = 1000;
+
+/**
+ * Saves to the theme each template on screen that shows a menu just saved, when the
+ * Save that saved the menu did not save the template too.
+ *
+ * A menu built or changed from a Navigation block changes the menu and nothing of the
+ * template: the editor saves the menu alone, and the theme's file would go on without
+ * it. The template is sent as it is on screen, so its file takes the menu. One with edits
+ * of its own that were left out of the Save is left alone: saving it is still the
+ * person's to choose, and its next save writes the menu.
+ */
+function followMenus() {
+	if ( followingMenus ) {
+		return;
+	}
+	followingMenus = true;
+
+	const follow = async () => {
+		const core = select( coreStore );
+		if ( ( core.__experimentalGetEntitiesBeingSaved?.() ?? [] ).length ) {
+			setTimeout( follow, 100 );
+			return;
+		}
+
+		const menus = [ ...menusJustSaved ];
+		menusJustSaved.clear();
+		followingMenus = false;
+
+		const editor = select( 'core/editor' );
+		const postType = editor?.getCurrentPostType?.();
+		const root = TEMPLATE_POST_TYPES.includes( postType )
+			? { postType, id: editor.getCurrentPostId() }
+			: { postType: 'wp_template', id: editor?.getCurrentTemplateId?.() };
+		const blocks = select( 'core/block-editor' )?.getBlocks?.() ?? [];
+		const theme = core.getCurrentTheme?.()?.stylesheet ?? '';
+		let saved = false;
+
+		for ( const [ menu, sent ] of menus ) {
+			for ( const owner of templatesShowingMenu(
+				blocks,
+				menu,
+				root,
+				theme
+			) ) {
+				const key = `${ owner.postType }/${ owner.id }`;
+				if (
+					( templateSaveSent.get( key ) ?? 0 ) >= sent - SAME_SAVE ||
+					core.hasEditsForEntityRecord(
+						'postType',
+						owner.postType,
+						owner.id
+					)
+				) {
+					continue;
+				}
+
+				templateSaveSent.set( key, Date.now() );
+				await dispatch( coreStore ).saveEntityRecord(
+					'postType',
+					owner.postType,
+					{ id: owner.id, content: serialize( owner.blocks ) }
+				);
+				saved = true;
+			}
+		}
+
+		if ( saved ) {
+			announceSaves();
+		}
+	};
+
+	setTimeout( follow, 100 );
+}
+
+/**
  * Whether saving a template goes to the theme on this site, as the page or the toggle
  * last said.
  *
@@ -419,8 +517,36 @@ export function installSaveToThemeMonitor() {
 
 	apiFetch.use( ( options, next ) => {
 		// With the switch off this is WordPress's own editor, and nothing here takes part.
-		if ( ! isSwitchOn() || ! isTemplateSaveRequest( options ) ) {
+		if ( ! isSwitchOn() ) {
 			return next( options );
+		}
+
+		if ( isMenuSaveRequest( options ) ) {
+			const sent = Date.now();
+
+			return next( options ).then( ( body ) => {
+				if (
+					body?.id &&
+					canSaveToTheme( window.patternBuilderSettings )
+				) {
+					menusJustSaved.set( body.id, sent );
+					followMenus();
+				}
+
+				return body;
+			} );
+		}
+
+		if ( ! isTemplateSaveRequest( options ) ) {
+			return next( options );
+		}
+
+		const template = templateOfRequest( options );
+		if ( template ) {
+			templateSaveSent.set(
+				`${ template.postType }/${ template.id }`,
+				Date.now()
+			);
 		}
 
 		return menusSaved()

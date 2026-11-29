@@ -163,6 +163,22 @@ class Site {
 	}
 
 	/**
+	 * Writes a pattern, a template or a template part into the site's copy of
+	 * the theme, as someone editing the theme's files would. It lasts until
+	 * the next reset.
+	 *
+	 * @param {string} path    Path inside the theme, such as `patterns/hero.php`.
+	 * @param {string} content What the file holds.
+	 */
+	async writeThemeFile( path, content ) {
+		await this.requestUtils.rest( {
+			method: 'POST',
+			path: `${ HELPER }/theme-file`,
+			data: { path, content },
+		} );
+	}
+
+	/**
 	 * Lists every file of the active theme.
 	 *
 	 * @return {Promise<string[]>} Paths inside the theme, sorted.
