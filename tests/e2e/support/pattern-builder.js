@@ -27,12 +27,32 @@ class PatternBuilder {
 
 	/**
 	 * The Site Editor's Patterns list: the region holding its heading, its
-	 * filters and the grid of patterns.
+	 * filters and the patterns. WordPress 7.2 names the region after the
+	 * category and lays the patterns out as a grid; 6.8 does neither, so what
+	 * is found inside it by role may differ between the two.
 	 *
 	 * @return {import('@playwright/test').Locator} The region.
 	 */
 	get siteEditorPatterns() {
-		return this.page.getByRole( 'region', { name: 'All patterns' } );
+		return this.page.getByRole( 'region' ).filter( {
+			has: this.page.getByRole( 'heading', {
+				name: 'All patterns',
+				level: 2,
+			} ),
+		} );
+	}
+
+	/**
+	 * The Actions button of each pattern in the Site Editor's Patterns list:
+	 * one per pattern, on every WordPress.
+	 *
+	 * @return {import('@playwright/test').Locator} The buttons.
+	 */
+	get siteEditorPatternActions() {
+		return this.siteEditorPatterns.getByRole( 'button', {
+			name: 'Actions',
+			exact: true,
+		} );
 	}
 
 	/**
@@ -46,7 +66,8 @@ class PatternBuilder {
 	}
 
 	/**
-	 * A pattern's tile in the grid.
+	 * A pattern's tile in the grid, by its whole title: `Hero` is not also
+	 * `Hero with image`.
 	 *
 	 * @param {string} title The pattern's title.
 	 * @return {import('@playwright/test').Locator} The tile.
@@ -54,7 +75,51 @@ class PatternBuilder {
 	tile( title ) {
 		return this.page
 			.getByRole( 'main' )
-			.getByRole( 'button', { name: title } );
+			.getByRole( 'button' )
+			.filter( { has: this.page.getByText( title, { exact: true } ) } );
+	}
+
+	/**
+	 * The details sidebar of the browse screen: the selected pattern's name,
+	 * Edit, and the Pattern Source and Pattern Actions panels.
+	 *
+	 * @return {import('@playwright/test').Locator} The sidebar.
+	 */
+	get details() {
+		return this.page.locator( '.pattern-builder-browser__details' );
+	}
+
+	/**
+	 * Selects a pattern on the browse screen, which fills the details sidebar.
+	 *
+	 * @param {string} title The pattern's title.
+	 */
+	async select( title ) {
+		await this.tile( title ).click();
+		await this.details
+			.getByRole( 'heading', { name: title, exact: true } )
+			.waitFor();
+	}
+
+	/**
+	 * Presses one of the selected pattern's actions: Duplicate, Delete and so
+	 * on, in the Pattern Actions panel, which starts closed.
+	 *
+	 * @param {string} name The action's label.
+	 */
+	async action( name ) {
+		const action = this.details.getByRole( 'button', {
+			name,
+			exact: true,
+		} );
+
+		if ( ! ( await action.isVisible() ) ) {
+			await this.details
+				.getByRole( 'button', { name: 'Pattern Actions', exact: true } )
+				.click();
+		}
+
+		await action.click();
 	}
 
 	/**
@@ -65,9 +130,8 @@ class PatternBuilder {
 	 */
 	async editFromBrowser( title ) {
 		await this.visit();
-		await this.tile( title ).click();
-		await this.page
-			.getByRole( 'complementary' )
+		await this.select( title );
+		await this.details
 			.getByRole( 'button', { name: 'Edit', exact: true } )
 			.click();
 		await this.waitForEditor();
@@ -98,7 +162,7 @@ class PatternBuilder {
 	 */
 	async visitSiteEditorPatterns() {
 		await this.admin.visitAdminPage( 'site-editor.php', 'p=%2Fpattern' );
-		await this.siteEditorPatterns.getByRole( 'grid' ).waitFor();
+		await this.siteEditorPatternActions.first().waitFor();
 	}
 
 	/**
