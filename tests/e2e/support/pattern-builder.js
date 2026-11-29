@@ -2,6 +2,8 @@
  * The plugin's own screens, as a person reaches them.
  */
 
+const { expect } = require( '@wordpress/e2e-test-utils-playwright' );
+
 const PAGE = 'themes.php';
 const QUERY = 'page=pattern-builder';
 
@@ -217,6 +219,83 @@ class PatternBuilder {
 			.getByRole( 'region', { name: 'Editor top bar' } )
 			.waitFor();
 		await this.canvas.locator( '.is-root-container' ).waitFor();
+	}
+
+	/**
+	 * The editor's settings sidebar: the document's tab and the block's.
+	 *
+	 * @return {import('@playwright/test').Locator} The sidebar.
+	 */
+	get settings() {
+		return this.page.getByRole( 'region', { name: 'Editor settings' } );
+	}
+
+	/**
+	 * The panels of the settings sidebar: the button that opens each.
+	 *
+	 * @return {import('@playwright/test').Locator} The buttons.
+	 */
+	get settingsPanels() {
+		return this.settings.locator( '.components-panel__body-toggle' );
+	}
+
+	/**
+	 * Shows the pattern's own tab of the settings sidebar and opens one of
+	 * its panels, which may start closed.
+	 *
+	 * @param {string} title The panel's title, such as `Theme Pattern`.
+	 * @return {Promise<import('@playwright/test').Locator>} The panel.
+	 */
+	async openSettingsPanel( title ) {
+		await this.settings.getByRole( 'tab' ).first().click();
+
+		const toggle = this.settings.getByRole( 'button', {
+			name: title,
+			exact: true,
+		} );
+
+		// The plugin opens its own panel the first time it is met, so a click
+		// made as it does would close it again: ask until it stays open.
+		await expect( async () => {
+			if ( ( await toggle.getAttribute( 'aria-expanded' ) ) !== 'true' ) {
+				await toggle.click();
+			}
+
+			await expect( toggle ).toHaveAttribute( 'aria-expanded', 'true', {
+				timeout: 1000,
+			} );
+		} ).toPass();
+
+		return this.settings.locator( '.components-panel__body' ).filter( {
+			has: this.page.getByRole( 'button', { name: title, exact: true } ),
+		} );
+	}
+
+	/**
+	 * Selects a block in the canvas and shows its tab of the settings
+	 * sidebar.
+	 *
+	 * @param {string} name The block's accessible name, such as
+	 *                      `Block: Heading`.
+	 * @return {Promise<import('@playwright/test').Locator>} The block.
+	 */
+	async selectBlock( name ) {
+		const block = this.canvas.getByRole( 'document', { name } ).first();
+
+		await block.click();
+		await this.settings.getByRole( 'tab', { name: 'Block' } ).click();
+
+		return block;
+	}
+
+	/**
+	 * Presses Save in the editor without waiting for what comes of it.
+	 */
+	async pressSave() {
+		await this.page
+			.getByRole( 'region', { name: 'Editor top bar' } )
+			.getByRole( 'button', { name: 'Save', exact: true } )
+			.click();
 	}
 
 	/**

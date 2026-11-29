@@ -5,7 +5,9 @@ import {
 import { DropdownMenu, MenuGroup, MenuItem } from '@wordpress/components';
 import { moreVertical } from '@wordpress/icons';
 import { __, _x } from '@wordpress/i18n';
-import { useSelect } from '@wordpress/data';
+import { useDispatch, useSelect } from '@wordpress/data';
+import { useEffect } from '@wordpress/element';
+import { store as preferencesStore } from '@wordpress/preferences';
 import { store as coreStore } from '@wordpress/core-data';
 
 import { PatternSettingsPanel } from './PatternSettingsPanel';
@@ -181,6 +183,44 @@ function PatternCloud( { patternPost, postType } ) {
 }
 
 /**
+ * The name the editor knows the pattern's panel by: the plugin that registers it, then the
+ * panel's own.
+ */
+const SETTINGS_PANEL = 'pattern-builder-pattern-panel-additions/pattern-settings';
+
+/**
+ * Opens the pattern's panel the first time a person meets it. The editor starts a plugin's
+ * panel closed and remembers what is done with it after that, so it is opened once and
+ * then left to whoever uses it.
+ */
+function useSettingsPanelOpenedOnce() {
+	const { isOpened, wasOpened } = useSelect(
+		( select ) => ( {
+			isOpened: select( editorStore ).isEditorPanelOpened( SETTINGS_PANEL ),
+			wasOpened: !! select( preferencesStore ).get(
+				'pattern-builder',
+				'settingsPanelOpened'
+			),
+		} ),
+		[]
+	);
+	const { toggleEditorPanelOpened } = useDispatch( editorStore );
+	const { set } = useDispatch( preferencesStore );
+
+	useEffect( () => {
+		if ( wasOpened ) {
+			return;
+		}
+
+		set( 'pattern-builder', 'settingsPanelOpened', true );
+
+		if ( ! isOpened ) {
+			toggleEditorPanelOpened( SETTINGS_PANEL );
+		}
+	}, [ wasOpened, isOpened, set, toggleEditorPanelOpened ] );
+}
+
+/**
  * The pattern's one panel in the editor's settings sidebar: its settings, then one menu of
  * what can be done with it. On a connected site its cloud copy has a panel below.
  *
@@ -195,6 +235,7 @@ export const PatternBuilderPanel = ( { patternPost, record, postType } ) => {
 	const hasCustomPhp = !! patternPost?.hasCustomPhp;
 	usePatternCustomPhpSaveLock( hasCustomPhp );
 	useThemeWriteSaveLock( postType === THEME_PATTERN );
+	useSettingsPanelOpenedOnce();
 
 	if ( ! patternPost || ! record ) {
 		return null;

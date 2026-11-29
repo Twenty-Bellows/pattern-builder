@@ -1,0 +1,403 @@
+const { test, expect } = require( '../support' );
+
+const SYNCED = 'simple-theme/theme-synced-pattern';
+const SYNCED_FILE = 'patterns/theme_synced_pattern.php';
+const UNSYNCED = 'simple-theme/theme-unsynced-pattern';
+const UNSYNCED_FILE = 'patterns/theme_unsynced_pattern.php';
+
+/**
+ * The titles of the panels this plugin used to add to a pattern's editor.
+ */
+const OLD_PANELS = [
+	'Pattern Metadata',
+	'Pattern Synced Status',
+	'Pattern Source',
+	'Pattern Associations',
+	'Pattern Bindings',
+	'Pattern Actions',
+];
+
+test.describe( 'A theme pattern’s settings', () => {
+	test( 'are in one panel, and save into the pattern file’s header', async ( {
+		page,
+		patternBuilder,
+		browserErrors,
+		site,
+	} ) => {
+		await patternBuilder.edit( SYNCED );
+
+		const panel = await patternBuilder.openSettingsPanel( 'Theme Pattern' );
+
+		// One panel, where there were six.
+		await expect( patternBuilder.settingsPanels ).toHaveText( [
+			'Theme Pattern',
+		] );
+		for ( const title of OLD_PANELS ) {
+			await expect(
+				patternBuilder.settings.getByRole( 'button', {
+					name: title,
+					exact: true,
+				} )
+			).toHaveCount( 0 );
+		}
+
+		// The main settings, in order, with the rest folded away.
+		await expect(
+			panel.locator(
+				'.components-base-control__label, .components-toggle-control__label, .components-form-token-field__label'
+			)
+		).toHaveText( [
+			'Name',
+			'Description',
+			'Categories',
+			'Synced',
+			'Show in inserter',
+			'Starter pattern for',
+		] );
+		await expect( panel.getByLabel( 'Name', { exact: true } ) ).toHaveValue(
+			'Theme Synced Pattern'
+		);
+		await expect( panel.getByLabel( 'Keywords' ) ).toHaveCount( 0 );
+
+		await panel
+			.getByLabel( 'Description' )
+			.fill( 'Described in a browser test.' );
+		await panel.getByLabel( 'Show in inserter' ).uncheck();
+
+		const starter = panel.getByLabel( 'Starter pattern for' );
+		await expect( starter ).toHaveAttribute( 'placeholder', 'Nothing' );
+		await starter.fill( 'Page' );
+		await starter.press( 'Enter' );
+		await starter.blur();
+
+		await panel.getByRole( 'button', { name: 'Advanced' } ).click();
+		for ( const label of [
+			'Keywords',
+			'Viewport Width',
+			'Block Types',
+			'Template Types',
+			'Slug',
+		] ) {
+			await expect( panel.getByLabel( label ) ).toBeVisible();
+		}
+		await panel.getByLabel( 'Keywords' ).fill( 'browser' );
+		await panel.getByLabel( 'Keywords' ).press( 'Enter' );
+		await panel.getByLabel( 'Viewport Width' ).fill( '1200' );
+
+		await patternBuilder.save();
+
+		await expect
+			.poll( () => site.themeFile( SYNCED_FILE ) )
+			.toContain( ' * Description: Described in a browser test.' );
+		const file = await site.themeFile( SYNCED_FILE );
+		expect( file ).toContain( ' * Title: Theme Synced Pattern' );
+		expect( file ).toContain( ' * Inserter: no' );
+		expect( file ).toContain( ' * Post Types: page' );
+		expect( file ).toContain( ' * Keywords: browser' );
+		expect( file ).toContain( ' * Viewport Width: 1200' );
+		expect( file ).toContain( ' * Categories: text' );
+		expect( file ).toContain( ' * Synced: yes' );
+
+		// The file is what the editor reads back.
+		await page.reload();
+		await patternBuilder.waitForEditor();
+		const reloaded =
+			await patternBuilder.openSettingsPanel( 'Theme Pattern' );
+		await expect( reloaded.getByLabel( 'Description' ) ).toHaveValue(
+			'Described in a browser test.'
+		);
+		await expect(
+			reloaded.getByLabel( 'Show in inserter' )
+		).not.toBeChecked();
+		await expect( reloaded.getByLabel( 'Synced' ) ).toBeChecked();
+		await expect(
+			reloaded.locator( '.components-form-token-field__token-text' )
+		).toContainText( [ 'Text', 'Page' ] );
+		await reloaded.getByRole( 'button', { name: 'Advanced' } ).click();
+		await expect( reloaded.getByLabel( 'Viewport Width' ) ).toHaveValue(
+			'1200'
+		);
+
+		expect( await site.debugLog() ).toBe( '' );
+		expect( browserErrors ).toEqual( [] );
+	} );
+
+	test( 'come with one menu of what can be done with the pattern', async ( {
+		page,
+		patternBuilder,
+		requestUtils,
+		site,
+	} ) => {
+		await requestUtils.createPage( {
+			title: 'Uses the pattern',
+			status: 'publish',
+			content: `<!-- wp:pattern {"slug":"${ SYNCED }"} /-->`,
+		} );
+		await patternBuilder.edit( SYNCED );
+
+		const panel = await patternBuilder.openSettingsPanel( 'Theme Pattern' );
+		await panel.getByRole( 'button', { name: 'Actions' } ).click();
+
+		const menu = page.getByRole( 'menu', { name: 'Actions' } );
+		await expect( menu.getByRole( 'menuitem' ) ).toHaveText( [
+			'Duplicate',
+			'Export JSON',
+			'Export markup',
+			'Convert to User Pattern',
+			'Delete',
+		] );
+
+		// A pattern in use is still asked about before it is deleted.
+		await menu.getByRole( 'menuitem', { name: 'Delete' } ).click();
+		const dialog = page.getByRole( 'dialog', {
+			name: 'Delete this pattern?',
+		} );
+		await expect( dialog ).toContainText( 'Uses the pattern' );
+		await dialog.getByRole( 'button', { name: 'Cancel' } ).click();
+		await expect( dialog ).toBeHidden();
+		expect( await site.themeFiles() ).toContain( SYNCED_FILE );
+	} );
+} );
+
+test.describe( 'A block in a theme pattern', () => {
+	test( 'allows overrides under a name suggested for it, and instances can change that block only', async ( {
+		admin,
+		editor,
+		page,
+		pageUtils,
+		patternBuilder,
+		requestUtils,
+		browserErrors,
+		site,
+	} ) => {
+		await patternBuilder.edit( SYNCED );
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Words that stay as they are.' },
+		} );
+
+		await patternBuilder.selectBlock( 'Block: Heading' );
+
+		const settings = patternBuilder.settings;
+		const allow = settings.getByLabel( 'Allow overrides' );
+		await expect( allow ).not.toBeChecked();
+		await expect( settings.getByLabel( 'Name', { exact: true } ) ).toHaveCount(
+			0
+		);
+
+		// One panel, titled with the block: WordPress's own two controls for
+		// the same job are not shown beside it.
+		await expect(
+			settings.getByRole( 'button', { name: 'Heading', exact: true } )
+		).toBeVisible();
+
+		await allow.check();
+
+		const name = settings.getByLabel( 'Name', { exact: true } );
+		await expect( name ).toHaveValue( 'This is a Theme SYNCED Pattern' );
+		await expect(
+			settings.getByRole( 'button', {
+				name: 'content: Pattern Overrides',
+			} )
+		).toBeVisible();
+		await expect(
+			settings.getByText( 'Attributes', { exact: true } ).filter( {
+				visible: true,
+			} )
+		).toHaveCount( 1 );
+
+		// The name cannot be left empty while overrides are on.
+		await name.fill( '' );
+		await expect(
+			settings.getByText( 'A block that allows overrides needs a name.' )
+		).toBeVisible();
+		await name.fill( 'Title' );
+
+		await patternBuilder.save();
+
+		await expect
+			.poll( () => site.themeFile( SYNCED_FILE ) )
+			.toContain( '"name":"Title"' );
+		expect( await site.themeFile( SYNCED_FILE ) ).toContain(
+			'"bindings":{"__default":{"source":"core/pattern-overrides"}}'
+		);
+
+		// A page that places the pattern can change the heading and nothing else.
+		const created = await requestUtils.createPage( {
+			title: 'Fills the title',
+			status: 'publish',
+			content: `<!-- wp:pattern {"slug":"${ SYNCED }"} /-->`,
+		} );
+		await admin.editPost( created.id );
+
+		const heading = editor.canvas.getByRole( 'document', {
+			name: 'Block: Heading',
+		} );
+		const paragraph = editor.canvas
+			.locator( '[data-type="core/paragraph"]' )
+			.filter( { hasText: 'Words that stay as they are.' } );
+
+		await expect( heading ).toHaveAttribute( 'contenteditable', 'true' );
+		await expect( heading ).not.toHaveClass( /is-editing-disabled/ );
+		await expect( paragraph ).toHaveClass( /is-editing-disabled/ );
+		await expect( paragraph ).toHaveAttribute( 'inert', 'true' );
+
+		// The first click selects the instance; the second goes into it.
+		await editor.canvas.locator( '[data-type="core/pattern"]' ).click();
+		await heading.click();
+		await pageUtils.pressKeys( 'primary+a' );
+		await page.keyboard.type( 'The page’s own title' );
+		await page
+			.getByRole( 'region', { name: 'Editor top bar' } )
+			.getByRole( 'button', { name: 'Save', exact: true } )
+			.click();
+		await expect
+			.poll( async () => {
+				const saved = await requestUtils.rest( {
+					path: `/wp/v2/pages/${ created.id }`,
+					params: { context: 'edit' },
+				} );
+
+				return saved.content.raw;
+			} )
+			.toContain( '"Title":{"content":"The page’s own title"}' );
+
+		// Renaming the block now would strand what the page holds, so Save asks.
+		await patternBuilder.edit( SYNCED );
+		await patternBuilder.selectBlock( 'Block: Heading' );
+		await settings.getByLabel( 'Name', { exact: true } ).fill( 'Headline' );
+		await patternBuilder.pressSave();
+
+		const dialog = page.getByRole( 'dialog', {
+			name: 'Save this pattern?',
+		} );
+		await expect( dialog ).toContainText( 'Title' );
+		await expect( dialog.getByRole( 'listitem' ) ).toHaveText( [
+			/Fills the title \(page\)/,
+		] );
+
+		// Cancel saves nothing, and is not reported as a failure.
+		await dialog.getByRole( 'button', { name: 'Cancel' } ).click();
+		await expect( dialog ).toBeHidden();
+		await expect( page.getByText( /Updating failed/ ) ).toHaveCount( 0 );
+		expect( await site.themeFile( SYNCED_FILE ) ).toContain(
+			'"name":"Title"'
+		);
+
+		await patternBuilder.pressSave();
+		await dialog.getByRole( 'button', { name: 'Save' } ).click();
+		await expect
+			.poll( () => site.themeFile( SYNCED_FILE ) )
+			.toContain( '"name":"Headline"' );
+
+		expect( await site.debugLog() ).toBe( '' );
+		expect( browserErrors ).toEqual( [] );
+	} );
+
+	test( 'connects an attribute to a custom field of a post type', async ( {
+		page,
+		patternBuilder,
+		browserErrors,
+		site,
+	} ) => {
+		await patternBuilder.edit( UNSYNCED );
+		await patternBuilder.selectBlock( 'Block: Heading' );
+
+		const settings = patternBuilder.settings;
+
+		// Overrides belong to a synced pattern; this one is not.
+		await expect( settings.getByLabel( 'Allow overrides' ) ).toHaveCount( 0 );
+
+		await settings
+			.getByRole( 'button', { name: 'content: Not connected' } )
+			.click();
+		await page.getByLabel( 'Post type' ).selectOption( { label: 'Post' } );
+		await page.getByRole( 'menuitemradio', { name: 'Subtitle' } ).click();
+
+		await expect(
+			settings.getByRole( 'button', { name: 'content: Subtitle' } )
+		).toBeVisible();
+
+		await patternBuilder.save();
+
+		await expect
+			.poll( () => site.themeFile( UNSYNCED_FILE ) )
+			.toContain(
+				'"bindings":{"content":{"source":"core/post-meta","args":{"key":"pattern_builder_e2e_subtitle"}}}'
+			);
+
+		expect( await site.debugLog() ).toBe( '' );
+		expect( browserErrors ).toEqual( [] );
+	} );
+} );
+
+test.describe( 'A site pattern’s settings', () => {
+	test( 'are the same panel, with what a post can hold', async ( {
+		patternBuilder,
+		requestUtils,
+		browserErrors,
+	} ) => {
+		const block = await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/blocks',
+			data: {
+				title: 'Site pattern',
+				status: 'publish',
+				content:
+					'<!-- wp:heading -->\n<h2 class="wp-block-heading">A site pattern</h2>\n<!-- /wp:heading -->',
+			},
+		} );
+		await patternBuilder.edit( block.id, { user: true } );
+
+		const panel = await patternBuilder.openSettingsPanel( 'Pattern' );
+
+		for ( const title of OLD_PANELS ) {
+			await expect(
+				patternBuilder.settings.getByRole( 'button', {
+					name: title,
+					exact: true,
+				} )
+			).toHaveCount( 0 );
+		}
+		await expect( panel.getByLabel( 'Name', { exact: true } ) ).toHaveValue(
+			'Site pattern'
+		);
+		await expect( panel.getByLabel( 'Synced' ) ).toBeChecked();
+		await expect( panel.getByLabel( 'Show in inserter' ) ).toHaveCount( 0 );
+		await expect( panel.getByLabel( 'Starter pattern for' ) ).toHaveCount(
+			0
+		);
+
+		await panel
+			.getByLabel( 'Description' )
+			.fill( 'Described in a browser test.' );
+		await patternBuilder.save();
+
+		await expect
+			.poll( async () => {
+				const saved = await requestUtils.rest( {
+					path: `/wp/v2/blocks/${ block.id }`,
+					params: { context: 'edit' },
+				} );
+
+				return saved.excerpt.raw;
+			} )
+			.toBe( 'Described in a browser test.' );
+
+		// A block gets the plugin's one panel, and not WordPress's control too.
+		await patternBuilder.selectBlock( 'Block: Heading' );
+		await expect(
+			patternBuilder.settings.getByLabel( 'Allow overrides' )
+		).toBeVisible();
+		await patternBuilder.settings
+			.getByRole( 'button', { name: 'Advanced', exact: true } )
+			.click();
+		await expect(
+			patternBuilder.settings.getByRole( 'button', {
+				name: 'Enable overrides',
+			} )
+		).toBeHidden();
+
+		expect( browserErrors ).toEqual( [] );
+	} );
+} );

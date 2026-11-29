@@ -10,9 +10,10 @@
 	margin-top: 8px;
 }
 
-// While a pattern is being edited the plugin's panel on a block is where its overrides
-// and connections are set, so the two controls of WordPress's that do part of the same
-// job step aside. Neither has a filter to leave it out by.
+// While a pattern is being edited the plugin's panel on a block is where
+// its overrides and connections are set, so the two controls of WordPress's
+// that do part of the same job step aside. Neither has a filter to leave it
+// out by.
 body.pattern-builder-is-editing-pattern {
 
 	.block-editor-bindings__panel,

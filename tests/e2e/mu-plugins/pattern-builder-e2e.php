@@ -194,6 +194,30 @@ function reset_site() {
 	return true;
 }
 
+/**
+ * A custom field of posts for the tests to connect a block's attribute to. A stock site
+ * registers none that the editor offers.
+ */
+add_action(
+	'init',
+	static function () {
+		if ( ! is_test_site() ) {
+			return;
+		}
+
+		register_post_meta(
+			'post',
+			'pattern_builder_e2e_subtitle',
+			array(
+				'label'        => 'Subtitle',
+				'type'         => 'string',
+				'single'       => true,
+				'show_in_rest' => true,
+			)
+		);
+	}
+);
+
 add_action(
 	'rest_api_init',
 	static function () {

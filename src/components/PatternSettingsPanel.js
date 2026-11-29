@@ -59,7 +59,7 @@ function useStarterPostTypes() {
 /**
  * The settings folded away under the main ones.
  *
- * @param {Object}      props          Component props.
+ * @param {Object}  props          Component props.
  * @param {Element} props.children The settings.
  */
 function Advanced( { children } ) {
