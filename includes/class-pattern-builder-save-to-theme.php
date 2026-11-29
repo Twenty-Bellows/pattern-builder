@@ -95,7 +95,33 @@ class Pattern_Builder_Save_To_Theme {
 	 * The most witnesses one save is read for, and the most markup they may hold together.
 	 */
 	const MOST_WITNESSES     = 400;
-	const MOST_WITNESS_BYTES = 8388608;
+	const MOST_WITNESS_BYTES = 1048576;
+
+	/**
+	 * The request parameter that carries the mark of the file as the editor read it, which
+	 * the editor was given in `EDITOR_FIELD`. A save over a file that is no longer that
+	 * file is refused, unless `OVERWRITE` says the person has been told and chose to.
+	 */
+	const FILE_READ = 'pattern_builder_file';
+	const OVERWRITE = 'pattern_builder_overwrite';
+
+	/**
+	 * The request parameter the editor's script sets on a save nobody pressed Save for:
+	 * the one it sends after a menu was saved by itself, so that the template showing the
+	 * menu carries it. Such a save may change the file's Navigation blocks and nothing else.
+	 */
+	const FOLLOWS_MENU = 'pattern_builder_follows_menu';
+
+	/**
+	 * The request parameter that names the menu WordPress gave the editor for Navigation
+	 * blocks that name none, which it makes on the spot for a site that has none.
+	 */
+	const FALLBACK_MENU = 'pattern_builder_fallback';
+
+	/**
+	 * The code of the refusal for a file that changed under the editor.
+	 */
+	const FILE_CHANGED = 'pattern_builder_theme_file_changed';
 
 	/**
 	 * What the name of a pattern made of a template's media begins with, after the theme's
@@ -151,6 +177,34 @@ class Pattern_Builder_Save_To_Theme {
 	private static $changed_menus = array();
 
 	/**
+	 * The menu the editor said WordPress gave it for blocks that name none, or 0.
+	 *
+	 * @var int
+	 */
+	private static $fallback_menu = 0;
+
+	/**
+	 * The mark of the file as the editor read it, or null when it did not say.
+	 *
+	 * @var string|null
+	 */
+	private static $file_read = null;
+
+	/**
+	 * Whether the person chose to write over a file that changed under the editor.
+	 *
+	 * @var bool
+	 */
+	private static $overwrite = false;
+
+	/**
+	 * Whether the save being answered is one the editor's script sent after a menu.
+	 *
+	 * @var bool
+	 */
+	private static $follows_menu = false;
+
+	/**
 	 * Hooks the interception and the switch's route.
 	 */
 	public function __construct() {
@@ -185,6 +239,7 @@ class Pattern_Builder_Save_To_Theme {
 						return array(
 							'references' => self::every_reference( array( self::file_content( $record ), (string) $record['content'] ) ),
 							'read'       => time(),
+							'file'       => self::file_mark( self::file_content( $record ) ),
 						);
 					},
 					'schema'       => array(
@@ -240,6 +295,10 @@ class Pattern_Builder_Save_To_Theme {
 
 		$menus               = $request[ self::CHANGED_MENUS ];
 		self::$changed_menus = is_array( $menus ) ? array_slice( array_map( 'intval', array_filter( $menus, 'is_numeric' ) ), 0, self::MOST_WITNESSES ) : array();
+		self::$fallback_menu = is_numeric( $request[ self::FALLBACK_MENU ] ) ? (int) $request[ self::FALLBACK_MENU ] : 0;
+		self::$file_read     = is_string( $request[ self::FILE_READ ] ) ? $request[ self::FILE_READ ] : null;
+		self::$overwrite     = true === rest_sanitize_boolean( $request[ self::OVERWRITE ] );
+		self::$follows_menu  = true === rest_sanitize_boolean( $request[ self::FOLLOWS_MENU ] );
 
 		$sent = $request[ self::WITNESSES ];
 		if ( ! is_array( $sent ) ) {
@@ -262,6 +321,16 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
+	 * What stands for a file's content, to tell whether it is still the file someone read.
+	 *
+	 * @param string $content The file's content; empty when there is no file.
+	 * @return string Empty for no file.
+	 */
+	private static function file_mark( $content ) {
+		return '' === (string) $content ? '' : md5( (string) $content );
+	}
+
+	/**
 	 * Forgets what the editor sent, once the save it came with is answered: it speaks for
 	 * that save and no other.
 	 *
@@ -272,6 +341,10 @@ class Pattern_Builder_Save_To_Theme {
 		self::$by_witness    = false;
 		self::$read_at       = 0;
 		self::$changed_menus = array();
+		self::$fallback_menu = 0;
+		self::$file_read     = null;
+		self::$overwrite     = false;
+		self::$follows_menu  = false;
 	}
 
 	/**
@@ -648,6 +721,11 @@ class Pattern_Builder_Save_To_Theme {
 			return self::site_data_refusal( $problems );
 		}
 
+		$stale = self::refusal_of_a_stale_save( $blocks, $changed ? null : $prepared['content'], (string) $file, null === $record ? '' : (string) $record['content'], $type, $slug );
+		if ( is_wp_error( $stale ) ) {
+			return $stale;
+		}
+
 		$notes   = array_merge( $notes, self::block_notes( $blocks ) );
 		$title   = isset( $meta['title'] ) ? $meta['title'] : ( null !== $record && '' !== (string) $record['title'] ? $record['title'] : $slug );
 		$folders = get_block_theme_folders( get_stylesheet() );
@@ -709,6 +787,114 @@ class Pattern_Builder_Save_To_Theme {
 			'path'     => $written['template']['path'],
 			'notes'    => $notes,
 			'template' => $written['template'],
+		);
+	}
+
+	/**
+	 * Refuses a save that would write over work its sender never saw.
+	 *
+	 * Two kinds. A save the editor's script sent by itself, after a menu, may change the
+	 * file's Navigation blocks and nothing else: whatever else differs is either someone
+	 * else's newer save or blocks that are not this template's at all, and neither is the
+	 * script's to write. And a save that says which file its editor read is refused when
+	 * the file is no longer that one, unless what it would write is what is there already
+	 * or the person, told so, chose to write over it.
+	 *
+	 * A request that says nothing of the file it read is not checked: that is every client
+	 * but the editor, which writes what it means to.
+	 *
+	 * @param array[]     $blocks   The blocks about to be written, references restored.
+	 * @param string|null $markup   The markup when it is what was sent; null when the
+	 *                              blocks have to be written out to know.
+	 * @param string      $file     The file as it is now; empty when there is none.
+	 * @param string      $stored   The template as the site holds it.
+	 * @param string      $type     "template" or "template-part".
+	 * @param string      $slug     Template slug.
+	 * @return WP_Error|null
+	 */
+	private static function refusal_of_a_stale_save( $blocks, $markup, $file, $stored, $type, $slug ) {
+		$folders = get_block_theme_folders( get_stylesheet() );
+		$path    = $folders[ Pattern_Builder_Template_Store::post_type( $type ) ] . '/' . $slug . '.html';
+		$moves   = false;
+		foreach ( self::every_block( $blocks ) as $block ) {
+			$moves = $moves || ! empty( $block['pbMedia'] );
+		}
+
+		if ( self::$follows_menu ) {
+			$now  = parse_blocks( '' === $file ? $stored : $file );
+			$same = false;
+			foreach ( $moves ? array() : array( true, false ) as $by_witness ) {
+				self::$by_witness = $by_witness;
+				$same             = $same || self::shape_without_menus( $blocks ) === self::shape_without_menus( $now );
+			}
+			self::$by_witness = false;
+
+			return $same ? null : new WP_Error(
+				self::FILE_CHANGED,
+				sprintf(
+					/* translators: %s: the theme file's path. */
+					__( 'The menu was saved, but %s was not updated with it: the file is no longer what this editor shows, so writing it would undo a change made elsewhere. Reload the editor, and save the template from there to write the menu into it.', 'pattern-builder' ),
+					$path
+				),
+				array( 'status' => 409 )
+			);
+		}
+
+		if ( null === self::$file_read || self::$overwrite || self::file_mark( $file ) === self::$file_read ) {
+			return null;
+		}
+
+		if ( ! $moves ) {
+			if ( null === $markup ) {
+				$unmarked = false;
+				$markup   = serialize_blocks( self::without_pattern_marks( $blocks, $unmarked ) );
+			}
+			if ( trim( $markup ) === trim( $file ) ) {
+				return null;
+			}
+		}
+
+		return new WP_Error(
+			self::FILE_CHANGED,
+			sprintf(
+				/* translators: %s: the theme file's path. */
+				__( 'Nothing was saved, because %s changed after this editor read it: someone else saved it, or the file was edited. Saving now would write over that change. Reload the editor to see the file as it is, or choose Save anyway to keep what is here instead.', 'pattern-builder' ),
+				$path
+			),
+			array( 'status' => 409 )
+		);
+	}
+
+	/**
+	 * What some blocks are apart from their menus: each block's signature, every reference
+	 * followed, every Navigation block read as an empty one.
+	 *
+	 * @param array[] $blocks Parsed blocks.
+	 * @return string[]
+	 */
+	private static function shape_without_menus( $blocks ) {
+		$bare = static function ( $block ) use ( &$bare ) {
+			if ( 'core/navigation' === $block['blockName'] ) {
+				return array(
+					'blockName'    => 'core/navigation',
+					'attrs'        => array(),
+					'innerBlocks'  => array(),
+					'innerHTML'    => '',
+					'innerContent' => array(),
+				);
+			}
+
+			$block['innerBlocks'] = array_map( $bare, isset( $block['innerBlocks'] ) ? (array) $block['innerBlocks'] : array() );
+			unset( $block['pbNotes'] );
+
+			return $block;
+		};
+
+		return array_map(
+			static function ( $block ) use ( $bare ) {
+				return self::signature( $bare( $block ) );
+			},
+			self::expanded( $blocks )
 		);
 	}
 
@@ -1700,9 +1886,7 @@ class Pattern_Builder_Save_To_Theme {
 		$inner = isset( $block['innerBlocks'] ) ? (array) $block['innerBlocks'] : array();
 		$html  = array();
 
-		// A Spacer's HTML is its size and nothing else, which its attributes already say.
-		$chunks = 'core/spacer' === $name ? array() : array_values( array_filter( (array) $block['innerContent'], 'is_string' ) );
-		foreach ( $chunks as $chunk ) {
+		foreach ( array_values( array_filter( (array) $block['innerContent'], 'is_string' ) ) as $chunk ) {
 			$html = array_merge( $html, self::html_tokens( $chunk, $name ) );
 		}
 
@@ -1752,7 +1936,7 @@ class Pattern_Builder_Save_To_Theme {
 			}
 		}
 		if ( 'core/spacer' === $name ) {
-			$attrs = self::canonical_spacer( $attrs );
+			$attrs = self::canonical_spacer( $attrs, $type && isset( $type->attributes['height']['default'] ) ? $type->attributes['height']['default'] : null );
 		}
 		if ( 'core/navigation' === $name ) {
 			unset( $attrs['ref'] );
@@ -1805,10 +1989,11 @@ class Pattern_Builder_Save_To_Theme {
 	 * resolved to its value on the way. Neither writing can be told from the other once that
 	 * has happened, so both are read as the size they come to.
 	 *
-	 * @param array $attrs The block's attributes.
+	 * @param array       $attrs   The block's attributes.
+	 * @param string|null $default The height its block type declares.
 	 * @return array
 	 */
-	private static function canonical_spacer( $attrs ) {
+	private static function canonical_spacer( $attrs, $default = null ) {
 		$layout = isset( $attrs['style']['layout'] ) && is_array( $attrs['style']['layout'] ) ? $attrs['style']['layout'] : array();
 		$size   = null;
 
@@ -1826,6 +2011,10 @@ class Pattern_Builder_Save_To_Theme {
 					$size = $attrs[ $side ];
 					unset( $attrs[ $side ] );
 				}
+			}
+			// With no size said, a Spacer is as tall as its block type says.
+			if ( null === $size ) {
+				$size = $default;
 			}
 		}
 
@@ -1879,7 +2068,8 @@ class Pattern_Builder_Save_To_Theme {
 			return is_array( $value ) ? array_map( 'sanitize_text_field', $value ) : sanitize_text_field( (string) $value );
 		};
 
-		$names = array();
+		$names    = array();
+		$own_name = null;
 		if ( ! empty( $pattern['title'] ) ) {
 			$names[] = $clean( $pattern['title'] );
 		}
@@ -1893,14 +2083,28 @@ class Pattern_Builder_Save_To_Theme {
 					}
 				)
 			);
-			if ( 1 === count( $own ) && isset( $own[0]['attrs']['metadata']['name'] ) ) {
-				$names[] = $own[0]['attrs']['metadata']['name'];
+			if ( 1 === count( $own ) && isset( $own[0]['attrs']['metadata']['name'] ) && is_string( $own[0]['attrs']['metadata']['name'] ) ) {
+				$own_name = $own[0]['attrs']['metadata']['name'];
+				$names[]  = $own_name;
 			}
 		}
 
-		// A slot's name is what its content is filed under, and is never a copy.
-		if ( isset( $metadata['name'] ) && empty( $metadata['bindings'] ) && in_array( $metadata['name'], $names, true ) ) {
-			unset( $metadata['name'] );
+		// A slot's name is what its content is filed under, and is never a copy. A block
+		// bound to any other source is named like any block.
+		$is_slot = false;
+		foreach ( isset( $metadata['bindings'] ) && is_array( $metadata['bindings'] ) ? $metadata['bindings'] : array() as $binding ) {
+			$is_slot = $is_slot || ( is_array( $binding ) && isset( $binding['source'] ) && 'core/pattern-overrides' === $binding['source'] );
+		}
+
+		if ( isset( $metadata['name'] ) && ! $is_slot && in_array( $metadata['name'], $names, true ) ) {
+			if ( null === $own_name ) {
+				unset( $metadata['name'] );
+			} else {
+				// The pattern's own block has a name, which one WordPress keeps and another
+				// writes the title over. Either is that name; no name at all is someone
+				// having cleared it.
+				$metadata['name'] = array( 'the pattern’s own' );
+			}
 		}
 		foreach ( array( 'description', 'categories' ) as $key ) {
 			if ( isset( $metadata[ $key ], $pattern[ $key ] ) && $pattern[ $key ] && $clean( $pattern[ $key ] ) === $metadata[ $key ] ) {
@@ -2003,8 +2207,16 @@ class Pattern_Builder_Save_To_Theme {
 					foreach ( $rules as $rule ) {
 						$sorted[ strtolower( (string) strtok( $rule, ':' ) ) ][] = $rule;
 					}
+					// A Spacer's size is in its attributes, where it is read however the editor
+					// wrote it; the rest of its HTML is compared like any block's.
+					if ( 'core/spacer' === $block ) {
+						unset( $sorted['height'], $sorted['width'] );
+					}
 					ksort( $sorted );
 					$value = implode( ';', $sorted ? array_merge( ...array_values( $sorted ) ) : array() );
+					if ( '' === $value ) {
+						continue;
+					}
 				} elseif ( true === $value ) {
 					// An attribute with no value and the same attribute empty are one thing.
 					$value = '';
@@ -2363,7 +2575,9 @@ class Pattern_Builder_Save_To_Theme {
 	 * changed it in the session that is saving. The menu WordPress makes for a site that
 	 * has none, a list of its pages, is nobody's work whenever it was made.
 	 *
-	 * A menu the editor says it saved in this session was changed, whatever the times say.
+	 * A menu the editor says it saved in this session was changed, whatever the times say,
+	 * and the menu it says WordPress handed it for blocks that name none is not, whenever
+	 * WordPress made it.
 	 * When the editor did not say when it read the template, nothing is known, and the
 	 * answer is no.
 	 *
@@ -2383,7 +2597,13 @@ class Pattern_Builder_Save_To_Theme {
 
 		// Times are whole seconds, and nobody changes a menu in the second the editor
 		// read the template in; a menu made just before it opened is in that second.
-		return self::$read_at > 0 && ! in_array( (int) $id, self::$changed_menus, true ) && false !== $modified && $modified <= self::$read_at;
+		if ( self::$read_at <= 0 || in_array( (int) $id, self::$changed_menus, true ) ) {
+			return false;
+		}
+
+		// The menu WordPress made for the editor, of a classic menu or of the site's pages,
+		// is made after the template was read and is still nobody's work.
+		return (int) $id === self::$fallback_menu || ( false !== $modified && $modified <= self::$read_at );
 	}
 
 	/**

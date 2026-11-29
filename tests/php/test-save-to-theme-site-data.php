@@ -955,4 +955,372 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 		$this->assertStringContainsString( '<a href="/about/">', $result['content'] );
 		$this->assertSame( array(), $result['notes'] );
 	}
+
+	// Files that are already in the theme.
+
+	/**
+	 * An upload under a name of its own choosing, in a folder of the media library.
+	 *
+	 * @param string $name   The file's name.
+	 * @param string $source A file of the WordPress test data.
+	 * @param string $subdir The folder under uploads, with a leading slash; the current one when empty.
+	 * @return int The attachment.
+	 */
+	private function upload_named( $name, $source, $subdir = '' ) {
+		$temp = get_temp_dir() . $name;
+		copy( DIR_TESTDATA . '/images/' . $source, $temp );
+		$into = static function ( $dir ) use ( $subdir ) {
+			$dir['subdir'] = $subdir;
+			$dir['path']   = $dir['basedir'] . $subdir;
+			$dir['url']    = $dir['baseurl'] . $subdir;
+
+			return $dir;
+		};
+
+		if ( '' !== $subdir ) {
+			add_filter( 'upload_dir', $into );
+		}
+		$id = self::factory()->attachment->create_upload_object( $temp );
+		remove_filter( 'upload_dir', $into );
+
+		return $id;
+	}
+
+	/**
+	 * The theme ships a picture, and someone uploads another under the same name.
+	 */
+	public function test_an_upload_named_like_a_file_of_the_theme_s_does_not_replace_it() {
+		mkdir( $this->theme_dir . '/assets/images', 0777, true );
+		copy( DIR_TESTDATA . '/images/test-image.png', $this->theme_dir . '/assets/images/shared-name.jpg' );
+		$own = md5_file( $this->theme_dir . '/assets/images/shared-name.jpg' );
+
+		$response = $this->save( $this->image( $this->upload_named( 'shared-name.jpg', 'canola.jpg' ) ) );
+
+		clearstatcache();
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( $own, md5_file( $this->theme_dir . '/assets/images/shared-name.jpg' ) );
+		$this->assertSame( md5_file( DIR_TESTDATA . '/images/canola.jpg' ), md5_file( $this->theme_dir . '/assets/images/shared-name-2.jpg' ) );
+		$this->assertStringContainsString( "get_theme_file_uri( 'assets/images/shared-name-2.jpg' )", $this->file( 'patterns/template-media-header-image.php' ) );
+	}
+
+	/**
+	 * Two pictures with one name, from two months of the media library, in two parts.
+	 */
+	public function test_two_uploads_of_one_name_each_keep_their_own_file() {
+		$first  = $this->upload_named( 'same-name.jpg', 'canola.jpg', '/2001/01' );
+		$second = $this->upload_named( 'same-name.jpg', 'a2-small.jpg', '/1999/01' );
+		$this->assertSame( basename( wp_get_attachment_url( $first ) ), basename( wp_get_attachment_url( $second ) ) );
+		file_put_contents( $this->theme_dir . '/parts/footer.html', "<!-- wp:site-title /-->\n" );
+
+		$this->save( $this->image( $first ) );
+		$this->save( $this->image( $second ), array(), 'footer' );
+
+		clearstatcache();
+		$this->assertSame( md5_file( DIR_TESTDATA . '/images/canola.jpg' ), md5_file( $this->theme_dir . '/assets/images/same-name.jpg' ) );
+		$this->assertSame( md5_file( DIR_TESTDATA . '/images/a2-small.jpg' ), md5_file( $this->theme_dir . '/assets/images/same-name-2.jpg' ) );
+		$this->assertStringContainsString( "'assets/images/same-name.jpg'", $this->file( 'patterns/template-media-header-image.php' ) );
+		$this->assertStringContainsString( "'assets/images/same-name-2.jpg'", $this->file( 'patterns/template-media-footer-image.php' ) );
+	}
+
+	/**
+	 * The same picture in two parts is one file in the theme.
+	 */
+	public function test_one_upload_in_two_parts_is_one_file_of_the_theme_s() {
+		$id = $this->upload();
+		file_put_contents( $this->theme_dir . '/parts/footer.html', "<!-- wp:site-title /-->\n" );
+
+		$this->save( $this->image( $id ) );
+		$this->save( $this->image( $id ), array(), 'footer' );
+
+		clearstatcache();
+		$this->assertCount( 1, glob( $this->theme_dir . '/assets/images/*' ) );
+		$name = basename( wp_get_attachment_url( $id ) );
+		$this->assertStringContainsString( "'assets/images/$name'", $this->file( 'patterns/template-media-header-image.php' ) );
+		$this->assertStringContainsString( "'assets/images/$name'", $this->file( 'patterns/template-media-footer-image.php' ) );
+	}
+
+	/**
+	 * A save that brought a file in beside one of the same name, and then failed.
+	 */
+	public function test_a_failed_save_leaves_a_file_of_the_same_name_as_it_was() {
+		mkdir( $this->theme_dir . '/assets/images', 0777, true );
+		copy( DIR_TESTDATA . '/images/test-image.png', $this->theme_dir . '/assets/images/shared-name.jpg' );
+		$id     = $this->upload_named( 'shared-name.jpg', 'canola.jpg' );
+		$before = $this->snapshot();
+
+		$response = $this->save( $this->image( $id ) . "\n\n<!-- wp:html --><?php echo 1; ?><!-- /wp:html -->" );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( $before, $this->snapshot() );
+	}
+
+	// A file that changed under the editor.
+
+	/**
+	 * What the editor is told of the header when it reads it for editing.
+	 *
+	 * @return array The `pattern_builder_theme` field.
+	 */
+	private function as_read() {
+		$request = new WP_REST_Request( 'GET', '/wp/v2/template-parts/' . get_stylesheet() . '//header' );
+		$request->set_param( 'context', 'edit' );
+
+		return rest_get_server()->dispatch( $request )->get_data()[ Pattern_Builder_Save_To_Theme::EDITOR_FIELD ];
+	}
+
+	public function test_a_save_over_a_file_that_changed_since_the_editor_read_it_is_refused() {
+		$read = $this->as_read();
+		$this->assertSame( md5( $this->file( 'parts/header.html' ) ), $read['file'] );
+		// Someone else saves the part, or the file is edited.
+		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:site-title /-->\n\n<!-- wp:paragraph -->\n<p>Saved elsewhere, later</p>\n<!-- /wp:paragraph -->\n" );
+		$theirs = $this->file( 'parts/header.html' );
+
+		$response = $this->save( '<!-- wp:site-tagline /-->', array( Pattern_Builder_Save_To_Theme::FILE_READ => $read['file'] ) );
+
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( Pattern_Builder_Save_To_Theme::FILE_CHANGED, $response->get_data()['code'] );
+		$this->assertStringContainsString( 'parts/header.html changed after this editor read it', $this->said( $response ) );
+		$this->assertSame( $theirs, $this->file( 'parts/header.html' ) );
+	}
+
+	/**
+	 * Told so, the person may keep what is on their screen.
+	 */
+	public function test_a_person_who_chooses_to_can_save_over_a_file_that_changed() {
+		$read = $this->as_read();
+		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:site-title /-->\n\n<!-- wp:site-logo /-->\n" );
+
+		$response = $this->save(
+			'<!-- wp:site-tagline /-->',
+			array(
+				Pattern_Builder_Save_To_Theme::FILE_READ => $read['file'],
+				Pattern_Builder_Save_To_Theme::OVERWRITE => true,
+			)
+		);
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( "<!-- wp:site-tagline /-->\n", $this->file( 'parts/header.html' ) );
+	}
+
+	/**
+	 * The editor is told the file's new mark with each save, so the next one passes; and a
+	 * save that would write what is there already is no conflict, which is what a request
+	 * sent twice comes to.
+	 */
+	public function test_saves_one_after_another_and_the_same_save_twice_are_not_refused() {
+		$read  = $this->as_read();
+		$first = $this->save( '<!-- wp:site-tagline /-->', array( Pattern_Builder_Save_To_Theme::FILE_READ => $read['file'] ) );
+		$this->assertSame( 200, $first->get_status() );
+		$mark = $first->get_data()[ Pattern_Builder_Save_To_Theme::EDITOR_FIELD ]['file'];
+		$this->assertSame( md5( $this->file( 'parts/header.html' ) ), $mark );
+
+		$again = $this->save( '<!-- wp:site-tagline /-->', array( Pattern_Builder_Save_To_Theme::FILE_READ => $read['file'] ) );
+		$this->assertSame( 200, $again->get_status(), $this->said( $again ) );
+
+		$second = $this->save( "<!-- wp:site-tagline /-->\n\n<!-- wp:site-logo /-->", array( Pattern_Builder_Save_To_Theme::FILE_READ => $mark ) );
+		$this->assertSame( 200, $second->get_status(), $this->said( $second ) );
+		$this->assertStringContainsString( 'wp:site-logo', $this->file( 'parts/header.html' ) );
+	}
+
+	/**
+	 * A client that says nothing of what it read writes what it means to.
+	 */
+	public function test_a_save_that_says_nothing_of_the_file_it_read_is_not_checked() {
+		$this->as_read();
+		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:site-logo /-->\n" );
+
+		$this->assertSame( 200, $this->save( '<!-- wp:site-tagline /-->' )->get_status() );
+		$this->assertSame( "<!-- wp:site-tagline /-->\n", $this->file( 'parts/header.html' ) );
+	}
+
+	// The save the editor's script sends after a menu.
+
+	/**
+	 * It writes the menu into the block, and that is all it may do.
+	 */
+	public function test_a_save_that_follows_a_menu_writes_the_menu_and_nothing_else() {
+		$file = "<!-- wp:navigation /-->\n\n<!-- wp:paragraph -->\n<p>As the file is</p>\n<!-- /wp:paragraph -->\n";
+		file_put_contents( $this->theme_dir . '/parts/header.html', $file );
+		$menu = $this->menu( '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->' );
+		$with = array(
+			Pattern_Builder_Save_To_Theme::FOLLOWS_MENU  => true,
+			Pattern_Builder_Save_To_Theme::READ_AT       => time(),
+			Pattern_Builder_Save_To_Theme::CHANGED_MENUS => array( $menu ),
+		);
+
+		$response = $this->save( '<!-- wp:navigation {"ref":' . $menu . "} /-->\n\n<!-- wp:paragraph -->\n<p>As the file is</p>\n<!-- /wp:paragraph -->", $with );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$written = "<!-- wp:navigation -->\n" . '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->' . "\n<!-- /wp:navigation -->\n\n<!-- wp:paragraph -->\n<p>As the file is</p>\n<!-- /wp:paragraph -->\n";
+		$this->assertSame( $written, $this->file( 'parts/header.html' ) );
+
+		return array( $with, $menu, $written );
+	}
+
+	/**
+	 * Someone else saved the part since this editor opened it: their paragraph is not what
+	 * this editor shows, and the save nobody asked for does not write over it.
+	 */
+	public function test_a_save_that_follows_a_menu_does_not_write_over_a_change_made_elsewhere() {
+		$theirs = "<!-- wp:navigation /-->\n\n<!-- wp:paragraph -->\n<p>Someone else’s newer work</p>\n<!-- /wp:paragraph -->\n";
+		file_put_contents( $this->theme_dir . '/parts/header.html', $theirs );
+		$menu = $this->menu( '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->' );
+
+		$response = $this->save(
+			'<!-- wp:navigation {"ref":' . $menu . "} /-->\n\n<!-- wp:paragraph -->\n<p>As the file was when this editor opened it</p>\n<!-- /wp:paragraph -->",
+			array(
+				Pattern_Builder_Save_To_Theme::FOLLOWS_MENU  => true,
+				Pattern_Builder_Save_To_Theme::READ_AT       => time(),
+				Pattern_Builder_Save_To_Theme::CHANGED_MENUS => array( $menu ),
+			)
+		);
+
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( Pattern_Builder_Save_To_Theme::FILE_CHANGED, $response->get_data()['code'] );
+		$this->assertStringContainsString( 'parts/header.html was not updated', $this->said( $response ) );
+		$this->assertSame( $theirs, $this->file( 'parts/header.html' ) );
+	}
+
+	/**
+	 * Blocks that are not this template's at all, which is what a script that took a page
+	 * for its template would send: the page's own words and its menu.
+	 */
+	public function test_a_save_that_follows_a_menu_with_another_document_s_blocks_is_refused() {
+		$before = $this->snapshot();
+		$menu   = $this->menu( '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->' );
+		$id     = self::factory()->attachment->create_upload_object( DIR_TESTDATA . '/images/canola.jpg' );
+		$page   = "<!-- wp:paragraph -->\n<p>The page’s own words.</p>\n<!-- /wp:paragraph -->\n\n" . '<!-- wp:navigation {"ref":' . $menu . '} /-->';
+
+		foreach ( array( $page, $page . "\n\n" . $this->image( $id ) ) as $content ) {
+			$request = new WP_REST_Request( 'PUT', '/wp/v2/templates/' . get_stylesheet() . '//index' );
+			$request->set_param( 'content', $content );
+			$request->set_param( Pattern_Builder_Save_To_Theme::FOLLOWS_MENU, true );
+			$response = rest_get_server()->dispatch( $request );
+
+			$this->assertSame( 409, $response->get_status() );
+			$this->assertSame( $before, $this->snapshot() );
+		}
+	}
+
+	/**
+	 * The part is one pattern with a Navigation block in it, and the editor rewrote the
+	 * pattern as it showed it. With the menu written in, the copy is the pattern but for
+	 * its menu, by the editor's own writing of the pattern.
+	 */
+	public function test_a_save_that_follows_a_menu_knows_a_pattern_by_its_witness() {
+		$pattern = "<!-- wp:group -->\n<div class=\"wp-block-group\"><!-- wp:paragraph {\"align\":\"center\",\"fontSize\":\"large\"} -->\n<p class=\"has-text-align-center has-large-font-size\">Welcome</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:navigation /--></div>\n<!-- /wp:group -->";
+		$this->register_pattern( 'pb-test/head', $pattern, array( 'title' => 'Head' ) );
+		file_put_contents( $this->theme_dir . '/parts/header.html', '<!-- wp:pattern {"slug":"pb-test/head"} /-->' . "\n" );
+		$menu = $this->menu( '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->' );
+		// What an editor might make of the paragraph, which no rule here knows.
+		$witness = str_replace( '{"align":"center","fontSize":"large"}', '{"fontSize":"large","style":{"typography":{"textAlign":"center","writingMode":"horizontal-tb"}}}', $pattern );
+		$shown   = str_replace( array( '<!-- wp:group -->', '<!-- wp:navigation /-->' ), array( '<!-- wp:group {"metadata":{"patternName":"pb-test/head","name":"Head"}} -->', '<!-- wp:navigation {"ref":' . $menu . '} /-->' ), $witness );
+		$with    = array(
+			Pattern_Builder_Save_To_Theme::FOLLOWS_MENU  => true,
+			Pattern_Builder_Save_To_Theme::READ_AT       => time(),
+			Pattern_Builder_Save_To_Theme::CHANGED_MENUS => array( $menu ),
+		);
+
+		$refused = $this->save( $shown, $with );
+		$this->assertSame( 409, $refused->get_status() );
+
+		$response = $this->save( $shown, $with + array( Pattern_Builder_Save_To_Theme::WITNESSES => array( 'pb-test/head' => $witness ) ) );
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertStringContainsString( '"label":"Shop"', $this->file( 'parts/header.html' ) );
+		$this->assertStringNotContainsString( 'wp:pattern', $this->file( 'parts/header.html' ) );
+	}
+
+	// The menu WordPress makes.
+
+	/**
+	 * A site with a classic menu and no block menu: WordPress makes the block menu when the
+	 * editor first shows a Navigation block, which is after it read the template.
+	 */
+	public function test_the_menu_wordpress_made_for_the_editor_is_nobody_s_change() {
+		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:navigation /-->\n" );
+		$read = time() - 60;
+		$made = $this->menu( '<!-- wp:navigation-link {"label":"About","url":"https://example.org/about/"} /-->', gmdate( 'Y-m-d H:i:s' ), 'Classic' );
+		$with = array(
+			Pattern_Builder_Save_To_Theme::READ_AT       => $read,
+			Pattern_Builder_Save_To_Theme::FALLBACK_MENU => $made,
+		);
+
+		$this->save( '<!-- wp:navigation {"ref":' . $made . '} /-->', $with );
+		$this->assertSame( "<!-- wp:navigation /-->\n", $this->file( 'parts/header.html' ) );
+
+		// Once someone has changed it in the editor it is theirs.
+		$this->save( '<!-- wp:navigation {"ref":' . $made . '} /-->', $with + array( Pattern_Builder_Save_To_Theme::CHANGED_MENUS => array( $made ) ) );
+		$this->assertStringContainsString( '"label":"About"', $this->file( 'parts/header.html' ) );
+	}
+
+	// Names.
+
+	/**
+	 * A pattern that is one block bound to a source, titled unlike the source: WordPress
+	 * 7.2 writes the pattern's title onto the block as it does onto any pattern's block.
+	 */
+	public function test_a_bound_block_that_is_a_whole_pattern_keeps_its_reference() {
+		$slug = get_stylesheet() . '/event-date';
+		$own  = '<!-- wp:paragraph {"metadata":{"bindings":{"content":{"source":"core/post-meta","args":{"key":"event_date"}}}}} -->' . "\n<p></p>\n<!-- /wp:paragraph -->";
+		$this->register_pattern(
+			$slug,
+			$own,
+			array(
+				'title'       => 'Event date',
+				'description' => 'The date.',
+				'categories'  => array( 'text' ),
+			)
+		);
+		file_put_contents( $this->theme_dir . '/parts/header.html', '<!-- wp:pattern {"slug":"' . $slug . '"} /-->' . "\n" );
+		$sent = '<!-- wp:paragraph {"metadata":{"bindings":{"content":{"source":"core/post-meta","args":{"key":"event_date"}}},"patternName":"' . $slug . '","name":"Event date","description":"The date.","categories":["text"]}} -->' . "\n<p></p>\n<!-- /wp:paragraph -->";
+
+		$response = $this->save( $sent, array( Pattern_Builder_Save_To_Theme::WITNESSES => array( $slug => $own ) ) );
+
+		$this->assertSame( '<!-- wp:pattern {"slug":"' . $slug . '"} /-->' . "\n", $this->file( 'parts/header.html' ) );
+		$this->assertSame( '', $this->said( $response ) );
+	}
+
+	/**
+	 * The pattern's own block has a name. One WordPress keeps it, another writes the
+	 * pattern's title over it, and either is the pattern; taking the name off is an edit.
+	 */
+	public function test_clearing_the_name_of_a_pattern_s_own_block_is_a_change() {
+		$slug  = get_stylesheet() . '/named';
+		$group = '<!-- wp:group {"metadata":{"name":"Hero"},"layout":{"type":"constrained"}} -->' . "\n" . '<div class="wp-block-group"><!-- wp:paragraph -->' . "\n<p>x</p>\n" . '<!-- /wp:paragraph --></div>' . "\n" . '<!-- /wp:group -->';
+		$this->register_pattern( $slug, $group, array( 'title' => 'Some pattern' ) );
+		$reference = '<!-- wp:pattern {"slug":"' . $slug . '"} /-->' . "\n";
+		$with      = array( Pattern_Builder_Save_To_Theme::WITNESSES => array( $slug => $group ) );
+		$forms     = array(
+			'kept as it is'             => array( $group, true ),
+			'the title written over it' => array( str_replace( '{"name":"Hero"}', '{"patternName":"' . $slug . '","name":"Some pattern"}', $group ), true ),
+			'cleared'                   => array( str_replace( '"metadata":{"name":"Hero"},', '', $group ), false ),
+			'cleared, the mark left'    => array( str_replace( '{"name":"Hero"}', '{"patternName":"' . $slug . '"}', $group ), false ),
+			'changed'                   => array( str_replace( '"Hero"', '"Mine"', $group ), false ),
+		);
+
+		foreach ( $forms as $form => $case ) {
+			file_put_contents( $this->theme_dir . '/parts/header.html', $reference );
+			$this->save( $case[0], $with );
+
+			$this->assertSame( $case[1], $reference === $this->file( 'parts/header.html' ), $form );
+		}
+	}
+
+	// How much the editor may send.
+
+	/**
+	 * Past the cap the witnesses are not read, and the pattern is compared with its file.
+	 */
+	public function test_witnesses_past_the_cap_are_left_unread() {
+		$pattern = "<!-- wp:paragraph -->\n<p>A</p>\n<!-- /wp:paragraph -->";
+		$this->register_pattern( 'pb-test/placed', $pattern );
+		file_put_contents( $this->theme_dir . '/parts/header.html', '<!-- wp:pattern {"slug":"pb-test/placed"} /-->' . "\n" );
+		$huge = $pattern . str_repeat( "\n\n<!-- wp:paragraph -->\n<p>padding padding padding</p>\n<!-- /wp:paragraph -->", (int) ( Pattern_Builder_Save_To_Theme::MOST_WITNESS_BYTES / 60 ) );
+		$this->assertGreaterThan( Pattern_Builder_Save_To_Theme::MOST_WITNESS_BYTES, strlen( $huge ) );
+
+		$response = $this->save( $pattern, array( Pattern_Builder_Save_To_Theme::WITNESSES => array( 'pb-test/placed' => $huge ) ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( '<!-- wp:pattern {"slug":"pb-test/placed"} /-->' . "\n", $this->file( 'parts/header.html' ) );
+	}
 }

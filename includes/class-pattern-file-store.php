@@ -2329,8 +2329,16 @@ class Pattern_File_Store {
 				return false;
 			}
 
-			$filename         = sanitize_file_name( basename( $url ) );
-			$destination_path = get_stylesheet_directory() . $directory . $filename;
+			// A file already in the theme under this name is the theme's, or another
+			// pattern's: it is used when it is this very file, and never written over.
+			list( $filename, $is_there ) = self::asset_name( $download_file, get_stylesheet_directory() . $directory, sanitize_file_name( basename( $url ) ) );
+			$destination_path            = get_stylesheet_directory() . $directory . $filename;
+			if ( $is_there ) {
+				wp_delete_file( $download_file );
+				$moved[ $url ] = $directory . $filename;
+
+				return $moved[ $url ];
+			}
 
 			$allowed_dirs = array(
 				dirname( $download_file ),
@@ -2387,6 +2395,34 @@ class Pattern_File_Store {
 		}
 
 		return $pattern;
+	}
+
+	/**
+	 * The name a file takes in one of the theme's asset folders: its own, when nothing is
+	 * there under it or what is there is the same file; otherwise its own with a number.
+	 *
+	 * @param string $source The file about to be moved in.
+	 * @param string $folder The folder, with a trailing slash.
+	 * @param string $name   The name the file would like.
+	 * @return array The name to use, and whether the same file is already there under it.
+	 */
+	private static function asset_name( $source, $folder, $name ) {
+		$dot       = strrpos( $name, '.' );
+		$stem      = false === $dot ? $name : substr( $name, 0, $dot );
+		$extension = false === $dot ? '' : substr( $name, $dot );
+		$candidate = $name;
+		$suffix    = 2;
+
+		while ( file_exists( $folder . $candidate ) ) {
+			if ( is_file( $folder . $candidate ) && filesize( $folder . $candidate ) === filesize( $source ) && md5_file( $folder . $candidate ) === md5_file( $source ) ) {
+				return array( $candidate, true );
+			}
+
+			$candidate = $stem . '-' . $suffix . $extension;
+			++$suffix;
+		}
+
+		return array( $candidate, false );
 	}
 
 	/**
