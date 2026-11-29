@@ -424,16 +424,18 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	}
 
 	/**
-	 * Blocks that were a pattern's, hold its media, and that nothing shows anyone changed:
-	 * written out they would copy the pattern and its image into new files.
+	 * Blocks that were a pattern's and hold its media, changed in the template, or sent by
+	 * a client that says nothing of how its editor writes the pattern. A template has to
+	 * hold its media in a pattern, so they become one of the template's own, and the
+	 * pattern they came from stays as it is.
 	 *
 	 * @dataProvider marks
 	 *
 	 * @param bool $marked Whether the editor marked the block.
 	 */
-	public function test_a_lost_reference_to_a_pattern_with_media_is_refused_and_names_the_pattern( $marked ) {
+	public function test_a_copy_of_a_pattern_with_media_is_written_as_the_template_s_own_without_a_witness( $marked ) {
 		list( $slug, $content ) = $this->hero_pattern();
-		$before                 = $this->snapshot();
+		$original               = $this->file( 'patterns/header-hero.php' );
 		$saved                  = str_replace( 'Welcome', 'Welcome to the header only', $content );
 		if ( $marked ) {
 			$saved = str_replace( '<!-- wp:group -->', '<!-- wp:group {"metadata":{"patternName":"' . $slug . '","name":"Header hero"}} -->', $saved );
@@ -441,10 +443,20 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 
 		$response = $this->save( $saved );
 
-		$this->assertSame( 400, $response->get_status() );
-		$this->assertSame( 'pattern_builder_site_data', $response->get_data()['code'] );
-		$this->assertStringContainsString( 'The blocks placed from the pattern ' . $slug, $this->said( $response ) );
-		$this->assertSame( $before, $this->snapshot() );
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( $original, $this->file( 'patterns/header-hero.php' ) );
+		$this->assertCount( 2, $this->patterns() );
+		$made = current( array_diff( $this->patterns(), array( 'header-hero.php' ) ) );
+		$this->assertSame( 'template-media-header-header-hero.php', $made );
+		$this->assertStringContainsString( "get_theme_file_uri( 'assets/images/hero.jpg' )", $this->file( 'patterns/' . $made ) );
+		$this->assertStringContainsString( 'Template Media: parts/header', $this->file( 'patterns/' . $made ) );
+		// The whole copy, marked by the editor or not: the picture stays with its group.
+		$this->assertStringContainsString( 'Welcome to the header only', $this->file( 'patterns/' . $made ) );
+		$this->assertSame( '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-header-header-hero"} /-->' . "\n", $this->file( 'parts/header.html' ) );
+		if ( $marked ) {
+			$this->assertStringContainsString( 'The blocks placed from the pattern ' . $slug . ' are not that pattern as they are here', $this->said( $response ) );
+			$this->assertStringContainsString( $slug . ' itself was not changed', $this->said( $response ) );
+		}
 	}
 
 	/**
@@ -469,10 +481,101 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 		$this->assertSame( $original, $this->file( 'patterns/header-hero.php' ) );
 		$this->assertCount( 2, $this->patterns() );
 		$made = current( array_diff( $this->patterns(), array( 'header-hero.php' ) ) );
-		$this->assertStringStartsWith( 'template-media-header-', $made );
+		$this->assertSame( 'template-media-header-header-hero.php', $made );
 		$this->assertStringContainsString( "get_theme_file_uri( 'assets/images/hero.jpg' )", $this->file( 'patterns/' . $made ) );
+		$this->assertStringContainsString( 'Welcome to the header only', $this->file( 'patterns/' . $made ) );
 		$this->assertStringNotContainsString( 'wp-content', $this->file( 'patterns/' . $made ) );
-		$this->assertStringNotContainsString( 'wp-content', $this->file( 'parts/header.html' ) );
+		$this->assertSame( '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-header-header-hero"} /-->' . "\n", $this->file( 'parts/header.html' ) );
+
+		// Saved again as the editor would send it back, nothing more is made.
+		$slug  = $this->register_file( $made );
+		$again = $this->save( WP_Block_Patterns_Registry::get_instance()->get_registered( $slug )['content'] );
+		$this->assertSame( '', $this->said( $again ) );
+		$this->assertCount( 2, $this->patterns() );
+		$this->assertSame( '<!-- wp:pattern {"slug":"' . $slug . '"} /-->' . "\n", $this->file( 'parts/header.html' ) );
+	}
+
+	/**
+	 * The picture itself is changed in the copy: nothing of the pattern's is shown any more,
+	 * and the copy is still known by where the picture sits in it.
+	 *
+	 * @dataProvider marks
+	 *
+	 * @param bool $marked Whether the editor marked the block.
+	 */
+	public function test_a_copy_whose_picture_was_changed_still_moves_whole( $marked ) {
+		list( $slug, $content ) = $this->hero_pattern();
+		$other                  = wp_get_attachment_url( $this->upload( 'test-image.png' ) );
+		$saved                  = str_replace( get_theme_file_uri( 'assets/images/hero.jpg' ), $other, $content );
+		if ( $marked ) {
+			$saved = str_replace( '<!-- wp:group -->', '<!-- wp:group {"metadata":{"patternName":"' . $slug . '","name":"Header hero"}} -->', $saved );
+		}
+
+		$response = $this->save( $saved, array( Pattern_Builder_Save_To_Theme::WITNESSES => array( $slug => $content ) ) );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( array( 'header-hero.php', 'template-media-header-header-hero.php' ), $this->patterns() );
+		$made = $this->file( 'patterns/template-media-header-header-hero.php' );
+		$this->assertStringContainsString( 'Welcome', $made );
+		$this->assertStringContainsString( "get_theme_file_uri( 'assets/images/" . basename( $other ), $made );
+		$this->assertSame( '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-header-header-hero"} /-->' . "\n", $this->file( 'parts/header.html' ) );
+	}
+
+	/**
+	 * A pattern of several blocks, which no WordPress marks. Edited, the block of it that
+	 * holds the picture moves by itself and whole; the rest is written as blocks.
+	 */
+	public function test_the_block_of_a_several_block_pattern_that_holds_a_picture_moves_whole() {
+		mkdir( $this->theme_dir . '/assets/images', 0777, true );
+		copy( DIR_TESTDATA . '/images/canola.jpg', $this->theme_dir . '/assets/images/hero.jpg' );
+		$url     = get_theme_file_uri( 'assets/images/hero.jpg' );
+		$first   = "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Welcome</h2>\n<!-- /wp:heading -->";
+		$second  = "<!-- wp:group -->\n<div class=\"wp-block-group\"><!-- wp:paragraph -->\n<p>Beside the picture</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:image -->\n<figure class=\"wp-block-image\"><img src=\"$url\" alt=\"\"/></figure>\n<!-- /wp:image --></div>\n<!-- /wp:group -->";
+		$content = $first . "\n\n" . $second;
+		$slug    = $this->hidden_pattern( 'two-blocks', 'Two blocks', $content, str_replace( $url, "<?php echo esc_url( get_theme_file_uri( 'assets/images/hero.jpg' ) ); ?>", $content ) );
+		$file    = '<!-- wp:pattern {"slug":"' . $slug . '"} /-->' . "\n";
+		$own     = $this->file( 'patterns/two-blocks.php' );
+
+		// Untouched, it is one reference.
+		file_put_contents( $this->theme_dir . '/parts/header.html', $file );
+		$this->save( $content );
+		$this->assertSame( $file, $this->file( 'parts/header.html' ) );
+		$this->assertSame( array( 'two-blocks.php' ), $this->patterns() );
+
+		// The heading is changed.
+		$response = $this->save( str_replace( 'Welcome', 'Welcome, changed', $content ), array( Pattern_Builder_Save_To_Theme::WITNESSES => array( $slug => $content ) ) );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( $own, $this->file( 'patterns/two-blocks.php' ) );
+		$this->assertSame( array( 'template-media-header-two-blocks.php', 'two-blocks.php' ), $this->patterns() );
+		$made = $this->file( 'patterns/template-media-header-two-blocks.php' );
+		$this->assertStringContainsString( 'Beside the picture', $made );
+		$this->assertStringContainsString( "get_theme_file_uri( 'assets/images/hero.jpg' )", $made );
+		$this->assertStringNotContainsString( 'Welcome', $made );
+		$this->assertSame(
+			str_replace( 'Welcome', 'Welcome, changed', $first ) . "\n\n" . '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-header-two-blocks"} /-->' . "\n",
+			$this->file( 'parts/header.html' )
+		);
+	}
+
+	/**
+	 * A pattern of several blocks and no picture, edited: blocks, and the reference said gone.
+	 */
+	public function test_a_several_block_pattern_edited_is_written_as_blocks() {
+		$content = "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">One</h2>\n<!-- /wp:heading -->\n\n<!-- wp:paragraph -->\n<p>Two</p>\n<!-- /wp:paragraph -->";
+		$this->register_pattern( 'pb-test/several', $content, array( 'title' => 'Several' ) );
+		$file = '<!-- wp:pattern {"slug":"pb-test/several"} /-->' . "\n\n<!-- wp:site-title /-->\n";
+
+		file_put_contents( $this->theme_dir . '/parts/header.html', $file );
+		$this->assertSame( '', $this->said( $this->save( $content . "\n\n<!-- wp:site-title /-->" ) ) );
+		$this->assertSame( $file, $this->file( 'parts/header.html' ) );
+
+		$edited   = str_replace( 'Two', 'Two, changed', $content ) . "\n\n<!-- wp:site-title /-->";
+		$response = $this->save( $edited );
+
+		$this->assertSame( $edited . "\n", $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( 'The file no longer references pb-test/several', $this->said( $response ) );
+		$this->assertSame( array(), $this->patterns() );
 	}
 
 	/**
@@ -581,9 +684,6 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 		$image = '<!-- wp:image -->' . "\n" . '<figure class="wp-block-image"><img src="%s" alt=""/></figure>' . "\n" . '<!-- /wp:image -->';
 
 		return array(
-			'only in a srcset'        => array( '<!-- wp:html --><img src="https://cdn.example.com/a.jpg" srcset="%url% 2x" alt=""/><!-- /wp:html -->', 'core/html' ),
-			'only in a style'         => array( '<!-- wp:html --><div style="background-image:url(%url%)">x</div><!-- /wp:html -->', 'core/html' ),
-			'a srcset from the root'  => array( '<!-- wp:html --><img src="https://cdn.example.com/a.jpg" srcset="%path% 2x" alt=""/><!-- /wp:html -->', 'core/html' ),
 			'a file that is missing'  => array( sprintf( $image, '%missing%' ), 'core/image' ),
 			'missing, from the root'  => array( sprintf( $image, '%missingpath%' ), 'core/image' ),
 		);
@@ -605,9 +705,98 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 
 		$this->assertSame( 400, $response->get_status(), $this->said( $response ) );
 		$this->assertSame( 'pattern_builder_site_data', $response->get_data()['code'] );
-		$this->assertStringContainsString( 'A ' . $block . ' block points at a file of this site', $this->said( $response ) );
-		$this->assertStringContainsString( 'could not be moved into the theme', $this->said( $response ) );
+		$this->assertStringContainsString( 'A ' . $block . ' block shows ' . dirname( $url ) . '/missing.jpg, and there is no such file on this site’s disk to move into the theme', $this->said( $response ) );
+		$this->assertSame( 1, substr_count( $this->said( $response ), 'missing.jpg' ) );
 		$this->assertSame( $before, $this->snapshot() );
+	}
+
+	/**
+	 * A picture a block's own HTML names in a style, with or without an attribute that
+	 * names it too, moves like one a `src` names.
+	 */
+	public function test_a_picture_named_by_a_style_moves_into_the_theme() {
+		$url   = wp_get_attachment_url( $this->upload() );
+		$name  = basename( $url );
+		$cover = '<!-- wp:cover {"url":"' . $url . '","hasParallax":true,"dimRatio":50} -->' . "\n"
+			. '<div class="wp-block-cover has-parallax"><div class="wp-block-cover__image-background has-parallax" style="background-position:50% 50%;background-image:url(' . $url . ')"></div><span aria-hidden="true" class="wp-block-cover__background has-background-dim"></span><div class="wp-block-cover__inner-container"><!-- wp:paragraph -->' . "\n<p>Over it</p>\n" . '<!-- /wp:paragraph --></div></div>' . "\n" . '<!-- /wp:cover -->';
+
+		$response = $this->save( $cover . "\n\n" . '<!-- wp:html --><div style="background-image:url(&quot;' . $url . '&quot;)">x</div><!-- /wp:html -->' );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( array( 'template-media-header-cover.php', 'template-media-header-media.php' ), $this->patterns() );
+		$call = "<?php echo esc_url( get_theme_file_uri( 'assets/images/$name' ) ); ?>";
+		$this->assertStringContainsString( 'background-image:url(' . $call . ')', $this->file( 'patterns/template-media-header-cover.php' ) );
+		$this->assertStringContainsString( '"url":"' . $call . '"', $this->file( 'patterns/template-media-header-cover.php' ) );
+		$this->assertStringContainsString( 'background-image:url(' . $call . ')', $this->file( 'patterns/template-media-header-media.php' ) );
+		foreach ( $this->snapshot() as $path => $ignored ) {
+			if ( preg_match( '/\.(php|html|json)$/', $path ) ) {
+				$this->assertStringNotContainsString( 'uploads', $this->file( $path ), $path );
+				$this->assertStringNotContainsString( 'example.org', $this->file( $path ), $path );
+			}
+		}
+		$this->assertCount( 1, glob( $this->theme_dir . '/assets/images/*' ) );
+
+		// Saved again in Pattern Builder, the pattern's file still names the theme's own.
+		$slug    = $this->register_file( 'template-media-header-cover.php' );
+		$store   = new \TwentyBellows\PatternBuilder\Pattern_File_Store();
+		$pattern = $store->find_theme_pattern( $slug );
+		$this->assertStringContainsString( 'background-image:url(' . get_theme_file_uri( 'assets/images/' . $name ) . ')', $pattern->content );
+		$store->update_theme_pattern( $pattern );
+		$this->assertStringContainsString( 'background-image:url(' . $call . ')', $this->file( 'patterns/template-media-header-cover.php' ) );
+		$this->assertStringNotContainsString( 'example.org', $this->file( 'patterns/template-media-header-cover.php' ) );
+	}
+
+	/**
+	 * The other sizes of a picture, listed from this site, are not the theme's to list.
+	 */
+	public function test_sizes_listed_from_this_site_are_left_out() {
+		$url  = wp_get_attachment_url( $this->upload() );
+		$path = wp_parse_url( $url, PHP_URL_PATH );
+
+		// With the picture itself from this site: it moves, and the list goes.
+		$response = $this->save( '<!-- wp:html --><img src="' . $url . '" srcset="' . $url . ' 1x, ' . $path . ' 2x" sizes="100vw" alt=""/><!-- /wp:html -->' );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$pattern = $this->file( 'patterns/template-media-header-media.php' );
+		$this->assertStringContainsString( 'get_theme_file_uri(', $pattern );
+		$this->assertStringNotContainsString( 'srcset', $pattern );
+		$this->assertStringNotContainsString( 'sizes', $pattern );
+		$this->assertStringNotContainsString( 'uploads', $pattern );
+
+		// With the picture from elsewhere: the block stays, without this site's sizes.
+		$response = $this->save( '<!-- wp:html --><img src="https://cdn.example.com/a.jpg" srcset="https://cdn.example.com/a-2x.jpg 2x, ' . $url . ' 3x" alt=""/><!-- /wp:html -->' );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( '<!-- wp:html --><img src="https://cdn.example.com/a.jpg" srcset="https://cdn.example.com/a-2x.jpg 2x" alt=""/><!-- /wp:html -->' . "\n", $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( 'other sizes of a picture', $this->said( $response ) );
+	}
+
+	/**
+	 * A video's poster, a Media & Text block's picture, and a picture asked for with a
+	 * query after its name.
+	 */
+	public function test_a_poster_a_media_and_text_picture_and_a_picture_with_a_query_move() {
+		$id    = $this->upload();
+		$url   = wp_get_attachment_url( $id );
+		$name  = basename( $url );
+		$video = '<!-- wp:video -->' . "\n" . '<figure class="wp-block-video"><video controls poster="' . $url . '" src="https://cdn.example.com/clip.mp4"></video></figure>' . "\n" . '<!-- /wp:video -->';
+		$media = '<!-- wp:media-text {"mediaId":' . $id . ',"mediaLink":"' . get_attachment_link( $id ) . '","mediaType":"image"} -->' . "\n" . '<div class="wp-block-media-text is-stacked-on-mobile"><figure class="wp-block-media-text__media"><img src="' . $url . '" alt="" class="wp-image-' . $id . ' size-full"/></figure><div class="wp-block-media-text__content"><!-- wp:paragraph -->' . "\n<p>Beside it</p>\n" . '<!-- /wp:paragraph --></div></div>' . "\n" . '<!-- /wp:media-text -->';
+		$image = '<!-- wp:image -->' . "\n" . '<figure class="wp-block-image"><img src="' . $url . '?v=2" alt=""/></figure>' . "\n" . '<!-- /wp:image -->';
+
+		$response = $this->save( $video . "\n\n" . $media . "\n\n" . $image );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( array( 'template-media-header-image.php', 'template-media-header-media.php', 'template-media-header-video.php' ), $this->patterns() );
+		foreach ( $this->patterns() as $pattern ) {
+			$content = $this->file( 'patterns/' . $pattern );
+			$this->assertStringContainsString( "get_theme_file_uri( 'assets/images/$name' )", $content, $pattern );
+			$this->assertStringNotContainsString( 'uploads', $content, $pattern );
+			$this->assertStringNotContainsString( 'example.org', $content, $pattern );
+			$this->assertStringNotContainsString( 'wp-image-', $content, $pattern );
+			$this->assertStringNotContainsString( '"mediaId"', $content, $pattern );
+		}
+		$this->assertStringNotContainsString( 'example.org', $this->file( 'parts/header.html' ) );
+		$this->assertCount( 1, glob( $this->theme_dir . '/assets/images/*' ) );
 	}
 
 	/**
@@ -990,17 +1179,20 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	 * The theme ships a picture, and someone uploads another under the same name.
 	 */
 	public function test_an_upload_named_like_a_file_of_the_theme_s_does_not_replace_it() {
+		$id   = $this->upload_named( 'shared-name.jpg', 'canola.jpg' );
+		$name = basename( wp_get_attachment_url( $id ) );
+		$next = preg_replace( '/(\.[a-z]+)$/', '-2$1', $name );
 		mkdir( $this->theme_dir . '/assets/images', 0777, true );
-		copy( DIR_TESTDATA . '/images/test-image.png', $this->theme_dir . '/assets/images/shared-name.jpg' );
-		$own = md5_file( $this->theme_dir . '/assets/images/shared-name.jpg' );
+		copy( DIR_TESTDATA . '/images/test-image.png', $this->theme_dir . '/assets/images/' . $name );
+		$own = md5_file( $this->theme_dir . '/assets/images/' . $name );
 
-		$response = $this->save( $this->image( $this->upload_named( 'shared-name.jpg', 'canola.jpg' ) ) );
+		$response = $this->save( $this->image( $id ) );
 
 		clearstatcache();
 		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
-		$this->assertSame( $own, md5_file( $this->theme_dir . '/assets/images/shared-name.jpg' ) );
-		$this->assertSame( md5_file( DIR_TESTDATA . '/images/canola.jpg' ), md5_file( $this->theme_dir . '/assets/images/shared-name-2.jpg' ) );
-		$this->assertStringContainsString( "get_theme_file_uri( 'assets/images/shared-name-2.jpg' )", $this->file( 'patterns/template-media-header-image.php' ) );
+		$this->assertSame( $own, md5_file( $this->theme_dir . '/assets/images/' . $name ) );
+		$this->assertSame( md5_file( DIR_TESTDATA . '/images/canola.jpg' ), md5_file( $this->theme_dir . '/assets/images/' . $next ) );
+		$this->assertStringContainsString( "get_theme_file_uri( 'assets/images/$next' )", $this->file( 'patterns/template-media-header-image.php' ) );
 	}
 
 	/**
@@ -1012,14 +1204,18 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 		$this->assertSame( basename( wp_get_attachment_url( $first ) ), basename( wp_get_attachment_url( $second ) ) );
 		file_put_contents( $this->theme_dir . '/parts/footer.html', "<!-- wp:site-title /-->\n" );
 
-		$this->save( $this->image( $first ) );
-		$this->save( $this->image( $second ), array(), 'footer' );
+		$saved = $this->save( $this->image( $first ) );
+		$this->assertSame( 200, $saved->get_status(), $this->said( $saved ) );
+		$saved = $this->save( $this->image( $second ), array(), 'footer' );
+		$this->assertSame( 200, $saved->get_status(), $this->said( $saved ) );
 
 		clearstatcache();
-		$this->assertSame( md5_file( DIR_TESTDATA . '/images/canola.jpg' ), md5_file( $this->theme_dir . '/assets/images/same-name.jpg' ) );
-		$this->assertSame( md5_file( DIR_TESTDATA . '/images/a2-small.jpg' ), md5_file( $this->theme_dir . '/assets/images/same-name-2.jpg' ) );
-		$this->assertStringContainsString( "'assets/images/same-name.jpg'", $this->file( 'patterns/template-media-header-image.php' ) );
-		$this->assertStringContainsString( "'assets/images/same-name-2.jpg'", $this->file( 'patterns/template-media-footer-image.php' ) );
+		$name   = basename( wp_get_attachment_url( $first ) );
+		$second = preg_replace( '/(\.[a-z]+)$/', '-2$1', $name );
+		$this->assertSame( md5_file( DIR_TESTDATA . '/images/canola.jpg' ), md5_file( $this->theme_dir . '/assets/images/' . $name ) );
+		$this->assertSame( md5_file( DIR_TESTDATA . '/images/a2-small.jpg' ), md5_file( $this->theme_dir . '/assets/images/' . $second ) );
+		$this->assertStringContainsString( "'assets/images/$name'", $this->file( 'patterns/template-media-header-image.php' ) );
+		$this->assertStringContainsString( "'assets/images/$second'", $this->file( 'patterns/template-media-footer-image.php' ) );
 	}
 
 	/**
@@ -1043,9 +1239,9 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	 * A save that brought a file in beside one of the same name, and then failed.
 	 */
 	public function test_a_failed_save_leaves_a_file_of_the_same_name_as_it_was() {
+		$id = $this->upload_named( 'shared-name.jpg', 'canola.jpg' );
 		mkdir( $this->theme_dir . '/assets/images', 0777, true );
-		copy( DIR_TESTDATA . '/images/test-image.png', $this->theme_dir . '/assets/images/shared-name.jpg' );
-		$id     = $this->upload_named( 'shared-name.jpg', 'canola.jpg' );
+		copy( DIR_TESTDATA . '/images/test-image.png', $this->theme_dir . '/assets/images/' . basename( wp_get_attachment_url( $id ) ) );
 		$before = $this->snapshot();
 
 		$response = $this->save( $this->image( $id ) . "\n\n<!-- wp:html --><?php echo 1; ?><!-- /wp:html -->" );

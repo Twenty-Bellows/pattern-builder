@@ -1346,30 +1346,35 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 
 	/**
 	 * With no witness there is only the pattern's file to compare with, and some of what
-	 * the editor does cannot be told from a change. Whatever is decided then, no pattern
-	 * file is made of it, and a reference that goes is said to have gone.
+	 * the editor does cannot be told from a change. Whatever is decided then, the pattern
+	 * itself is left as it is, a reference that goes is said to have gone, and blocks that
+	 * hold the pattern's picture are in a pattern of the template's own.
 	 *
 	 * @dataProvider every_survivor
 	 *
 	 * @param string $version The WordPress the editor ran on.
 	 * @param string $slug    The pattern.
 	 */
-	public function test_without_its_witness_a_pattern_is_never_copied_into_new_files( $version, $slug ) {
+	public function test_without_its_witness_a_pattern_is_kept_or_said_gone_and_never_changed( $version, $slug ) {
 		$pattern   = $this->survivors( $version )[ $slug ];
 		$reference = '<!-- wp:pattern {"slug":"' . $slug . '"} /-->';
 		$this->register_pattern( $slug, $pattern['content'], array( 'title' => $pattern['title'] ) );
 		file_put_contents( $this->theme_dir . '/parts/header.html', $reference . "\n" );
+		$registered = WP_Block_Patterns_Registry::get_instance()->get_registered( $slug )['content'];
 
 		$response = $this->request( 'PUT', '/wp/v2/template-parts/' . get_stylesheet() . '//header', array( 'content' => $pattern['saved'] ) );
 		$data     = $response->get_data();
+		$file     = (string) $this->file( 'parts/header.html' );
 
-		$this->assertSame( array(), (array) glob( $this->theme_dir . '/patterns/*.php' ) );
-		if ( 200 !== $response->get_status() ) {
-			$this->assertSame( 'pattern_builder_site_data', $data['code'] );
-			$this->assertStringContainsString( 'The blocks placed from the pattern ' . $slug, $data['message'] );
-			$this->assertSame( $reference . "\n", $this->file( 'parts/header.html' ) );
-		} elseif ( 0 !== strpos( (string) $this->file( 'parts/header.html' ), $reference ) ) {
-			$this->assertStringContainsString( 'The file no longer references ' . $slug, implode( ' ', $data[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] ) );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( $registered, WP_Block_Patterns_Registry::get_instance()->get_registered( $slug )['content'] );
+		$this->assertStringNotContainsString( 'wp-content', $file );
+		if ( 0 !== strpos( $file, $reference ) ) {
+			$said = implode( ' ', $data[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] );
+			$this->assertTrue( false !== strpos( $said, 'The file no longer references ' . $slug ) || false !== strpos( $said, 'The blocks placed from the pattern ' . $slug ), $said );
+		}
+		foreach ( (array) glob( $this->theme_dir . '/patterns/*.php' ) as $made ) {
+			$this->assertStringStartsWith( 'template-media-header-', basename( $made ) );
 		}
 	}
 }

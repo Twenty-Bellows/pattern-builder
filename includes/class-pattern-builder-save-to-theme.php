@@ -294,8 +294,8 @@ class Pattern_Builder_Save_To_Theme {
 		self::$by_witness = false;
 		self::$read_at    = is_numeric( $request[ self::READ_AT ] ) ? (int) $request[ self::READ_AT ] : 0;
 
-		$menus               = $request[ self::CHANGED_MENUS ];
-		self::$changed_menus = is_array( $menus ) ? array_slice( array_map( 'intval', array_filter( $menus, 'is_numeric' ) ), 0, self::MOST_WITNESSES ) : array();
+		$menus                = $request[ self::CHANGED_MENUS ];
+		self::$changed_menus  = is_array( $menus ) ? array_slice( array_map( 'intval', array_filter( $menus, 'is_numeric' ) ), 0, self::MOST_WITNESSES ) : array();
 		$made                 = $request[ self::FALLBACK_MENU ];
 		self::$fallback_menus = array_slice( array_map( 'intval', array_filter( is_array( $made ) ? $made : array( $made ), 'is_numeric' ) ), 0, self::MOST_WITNESSES );
 		self::$file_read      = is_string( $request[ self::FILE_READ ] ) ? $request[ self::FILE_READ ] : null;
@@ -339,10 +339,10 @@ class Pattern_Builder_Save_To_Theme {
 	 * @return void
 	 */
 	private static function forget_editor_evidence() {
-		self::$witnesses     = array();
-		self::$by_witness    = false;
-		self::$read_at       = 0;
-		self::$changed_menus = array();
+		self::$witnesses      = array();
+		self::$by_witness     = false;
+		self::$read_at        = 0;
+		self::$changed_menus  = array();
 		self::$fallback_menus = array();
 		self::$file_read      = null;
 		self::$overwrite      = false;
@@ -745,7 +745,7 @@ class Pattern_Builder_Save_To_Theme {
 			'kept'     => array(),
 			'changed'  => $changed,
 		);
-		$moved   = self::media_as_patterns( self::media_by_copy( $blocks ), $unclaimed, $work );
+		$moved   = self::media_as_patterns( $blocks, $unclaimed, $work );
 		$notes   = $work['notes'];
 		$undo    = $work['undo'];
 		$kept    = $work['kept'];
@@ -1053,6 +1053,129 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
+	 * Blocks in which what is left of a pattern's copy moves as the pattern's own block,
+	 * where the editor left no mark to say so.
+	 *
+	 * WordPress 7.2 marks the one block of a one-block pattern and nothing else; WordPress
+	 * 6.8 marks nothing. So a copy is also known by its place: for each pattern the file
+	 * referenced and lost, each of the pattern's top-level blocks that holds media says by
+	 * which block names the media is reached, and a saved block from which media is reached
+	 * the same way is that block's copy. It moves whole, as one pattern, on either version;
+	 * a picture is never split from the group it came in. A copy that shows the same file
+	 * as the pattern is taken first, then one that only has the pattern's shape.
+	 *
+	 * @param array[]  $blocks Parsed blocks, the ones that hold media marked `pbMedia`.
+	 * @param string[] $lost   The patterns the file referenced and no longer does.
+	 * @return array[]
+	 */
+	private static function media_by_lost_pattern( $blocks, $lost ) {
+		$registry = WP_Block_Patterns_Registry::get_instance();
+		$anchors  = array();
+
+		foreach ( $lost as $slug ) {
+			if ( ! $registry->is_registered( $slug ) ) {
+				continue;
+			}
+
+			$marked = false;
+			$own    = self::with_media_marked( self::expanded( array( self::reference( $slug ) ) ), $marked );
+			foreach ( $marked ? $own : array() as $top ) {
+				foreach ( self::media_paths( $top ) as $reached ) {
+					$anchors[] = array(
+						'slug'  => $slug,
+						'title' => (string) $registry->get_registered( $slug )['title'],
+						'names' => $reached['names'],
+						'media' => $reached['media'],
+					);
+				}
+			}
+		}
+
+		// Twice: by the file shown, then by shape alone.
+		foreach ( $anchors ? array( true, false ) : array() as $same_file ) {
+			$blocks = self::copies_marked( $blocks, $anchors, $same_file );
+		}
+
+		return $blocks;
+	}
+
+	/**
+	 * How each block that holds media is reached from a block: the names on the way down,
+	 * the block's own first, and the files at the end.
+	 *
+	 * @param array $block A parsed block, its media blocks marked `pbMedia`.
+	 * @return array[] Each `names` and `media`.
+	 */
+	private static function media_paths( $block ) {
+		if ( empty( $block['blockName'] ) ) {
+			return array();
+		}
+		if ( ! empty( $block['pbMedia'] ) ) {
+			return array(
+				array(
+					'names' => array( $block['blockName'] ),
+					'media' => $block['pbMedia'],
+				),
+			);
+		}
+
+		$paths = array();
+		foreach ( isset( $block['innerBlocks'] ) ? (array) $block['innerBlocks'] : array() as $inner ) {
+			foreach ( self::media_paths( $inner ) as $reached ) {
+				array_unshift( $reached['names'], $block['blockName'] );
+				$paths[] = $reached;
+			}
+		}
+
+		return $paths;
+	}
+
+	/**
+	 * One list of blocks, and every list below it, with each block that is a lost
+	 * pattern's copy by one of the anchors marked as a copy to move whole.
+	 *
+	 * @param array[] $blocks    Parsed blocks.
+	 * @param array[] $anchors   How the media of each lost pattern's block is reached; an
+	 *                           anchor that found its copy is taken out.
+	 * @param bool    $same_file Whether a copy has to show a file the pattern shows.
+	 * @return array[]
+	 */
+	private static function copies_marked( $blocks, &$anchors, $same_file ) {
+		foreach ( $blocks as $index => $block ) {
+			if ( empty( $block['blockName'] ) || ! empty( $block['pbCopy'] ) || 'core/pattern' === $block['blockName'] ) {
+				continue;
+			}
+
+			foreach ( $anchors as $at => $anchor ) {
+				foreach ( self::media_paths( $block ) as $reached ) {
+					if ( $reached['names'] !== $anchor['names'] || ( $same_file && ! array_intersect_key( $reached['media'], $anchor['media'] ) ) ) {
+						continue;
+					}
+
+					$inside = array();
+					foreach ( self::media_paths( $block ) as $held ) {
+						$inside = array_merge( $inside, $held['media'] );
+					}
+					$block['pbMedia'] = $inside;
+					$block['pbCopy']  = $anchor['slug'];
+					if ( ! self::has_media_pattern_name( $anchor['slug'] ) ) {
+						$block['pbWord'] = $anchor['title'];
+					}
+					$blocks[ $index ] = $block;
+					unset( $anchors[ $at ] );
+					continue 3;
+				}
+			}
+
+			if ( empty( $block['pbMedia'] ) && ! empty( $block['innerBlocks'] ) ) {
+				$blocks[ $index ]['innerBlocks'] = self::copies_marked( $block['innerBlocks'], $anchors, $same_file );
+			}
+		}
+
+		return $blocks;
+	}
+
+	/**
 	 * Whether a pattern's name is one this class gives the patterns it makes.
 	 *
 	 * @param string $slug A namespaced pattern name.
@@ -1109,54 +1232,6 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
-	 * The files of this site a registered pattern holds, as `pbMedia` lists them.
-	 *
-	 * @param string $slug A pattern's name.
-	 * @return array Path from the host's root => the address as written.
-	 */
-	private static function media_of_pattern( $slug ) {
-		$registry = WP_Block_Patterns_Registry::get_instance();
-		if ( ! $registry->is_registered( $slug ) ) {
-			return array();
-		}
-
-		$problems = array();
-		$changed  = false;
-		$notes    = array();
-		$media    = array();
-		$blocks   = self::without_site_addresses( parse_blocks( (string) $registry->get_registered( $slug )['content'] ), $problems, $changed, true, $notes );
-		foreach ( self::every_block( $blocks ) as $block ) {
-			if ( ! empty( $block['pbMedia'] ) ) {
-				$media = array_merge( $media, $block['pbMedia'] );
-			}
-		}
-
-		return $media;
-	}
-
-	/**
-	 * The refusal for blocks that were a pattern's, hold media, and cannot be shown to have
-	 * been changed by anyone: writing them out would copy the pattern's media into new files
-	 * for a difference that may be the editor's own.
-	 *
-	 * @param string $slug    The pattern.
-	 * @param string $address One of the files.
-	 * @return WP_Error
-	 */
-	private static function lost_media_pattern_refusal( $slug, $address ) {
-		return self::site_data_refusal(
-			array(
-				sprintf(
-					/* translators: 1: pattern slug, 2: a URL on this site. */
-					__( 'The blocks placed from the pattern %1$s do not read as that pattern any more, and they hold a file of this site, %2$s. Writing them out would copy the pattern and its media into new files, so it is refused. If you changed those blocks, make the change to the pattern itself in Pattern Builder; if you did not, reload the editor and save again.', 'pattern-builder' ),
-					$slug,
-					$address
-				),
-			)
-		);
-	}
-
-	/**
 	 * Make a theme pattern of each block that holds a file of the media library or the
 	 * theme, and put a reference in its place.
 	 *
@@ -1178,8 +1253,9 @@ class Pattern_Builder_Save_To_Theme {
 	 * @return array[]|WP_Error The blocks, or why a pattern could not be written.
 	 */
 	private static function media_as_patterns( $blocks, $unclaimed, &$work ) {
-		$work['own']     = array();
-		$work['foreign'] = array();
+		$work['own'] = array();
+		$lost        = array_values( array_diff( $unclaimed, $work['restored'] ) );
+		$blocks      = self::media_by_lost_pattern( self::media_by_copy( $blocks ), $lost );
 
 		foreach ( array_unique( $unclaimed ) as $slug ) {
 			if ( in_array( $slug, $work['restored'], true ) ) {
@@ -1187,8 +1263,6 @@ class Pattern_Builder_Save_To_Theme {
 			}
 			if ( self::is_own_media_pattern( $work['store'], $slug, $work['owner'] ) ) {
 				$work['own'][] = $slug;
-			} elseif ( ! isset( self::$witnesses[ $slug ] ) ) {
-				$work['foreign'][ $slug ] = self::media_of_pattern( $slug );
 			}
 		}
 
@@ -1201,8 +1275,7 @@ class Pattern_Builder_Save_To_Theme {
 	 *
 	 * @param array[] $blocks Parsed blocks.
 	 * @param array   $work   The save, as `media_as_patterns()` describes it, with `own`,
-	 *                        its patterns that may be written over, and `foreign`, the
-	 *                        media of each lost pattern no witness spoke for.
+	 *                        its patterns that may be written over.
 	 * @return array[]|WP_Error
 	 */
 	private static function media_as_patterns_in( $blocks, &$work ) {
@@ -1234,18 +1307,6 @@ class Pattern_Builder_Save_To_Theme {
 				$over = $work['own'][0];
 			}
 			$work['own'] = array_values( array_diff( $work['own'], array( $over ) ) );
-
-			if ( '' === $over ) {
-				if ( '' !== $copy && ! isset( self::$witnesses[ $copy ] ) ) {
-					return self::lost_media_pattern_refusal( $copy, (string) reset( $media ) );
-				}
-				foreach ( '' === $copy ? $work['foreign'] : array() as $slug => $held ) {
-					$shared = array_intersect_key( $media, $held );
-					if ( $shared ) {
-						return self::lost_media_pattern_refusal( $slug, (string) reset( $shared ) );
-					}
-				}
-			}
 
 			$unmarked = false;
 			$content  = serialize_blocks( self::without_pattern_marks( array( $block ), $unmarked ) );
@@ -1307,31 +1368,188 @@ class Pattern_Builder_Save_To_Theme {
 				}
 			}
 			if ( $left ) {
-				return self::site_data_refusal(
-					array(
-						sprintf(
-							/* translators: 1: block name, 2: URLs on this site. */
-							__( 'A %1$s block points at a file of this site, %2$s, and that could not be moved into the theme. A file is moved when an Image, Cover, Video, Audio, File or Media & Text block shows it and the file is there to copy; one named only in a `srcset` or a `style`, or one that is missing, is not. Put the file in the theme’s own folder and name it from a pattern, or use one of those blocks.', 'pattern-builder' ),
-							$block['blockName'],
-							implode( ', ', array_unique( $left ) )
-						),
-					)
-				);
+				// One file, however many ways the block named it; in full where it was.
+				$files = array();
+				foreach ( $left as $url ) {
+					$at  = self::located( $url );
+					$key = null === $at ? $url : $at['path'];
+					if ( ! isset( $files[ $key ] ) || 0 !== strpos( $files[ $key ], 'http' ) ) {
+						$files[ $key ] = $url;
+					}
+				}
+
+				return self::site_data_refusal( array_map( array( __CLASS__, 'unmoved_file_problem' ), array_fill( 0, count( $files ), $block['blockName'] ), array_values( $files ) ) );
 			}
 
 			if ( $existing ) {
 				$work['kept'][] = $saved->name;
 			}
-			$work['notes'][] = sprintf(
-				/* translators: 1: block name, 2: the pattern's title, in quotes. */
-				__( 'A %1$s block held a file of this site, which a template file cannot reach. The block was moved into the theme as the pattern %2$s, with its file, and the template references the pattern.', 'pattern-builder' ),
-				$block['blockName'],
-				'“' . $saved->title . '”'
-			);
+			$work['notes'][] = '' === $copy || $copy === $saved->name
+				? sprintf(
+					/* translators: 1: block name, 2: the pattern's title, in quotes. */
+					__( 'A %1$s block held a file of this site, which a template file cannot reach. The block was moved into the theme as the pattern %2$s, with its file, and the template references the pattern.', 'pattern-builder' ),
+					$block['blockName'],
+					'“' . $saved->title . '”'
+				)
+				: sprintf(
+					/* translators: 1: pattern slug, 2: the new pattern's title, in quotes. */
+					__( 'The blocks placed from the pattern %1$s are not that pattern as they are here, and they hold a file of this site, which a template file cannot reach. They were written as the pattern %2$s, which is this template’s own, and the template references it. %1$s itself was not changed.', 'pattern-builder' ),
+					$copy,
+					'“' . $saved->title . '”'
+				);
 			$work['notes'] = array_merge( $work['notes'], Pattern_Builder_Site_Data::messages( $removed ) );
 
 			$blocks[ $index ] = self::reference( $saved->name );
 			$work['changed']  = true;
+		}
+
+		return $blocks;
+	}
+
+	/**
+	 * What is said of a file that was to move into the theme and did not, by why.
+	 *
+	 * @param string $name A block's name.
+	 * @param string $url  The file's address.
+	 * @return string
+	 */
+	private static function unmoved_file_problem( $name, $url ) {
+		$at      = self::located( $url );
+		$path    = null === $at ? '' : rawurldecode( $at['path'] );
+		$missing = false;
+		foreach ( array(
+			wp_get_upload_dir()['baseurl'] => wp_get_upload_dir()['basedir'],
+			get_stylesheet_directory_uri() => get_stylesheet_directory(),
+			get_template_directory_uri()   => get_template_directory(),
+		) as $base => $folder ) {
+			$prefix = trailingslashit( (string) wp_parse_url( $base, PHP_URL_PATH ) );
+			if ( '' !== $path && 0 === strpos( $path, $prefix ) ) {
+				$missing = ! is_file( trailingslashit( $folder ) . substr( $path, strlen( $prefix ) ) );
+				break;
+			}
+		}
+
+		return $missing
+			? sprintf(
+				/* translators: 1: block name, 2: a URL on this site. */
+				__( 'A %1$s block shows %2$s, and there is no such file on this site’s disk to move into the theme. Choose the picture again, or take the block out.', 'pattern-builder' ),
+				$name,
+				$url
+			)
+			: sprintf(
+				/* translators: 1: block name, 2: a URL on this site. */
+				__( 'A %1$s block shows %2$s, which could not be moved into the theme: it is not a kind of file the media library accepts, it belongs to another theme, or the theme’s assets folder would not take it. Put the file in the theme’s own folder and name it from a pattern.', 'pattern-builder' ),
+				$name,
+				$url
+			);
+	}
+
+	/**
+	 * Move the media a template places directly into patterns of the theme, for a write
+	 * that does nothing else to the markup: an agent's.
+	 *
+	 * This is the step a Save in the Site Editor takes for the same blocks, by the same
+	 * code: each block that shows a file of this site's media library, or of the theme,
+	 * becomes a pattern made for the template, written as every theme pattern is, and the
+	 * markup references it. Markup that holds no such block comes back as it was given.
+	 *
+	 * @param string $content Block markup.
+	 * @param string $type    "template" or "template-part".
+	 * @param string $slug    Template slug.
+	 * @param string $title   The template's title.
+	 * @param string $file    The template's file as it is now; empty when there is none.
+	 * @return array|WP_Error { content, notes, undo }: the markup to write, what a person
+	 *                        should know, and what `undo_media_patterns()` takes when the
+	 *                        template's own write then fails.
+	 */
+	public static function with_media_in_patterns( $content, $type, $slug, $title, $file = '' ) {
+		$content = (string) $content;
+		$marked  = false;
+		$blocks  = self::with_media_marked( parse_blocks( $content ), $marked );
+		if ( ! $marked ) {
+			return array(
+				'content' => $content,
+				'notes'   => array(),
+				'undo'    => array(),
+			);
+		}
+
+		// The file's references the new markup no longer holds, each as often as it lost it.
+		$unclaimed = self::references_in( array( (string) $file ) );
+		foreach ( self::references_in( array( $content ) ) as $held ) {
+			$at = array_search( $held, $unclaimed, true );
+			if ( false !== $at ) {
+				array_splice( $unclaimed, $at, 1 );
+			}
+		}
+
+		$folders = get_block_theme_folders( get_stylesheet() );
+		$work    = array(
+			'title'    => (string) $title,
+			'owner'    => array(
+				'path'      => $folders[ Pattern_Builder_Template_Store::post_type( $type ) ] . '/' . $slug,
+				'post_type' => Pattern_Builder_Template_Store::post_type( $type ),
+				'slug'      => (string) $slug,
+			),
+			'store'    => new Pattern_File_Store(),
+			'restored' => array(),
+			'notes'    => array(),
+			'undo'     => array(),
+			'kept'     => array(),
+			'changed'  => false,
+		);
+		$moved   = self::media_as_patterns( $blocks, $unclaimed, $work );
+		if ( is_wp_error( $moved ) ) {
+			self::undo_writes( $work['undo'] );
+
+			return $moved;
+		}
+
+		return array(
+			'content' => serialize_blocks( $moved ),
+			'notes'   => array_values( array_unique( $work['notes'] ) ),
+			'undo'    => $work['undo'],
+		);
+	}
+
+	/**
+	 * Takes back the patterns and files `with_media_in_patterns()` wrote, for a template
+	 * whose own write then failed.
+	 *
+	 * @param array[] $undo What `with_media_in_patterns()` answered under `undo`.
+	 * @return void
+	 */
+	public static function undo_media_patterns( $undo ) {
+		self::undo_writes( (array) $undo );
+	}
+
+	/**
+	 * Blocks in which each one that shows a file of the media library or the theme is
+	 * marked `pbMedia`, its files addressed in full, and nothing else is touched.
+	 *
+	 * @param array[] $blocks Parsed blocks.
+	 * @param bool    $marked Set true when a block was marked.
+	 * @return array[]
+	 */
+	private static function with_media_marked( $blocks, &$marked ) {
+		foreach ( $blocks as $index => $block ) {
+			if ( empty( $block['blockName'] ) || 'core/pattern' === $block['blockName'] ) {
+				continue;
+			}
+
+			$found = self::nothing_found();
+			self::block_as_paths( $block, $found );
+
+			if ( $found['media'] ) {
+				$media            = array();
+				$ignored          = array();
+				$block            = self::with_media_absolute( $block, $media, $ignored );
+				$block['pbMedia'] = $media;
+				$blocks[ $index ] = $block;
+				$marked           = true;
+			} elseif ( ! empty( $block['innerBlocks'] ) ) {
+				$blocks[ $index ]['innerBlocks'] = self::with_media_marked( $block['innerBlocks'], $marked );
+			}
 		}
 
 		return $blocks;
@@ -2953,22 +3171,42 @@ class Pattern_Builder_Save_To_Theme {
 				}
 			}
 
-			// A list of addresses, or a style that names one, is read for files only.
-			foreach ( array( 'srcset', 'style' ) as $name ) {
-				$value = $processor->get_attribute( $name );
-				if ( ! is_string( $value ) || ! preg_match_all( '#(?:https?:)?//[^\s,"\')]+|(?<![\w.:/-])/[^\s,"\')]+#', $value, $addresses ) ) {
-					continue;
+			// The other sizes of a picture, listed from this site, are left out: a theme
+			// carries the one file its block shows, and has no sizes to list.
+			$sizes = $processor->get_attribute( 'srcset' );
+			if ( is_string( $sizes ) ) {
+				$kept = array();
+				foreach ( preg_split( '/,(?=\s)|,$/', $sizes ) as $candidate ) {
+					$candidate = trim( $candidate );
+					$address   = (string) strtok( $candidate, " \t\n\r" );
+					if ( '' !== $candidate && null === self::located( $address ) ) {
+						$kept[] = $candidate;
+					}
 				}
+				if ( implode( ', ', $kept ) !== trim( $sizes ) ) {
+					if ( $kept ) {
+						$processor->set_attribute( 'srcset', implode( ', ', $kept ) );
+					} else {
+						$processor->remove_attribute( 'srcset' );
+						$processor->remove_attribute( 'sizes' );
+					}
+					$changed          = true;
+					$found['notes'][] = __( 'The other sizes of a picture that were listed from this site (its srcset) were left out: the theme has the one file the block shows.', 'pattern-builder' );
+				}
+			}
 
-				$full = $value;
+			// A style that names a file is read for it, and written in full when asked.
+			$style = $processor->get_attribute( 'style' );
+			if ( is_string( $style ) && preg_match_all( '#(?:https?:)?//[^\s,"\')]+|(?<![\w.:/-])/[^\s,"\')]+#', $style, $addresses ) ) {
+				$full = $style;
 				foreach ( $addresses[0] as $address ) {
 					$as = self::address_as_path( $address, $found );
 					if ( $found['absolute'] && $as !== $address ) {
 						$full = str_replace( $address, $as, $full );
 					}
 				}
-				if ( $full !== $value ) {
-					$processor->set_attribute( $name, $full );
+				if ( $full !== $style ) {
+					$processor->set_attribute( 'style', $full );
 					$changed = true;
 				}
 			}
@@ -3030,11 +3268,14 @@ class Pattern_Builder_Save_To_Theme {
 			if ( $under( $base ) ) {
 				$port = wp_parse_url( $base, PHP_URL_PORT );
 
+				// A file is the same file whatever is asked of it after a question mark.
+				$file = (string) preg_replace( '/[?#].*$/', '', $path );
+
 				return array(
 					'kind'    => 'media',
-					'path'    => $path,
+					'path'    => $file,
 					'full'    => $full,
-					'address' => wp_parse_url( $base, PHP_URL_SCHEME ) . '://' . wp_parse_url( $base, PHP_URL_HOST ) . ( $port ? ':' . $port : '' ) . $path,
+					'address' => wp_parse_url( $base, PHP_URL_SCHEME ) . '://' . wp_parse_url( $base, PHP_URL_HOST ) . ( $port ? ':' . $port : '' ) . $file,
 				);
 			}
 		}

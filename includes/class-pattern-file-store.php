@@ -2194,6 +2194,23 @@ class Pattern_File_Store {
 			(string) $pattern->content
 		);
 
+		// And the same file named by a style, which a pattern file writes as the same call.
+		$pattern->content = preg_replace_callback(
+			'/\burl\(\s*(&quot;|&#0?39;|["\']?)(' . $bases . ')\/([A-Za-z0-9\/._~%-]+)\1\s*\)/',
+			static function ( $matches ) use ( $child ) {
+				$path = $matches[3];
+
+				if ( preg_match( '#(^|/)\.{1,2}(/|$)#', $path ) ) {
+					return $matches[0];
+				}
+
+				$from_parent = $child !== $matches[2] && file_exists( get_stylesheet_directory() . '/' . $path );
+
+				return 'url(' . Pattern_Builder_Assets::theme_reference( $path, $from_parent ) . ')';
+			},
+			(string) $pattern->content
+		);
+
 		return $pattern;
 	}
 
@@ -2316,7 +2333,13 @@ class Pattern_File_Store {
 				return false;
 			}
 
-			$download_file = download_url( $url );
+			// A file of the media library that is on this server's disk is copied from
+			// there: a site cannot always reach itself over HTTP, and need not.
+			$on_disk       = self::upload_on_disk( $url );
+			$download_file = '' === $on_disk ? download_url( $url ) : wp_tempnam( basename( $url ) );
+			if ( '' !== $on_disk && ( ! $download_file || ! copy( $on_disk, $download_file ) ) ) {
+				$download_file = download_url( $url );
+			}
 
 			if ( is_wp_error( $download_file ) ) {
 				$parsed_url = wp_parse_url( $url );
@@ -2394,7 +2417,48 @@ class Pattern_File_Store {
 			$pattern->content = $in_attributes;
 		}
 
+		// A picture a style names, as a background written into a block's own HTML is.
+		$in_styles = preg_replace_callback(
+			'/\burl\(\s*(&quot;|&#0?39;|["\']?)(' . preg_quote( $home_url, '/' ) . '[^"\'()&\s]+)\1\s*\)/',
+			function ( $matches ) use ( $download_and_save ) {
+				$new_url = $download_and_save( $matches[2] );
+				if ( $new_url ) {
+					return 'url(' . Pattern_Builder_Assets::theme_reference( $new_url ) . ')';
+				}
+				return $matches[0];
+			},
+			(string) $pattern->content
+		);
+
+		if ( is_string( $in_styles ) ) {
+			$pattern->content = $in_styles;
+		}
+
 		return $pattern;
+	}
+
+	/**
+	 * Where on this server's disk a file of the media library is, by its address.
+	 *
+	 * @param string $url An address.
+	 * @return string The path; empty when the address is not under the uploads folder, names
+	 *                a query, or no such file is there.
+	 */
+	private static function upload_on_disk( $url ) {
+		$uploads = wp_get_upload_dir();
+		$base    = trailingslashit( $uploads['baseurl'] );
+		if ( 0 !== strpos( $url, $base ) || false !== strpos( $url, '?' ) || false !== strpos( $url, '#' ) ) {
+			return '';
+		}
+
+		$relative = rawurldecode( substr( $url, strlen( $base ) ) );
+		if ( preg_match( '#(^|/)\.{1,2}(/|$)#', $relative ) ) {
+			return '';
+		}
+
+		$path = trailingslashit( $uploads['basedir'] ) . $relative;
+
+		return is_file( $path ) && is_readable( $path ) ? $path : '';
 	}
 
 	/**
