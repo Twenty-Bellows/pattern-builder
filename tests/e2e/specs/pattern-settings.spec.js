@@ -615,6 +615,20 @@ test.describe( 'A site pattern’s settings', () => {
 		);
 
 		if ( coreShowsThem ) {
+			// WordPress 7.2 has a menu of its own for a site pattern, so the panel adds
+			// only what that menu cannot do.
+			await expect(
+				patternBuilder.settings.getByRole( 'button', {
+					name: 'Actions',
+					exact: true,
+				} )
+			).toHaveCount( 1 );
+			await expect(
+				panel.getByRole( 'button', {
+					name: 'Convert to Theme Pattern',
+				} )
+			).toBeVisible();
+
 			// WordPress 7.2 shows a site pattern's name and description itself.
 			await expect(
 				panel.getByLabel( 'Name', { exact: true } )

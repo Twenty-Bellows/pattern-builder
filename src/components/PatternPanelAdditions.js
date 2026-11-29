@@ -4,6 +4,7 @@ import {
 	store as editorStore,
 } from '@wordpress/editor';
 import {
+	Button,
 	DropdownMenu,
 	MenuGroup,
 	MenuItem,
@@ -190,6 +191,36 @@ export function PatternActionsMenu( { patternPost, postType } ) {
 }
 
 /**
+ * The one thing to do with a site pattern that WordPress 7.2's own menu beside its name
+ * does not offer. That menu duplicates, exports and deletes; a second menu under it would
+ * say most of the same again.
+ *
+ * @param {Object} props             Component props.
+ * @param {Object} props.patternPost The pattern's record, as last saved.
+ * @param {string} props.postType    'pb_pattern' or 'wp_block'.
+ */
+function PatternConversionButton( { patternPost, postType } ) {
+	const { isConverting, startConverting, label, dialog } =
+		usePatternConversion( { patternPost, postType } );
+
+	return (
+		<>
+			<Button
+				__next40pxDefaultSize
+				className="pattern-builder-settings__actions"
+				variant="secondary"
+				isBusy={ isConverting }
+				disabled={ isConverting }
+				onClick={ startConverting }
+			>
+				{ label }
+			</Button>
+			{ dialog }
+		</>
+	);
+}
+
+/**
  * The pattern's copy on the cloud, for a site that is connected.
  *
  * @param {Object} props             Component props.
@@ -354,10 +385,17 @@ export const PatternBuilderPanel = ( { patternPost, record, postType } ) => {
 						postType === THEME_PATTERN ? [] : shownByTheEditor()
 					}
 				/>
-				<PatternActionsMenu
-					patternPost={ patternPost }
-					postType={ postType }
-				/>
+				{ inSidebar ? (
+					<PatternConversionButton
+						patternPost={ patternPost }
+						postType={ postType }
+					/>
+				) : (
+					<PatternActionsMenu
+						patternPost={ patternPost }
+						postType={ postType }
+					/>
+				) }
 			</PluginDocumentSettingPanel>
 
 			<PatternCloud patternPost={ patternPost } postType={ postType } />

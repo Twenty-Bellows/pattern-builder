@@ -123,7 +123,8 @@ foot of the panel (`PatternActionsMenu`). `usePatternActions` and
 `usePatternConversion` hold what each does and the question it may have to ask
 first; the browse screen's Source and Actions panels are buttons over the same
 two hooks. The editor's own Options menu is not used: on 7.2 its slot for
-plugins is a submenu called Panels.
+plugins is a submenu called Panels. On 7.2 a theme pattern's actions are in the
+editor's own menu instead ([below](#on-wordpress-72-the-editors-own-fields)).
 
 **The cloud keeps one small panel.** A connected site gets a *Cloud* panel
 under the pattern's, holding `PatternCloudControls`. It is a panel because it
@@ -152,16 +153,23 @@ pattern's settings that way, and the plugin's panel is not rendered for one.
   layout, the two toggles inline, and the rest as the children of an
   *Advanced* group in the `details` layout.
 - **The module.** `src/site-editor/pattern-settings-fields.js` supplies what
-  PHP cannot: the Categories control, which is `PatternCategoriesControl`
-  itself, so the offer to add a category to the theme is the same one; what the
-  collapsed Categories and Starter pattern for rows show; and the suggestions
-  for Block Types and Template Types.
+  PHP cannot. The Categories control is `PatternCategoriesControl` itself, so
+  the offer to add a category to the theme is the same one. Starter pattern
+  for, Block Types and Template Types are the controls of
+  `src/components/PatternTokenFields.js`, which the plugin's panel renders
+  too: each suggests what this site has and takes anything typed, because a
+  pattern file may name a post type, a block or a template this site lacks.
+  No field carries a list of `elements`, which would have the form refuse
+  whatever is not on it. And a field that has been emptied is written as
+  something a save takes away — empty text, or `null` for the viewport width,
+  which the controller reads as "none" where it reads an absent one as "leave
+  it".
 - **The edit reaches the file.** The sidebar's form calls `editEntityRecord`
   for `postType` / `pb_pattern` with the id of the pattern being edited, which
   is the edit the plugin's own panel staged; Save writes it through the same
   controller.
 
-Four things had to give way for it.
+Three things had to give way for it.
 
 The summary that holds the form is the one `removeEditorPanel( 'post-status' )`
 took away, and the editor hides every field it does not know by name when that
@@ -171,20 +179,32 @@ answers for both the screen and the editor bundle).
 
 With the summary comes WordPress's *Delete permanently* button, which would
 delete a pattern's file without saying where the pattern is used. It has no
-filter, so a style hides it while a theme pattern is being edited, and Delete
-stays the plugin's.
+filter, so a style hides it while a theme pattern is being edited. The class
+the style reads is printed by the server on the edit-mode screen
+(`Pattern_Builder_Admin::mark_edit_mode()`) as well as set by
+`PatternEditingMarker`, so the button stays away if the editor bundle does not
+run. And because WordPress's editor leaves for `edit.php?post_type=pb_pattern`
+after it deletes a post of any type — a list table the rowless type does not
+have — `redirect_theme_pattern_list()` sends whoever lands there to the
+plugin's screen.
 
 WordPress also gives every post type a set of actions for the menu beside the
-post's name. `register_actions()` unregisters them for `pb_pattern` — Trash
-there would delete the file, the others act on a row, and Rename is the Name
-field — and registers the plugin's five in their place, so on 7.2 that menu is
-the Actions menu. An entry's callback does nothing but
-`doAction( 'patternBuilder.patternAction', … )`; `PatternActionsListener`, in
-the editor bundle, hears it and runs the same `usePatternMenu()` item the
-panel's menu would have, with the dialogs it may need. That is the one place a
-module leans on the classic bundle, and it can: the entries exist only for a
-theme pattern, which is only ever shown by an editor, and the bundle is
-enqueued on every editor screen.
+post's name: Trash, which for a theme pattern would delete the file, and
+others that act on a row; with the Gutenberg plugin there are more, and any
+plugin may add its own. `register_theme_pattern_actions()` runs last on
+`wp_entity_actions_api_init` and unregisters every action of `pb_pattern`,
+whoever registered it — nothing but this plugin knows what a pattern kept as a
+file is — and then registers `theme_pattern_actions()`: Duplicate, the two
+exports, Move to site and Delete, with the script module
+`@pattern-builder/theme-pattern-actions`. They are registered for the theme
+pattern's own entity, which no list shows, so they are the editor's without
+being marked for it; and their ids are their own, because the Patterns list
+has actions under the names they would otherwise share. Each works on the
+pattern it is handed, with the requests and the questions of
+`src/site-editor/operations.js` and `dialogs.js`, and then takes the editor
+where the pattern now is: to the copy, to the site pattern it became, or back
+to the plugin's screen. Someone who cannot manage the theme is offered none,
+and where the theme cannot be written only the exports.
 
 What is left of the plugin's in the document tab is the notice for a pattern
 whose file is a program and the line saying where a copied pattern came from,
@@ -193,25 +213,47 @@ both in the summary's `PluginPostStatusInfo` slot, and the Cloud panel.
 A site pattern on 7.2 keeps WordPress's own sidebar — its name in the card,
 its Description field, its sync status — and the plugin's *Pattern* panel
 leaves Name and Description out there, keeping Synced, which WordPress shows
-but does not let anyone change, the Slug and the Actions menu.
+but does not let anyone change, and the Slug. WordPress's menu beside the name
+duplicates, exports and deletes a site pattern, so the panel has no menu of its
+own there: only the conversion to a theme pattern, which that menu cannot
+offer, as a button.
+
+### Before 7.2, a theme pattern inside another editor
+
+The plugin's own screen removes the summary of a post from the document tab.
+A theme pattern can also be reached from a page — *Edit original* swaps it into
+the page editor's canvas — and there nothing had removed it: the status, the
+dates, and a Trash that is a `DELETE` of the pattern's file. The editor has no
+way to put a removed panel back when the page returns, so
+`PatternEditingMarker` marks the page while a theme pattern is the document on
+a WordPress older than 7.2, and a style hides the summary and its card. The
+same goes for a site pattern's Description in WordPress's own editor before
+7.2: the card there edits it, so the plugin's panel leaves it out everywhere
+but on its own screen, where the card is put away.
 
 ### A block's panel
 
 `registerPatternBlockSettings()` adds an `editor.BlockEdit` filter that gives
 the selected block one panel in the block inspector, titled with the block,
 when the document is a pattern of either kind, the block can be edited freely,
-and WordPress can connect at least one of its attributes.
+and WordPress can connect at least one of its attributes. On 7.2 the inspector
+has a Content tab, which is where it opens, so the panel is in that group
+there; before, it is in the default one.
 
 - **Allow overrides**, for a synced pattern. Turning it on names the block and
   binds every attribute nothing else is connected to (`withOverrides()`);
   turning it off takes only the overrides away (`withoutOverrides()`), and
-  leaves the name.
+  leaves the name. A block whose every attribute is connected to something
+  else has nothing left to allow, and is not offered it.
 - **Name**, shown while overrides are on, in the panel rather than in a
   dialog. `suggestName()` fills it with what the block says — its text cut at
   a word, or the block's title when it says nothing — and never with a name
-  another block of the pattern has. The field can be emptied to type a new
-  name, but the block keeps the last one until there is another: a pattern is
-  never saved with overrides stored under nothing.
+  another block of the pattern has. A name is kept without the spaces around
+  it. The field can hold a name the block cannot take — nothing, or the name
+  under which another block allows overrides, with which it would share one
+  place in every instance — and says so; the block keeps the last name it had
+  until there is another, so a pattern is never saved with overrides stored
+  under nothing or under another block's name.
 - **Attributes**, one row for each attribute WordPress can connect, reading
   *Not connected*, the name WordPress gives the pattern overrides source, or
   the field it is connected to. See [below](#pattern-bindings).
@@ -229,30 +271,46 @@ renames either, the cost is a second control beside the plugin's, and
 
 An instance stores what was changed in it under the block's name, so turning a
 block's overrides off, or renaming it, sends every place that filled it back
-to the pattern's own content with nothing to say so. The agent interface
-refuses such a write ([`abilities.md`](abilities.md)); the editor asks.
+to the pattern's own content with nothing to say so.
 
+**The server is the gate for a theme pattern**, as it is for a delete. The
+route that saves one refuses a change that takes a name away from places that
+fill it — `pattern_builder_overrides_in_use`, 409, carrying the names that go,
+the names that are new and the places — unless the request says
+`confirmedOverrides`. Nothing is written first. That holds for every way a
+save is made: the top bar, the keyboard, the panel that saves several changed
+things at once, any other client. `Pattern_Builder_Usage::overrides_lost()` is
+the detection, and the `update-pattern` ability refuses with it too, in its own
+words and with its own way through (`dropSlots`); an ability writes through the
+store and not through this route, so nothing is asked twice.
+
+**The editor asks, on either side of the save.**
 `registerOverrideChangeGuard()` hooks `editor.preSavePost`, the filter
-WordPress awaits before it saves. `overrideChanges()` compares the names in the
-pattern as last saved with the names in the content about to be saved. When
-some are gone it asks `GET /pattern-builder/v1/filled-overrides` — `type`,
-`id` and the `names` — which answers the places that fill any of them, each
-with the names it fills, from the same `Pattern_Builder_Usage` walk the
-abilities use; it reads and changes nothing, and is for whoever may save the
-pattern. Nothing fills them: the save goes ahead unasked. Otherwise
-`PatternOverridesDialog` lists the names and the places, and Save waits on the
-answer. Cancel rejects the filter, which is how a save is called off, and takes
-down the *Updating failed* notice the editor raises for any rejection, in the
-same turn it goes up.
+WordPress awaits before it saves from the top bar. `overrideChanges()` compares
+the names in the pattern as last saved with the names about to be saved, and
+when some are gone asks `GET /pattern-builder/v1/filled-overrides` — `type`,
+`id` and the `names` — which answers the places that fill any of them; it reads
+and changes nothing, and is for whoever may save the pattern. Nothing fills
+them: the save goes ahead unasked. Otherwise `PatternOverridesDialog` lists the
+names and the places and Save waits. A yes is carried to the server by
+`src/utils/overrideConfirmation.js`: good for one request, taken by the
+middleware that sends it, and gone after two seconds if no request came.
+Cancel rejects the filter, which is how a save is called off, and takes down
+the notice the editor raises for a rejection — the one that says this save
+failed, not an earlier save's that says it worked.
 
-It covers both kinds of pattern. WordPress's own question for a site pattern
-is asked by the control the plugin hides, at the moment overrides are turned
-off and whether or not anything uses the pattern, and it has none for a
-rename.
+A save that did not wait for that filter reaches the server unconfirmed and is
+refused. The dialog reads the refusal out of the entity's last save error
+(`useRefusedSave()`), asks with the places the refusal carries, and on a yes
+saves again with the word. So the question is the same wherever the save came
+from, and the file is never written before it is answered.
 
-The filter is the editor's, for the document it is saving. A record saved some
-other way — by an agent, or by code that calls the entity's save itself — is not
-asked about here; the abilities have their own refusal.
+**A site pattern is asked about by the editor only.** It is saved through
+WordPress's own route, which this plugin does not intercept, so the filter is
+all there is: a save that does not wait for it is not asked about. WordPress's
+own question for a site pattern is asked by the control the plugin hides, at
+the moment overrides are turned off and whether or not anything uses the
+pattern, and it has none for a rename.
 
 ## The Site Editor's Patterns list
 
@@ -1487,6 +1545,10 @@ rather than at each caller. WordPress registers a pattern under whatever its
 `Slug:` header says, so a bare name registers something no `core/pattern`
 reference can reach — and an unresolved reference renders as nothing rather
 than as an error.
+
+The same door refuses a name that ends at its namespace
+(`pattern_builder_invalid_name`): with no slug the file would be named after
+the theme, and a rename to it would delete the pattern it was.
 
 ## What a pattern file carries
 
