@@ -25,30 +25,36 @@ describe( 'the tabs', () => {
 			'Theme',
 			'User',
 			'Plugin',
-			'Uploaded',
+			'My collections',
 			'Directory',
-			'Agents',
+			'Agent',
 		] );
 	} );
 
-	it( 'lead with what the Site Editor has no place for, and keep Theme', () => {
+	it( 'lead with what the Site Editor has no place for, and keep the two lists it leaves patterns out of', () => {
 		expect( keys( withSiteEditor ) ).toEqual( [
 			'uploaded',
 			'community',
 			'agents',
 			'theme',
+			'plugin',
 		] );
 		expect( labels( withSiteEditor ) ).toEqual( [
 			'My collections',
 			'Directory',
 			'Agent',
 			'Theme',
+			'Plugin',
 		] );
 	} );
 
-	it( 'keep one key for a tab whatever it is called, so an address holds', () => {
-		keys( withSiteEditor ).forEach( ( key ) =>
-			expect( keys( before ) ).toContain( key )
+	it( 'give a tab one key and one name on every WordPress', () => {
+		const names = Object.fromEntries(
+			before.map( ( tab ) => [ tab.key, tab.label ] )
+		);
+
+		withSiteEditor.forEach( ( tab ) =>
+			expect( names[ tab.key ] ).toBe( tab.label )
 		);
 	} );
 } );
@@ -77,20 +83,17 @@ describe( 'the tab the screen opens on', () => {
 		);
 	} );
 
-	it.each( [ 'user', 'plugin' ] )(
-		'is Theme for %s on 7.2, where that tab’s patterns are in the Site Editor',
-		( requested ) => {
-			[ false, true ].forEach( ( connected ) =>
-				expect(
-					initialTab( {
-						tabs: withSiteEditor,
-						connected,
-						requested,
-					} )
-				).toBe( 'theme' )
-			);
-		}
-	);
+	it( 'is Theme for user on 7.2, where that tab’s patterns are in the Site Editor', () => {
+		[ false, true ].forEach( ( connected ) =>
+			expect(
+				initialTab( {
+					tabs: withSiteEditor,
+					connected,
+					requested: 'user',
+				} )
+			).toBe( 'theme' )
+		);
+	} );
 
 	it( 'is Theme for an address naming no tab there has ever been', () => {
 		[ before, withSiteEditor ].forEach( ( tabs ) =>

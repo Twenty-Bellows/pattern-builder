@@ -13,7 +13,6 @@ import { __ } from '@wordpress/i18n';
 import { pencil } from '@wordpress/icons';
 
 import { hasInstances, instancesFromError } from '../utils/patternDeletion';
-import { downloadPatternJson } from '../utils/patternExport';
 import {
 	DeleteQuestion,
 	MoveQuestion,
@@ -247,26 +246,6 @@ export async function startCopyToTheme( item ) {
 	}
 }
 
-/**
- * Hands the browser a plugin's pattern as the JSON the plugin's own screens export.
- *
- * @param {Object} item A row of the Patterns list.
- */
-export function exportPluginPattern( item ) {
-	downloadPatternJson( {
-		title: getPatternTitle( item ),
-		slug: String( item.name || '' )
-			.split( '/' )
-			.slice( 1 )
-			.join( '/' ),
-		description: item.description,
-		categories: item.categories,
-		keywords: item.keywords,
-		viewportWidth: item.viewportWidth,
-		content: item.content,
-	} );
-}
-
 const actions = {
 	'pattern-builder-move-to-theme': {
 		isEligible: ( item ) => getPatternKind( item ) === 'site',
@@ -348,10 +327,6 @@ const actions = {
 		isEligible: isThemePatternItem,
 		callback: ( [ item ] ) =>
 			once( `delete:${ item.name }`, () => startDelete( item ) ),
-	},
-	'pattern-builder-export': {
-		isEligible: ( item ) => getPatternKind( item ) === 'plugin',
-		callback: ( [ item ] ) => exportPluginPattern( item ),
 	},
 };
 

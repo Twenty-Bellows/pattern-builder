@@ -89,10 +89,10 @@ The adapter is never bundled: 0.7.0 deprecated that in favor of the plugin.
 - **The calling convention above stops mattering.** The adapter picks the
   method and supplies the `input` wrapper.
 
-The Agents tab on the browse page is how a person connects one: it checks the
+The Agent tab on the browse page is how a person connects one: it checks the
 adapter and Application Passwords, creates the password, and hands over a
 message for Claude to set the connection up from
-([architecture](architecture.md#the-agents-tab)).
+([architecture](architecture.md#the-agent-tab)).
 
 What MCP does not carry is what no ability carries: a file, which goes to the
 assets route as a request body, and the validator, which runs where the agent
@@ -904,7 +904,7 @@ one form GNU, BSD and Perl's tools all read from stdin. The downloads are
 signed links to `/pattern-builder/v1/skills/{skill}/{path}`, signed as preview
 links are (an HMAC over the skill and an expiry an hour out, keyed from the
 site's salts) and good for that skill only. They have to be: an agent connected
-over MCP holds no password, because the Agents tab leaves it in the client's
+over MCP holds no password, because the Agent tab leaves it in the client's
 own settings, and an agent that went to read it from there would be stopped by
 its permissions, rightly. Before this, that left fetching every file through
 the ability, about 190 KB per skill passing through the model twice; the

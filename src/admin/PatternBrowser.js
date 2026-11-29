@@ -18,7 +18,7 @@ import { BlockEditorProvider } from '@wordpress/block-editor';
 import { useSelect, useDispatch } from '@wordpress/data';
 import { store as coreStore } from '@wordpress/core-data';
 import { store as noticesStore } from '@wordpress/notices';
-import { getQueryArg } from '@wordpress/url';
+import { addQueryArgs, getQueryArg } from '@wordpress/url';
 
 import { fetchAllPatterns, fetchPluginPatterns } from '../utils/resolvers';
 import { tileUrls } from '../utils/tileKey';
@@ -91,7 +91,7 @@ function CollectionTabs( { tabs, active, onSelect } ) {
 
 /**
  * The category rail: filters within the active tab — pattern categories for the local tabs,
- * the account's cloud collections for Uploaded.
+ * the account's cloud collections for My collections.
  *
  * @param {Object}   props            Component props.
  * @param {Array}    props.categories The category descriptors.
@@ -231,6 +231,13 @@ export function PatternBrowser( {
 	const { removeNotice } = useDispatch( noticesStore );
 
 	const selectCollection = ( key ) => {
+		// The address names the tab, so Back from an editor, a reload and the return from a
+		// new pattern all come to the tab the person was on.
+		window.history.replaceState(
+			window.history.state,
+			'',
+			addQueryArgs( window.location.href, { tab: key } )
+		);
 		setCollection( key );
 		setCategory( ALL );
 		setSearch( '' );
@@ -486,27 +493,31 @@ export function PatternBrowser( {
 							<main className="pattern-builder-browser__main">
 								{ isLoadingPlugins && <Spinner /> }
 
-								{ siteEditorPatternsUrl &&
-									collection === THEME && (
-										<p className="pattern-builder-browser__pointer">
-											{ createInterpolateElement(
-												__(
-													'Every theme pattern is here, including those not shown in the inserter. <a>Manage all patterns</a> in the Site Editor.',
-													'pattern-builder'
+								{ siteEditorPatternsUrl && (
+									<p className="pattern-builder-browser__pointer">
+										{ createInterpolateElement(
+											isPlugin
+												? __(
+														'Every pattern a plugin registers is here, including those not shown in the inserter. <a>Manage all patterns</a> in the Site Editor.',
+														'pattern-builder'
+												  )
+												: __(
+														'Every theme pattern is here, including those not shown in the inserter. <a>Manage all patterns</a> in the Site Editor.',
+														'pattern-builder'
+												  ),
+											{
+												a: (
+													// eslint-disable-next-line jsx-a11y/anchor-has-content
+													<a
+														href={
+															siteEditorPatternsUrl
+														}
+													/>
 												),
-												{
-													a: (
-														// eslint-disable-next-line jsx-a11y/anchor-has-content
-														<a
-															href={
-																siteEditorPatternsUrl
-															}
-														/>
-													),
-												}
-											) }
-										</p>
-									) }
+											}
+										) }
+									</p>
+								) }
 
 								{ ! isLoadingPlugins &&
 									filteredPatterns.length === 0 && (

@@ -213,6 +213,7 @@ add_action(
 				'title'       => 'Plugin Banner',
 				'description' => 'A pattern something other than the theme registered.',
 				'content'     => '<!-- wp:paragraph --><p>From a plugin</p><!-- /wp:paragraph -->',
+				'inserter'    => 'hidden' !== get_option( PLUGIN_PATTERN_OPTION ),
 			)
 		);
 	}
@@ -274,7 +275,7 @@ function cloud_answer( string $route ) {
 add_filter(
 	'pre_http_request',
 	static function ( $response, $args, $url ) {
-		if ( ! is_test_site() || ! get_option( CLOUD_OPTION ) ) {
+		if ( ! is_test_site() || ! get_option( CLOUD_OPTION ) || ! class_exists( '\\TwentyBellows\\PatternBuilder\\Pattern_Builder_Cloud' ) ) {
 			return $response;
 		}
 
@@ -319,8 +320,14 @@ add_action(
 			array(
 				'methods'             => 'POST',
 				'permission_callback' => $admin_only,
-				'callback'            => static function () {
-					update_option( PLUGIN_PATTERN_OPTION, 1 );
+				'args'                => array(
+					'inserter' => array(
+						'type'    => 'boolean',
+						'default' => true,
+					),
+				),
+				'callback'            => static function ( \WP_REST_Request $request ) {
+					update_option( PLUGIN_PATTERN_OPTION, $request['inserter'] ? 'shown' : 'hidden' );
 					return array( 'name' => 'e2e-plugin/banner' );
 				},
 			)

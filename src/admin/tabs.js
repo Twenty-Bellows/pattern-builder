@@ -14,31 +14,30 @@ export const AGENTS = 'agents';
 
 /**
  * The tabs, in order. Where the Site Editor's Patterns list is where patterns are browsed and
- * managed, the screen leads with what that list has no place for and keeps Theme, the one
- * list that shows the patterns the Site Editor leaves out.
+ * managed, the screen leads with what that list has no place for and keeps Theme and Plugin,
+ * the lists that show the patterns the Site Editor leaves out.
  *
  * @param {boolean} hasSiteEditorPatterns Whether Pattern Builder is in the Site Editor's
  *                                        Patterns list on this WordPress.
  * @return {Array<{key: string, label: string}>} The tabs.
  */
 export function browseTabs( hasSiteEditorPatterns ) {
-	if ( hasSiteEditorPatterns ) {
-		return [
-			{ key: UPLOADED, label: __( 'My collections', 'pattern-builder' ) },
-			{ key: COMMUNITY, label: __( 'Directory', 'pattern-builder' ) },
-			{ key: AGENTS, label: __( 'Agent', 'pattern-builder' ) },
-			{ key: THEME, label: __( 'Theme', 'pattern-builder' ) },
-		];
-	}
-
-	return [
-		{ key: THEME, label: __( 'Theme', 'pattern-builder' ) },
-		{ key: USER, label: __( 'User', 'pattern-builder' ) },
-		{ key: PLUGIN, label: __( 'Plugin', 'pattern-builder' ) },
-		{ key: UPLOADED, label: __( 'Uploaded', 'pattern-builder' ) },
+	const theme = { key: THEME, label: __( 'Theme', 'pattern-builder' ) };
+	const plugin = { key: PLUGIN, label: __( 'Plugin', 'pattern-builder' ) };
+	const rest = [
+		{ key: UPLOADED, label: __( 'My collections', 'pattern-builder' ) },
 		{ key: COMMUNITY, label: __( 'Directory', 'pattern-builder' ) },
-		{ key: AGENTS, label: __( 'Agents', 'pattern-builder' ) },
+		{ key: AGENTS, label: __( 'Agent', 'pattern-builder' ) },
 	];
+
+	return hasSiteEditorPatterns
+		? [ ...rest, theme, plugin ]
+		: [
+				theme,
+				{ key: USER, label: __( 'User', 'pattern-builder' ) },
+				plugin,
+				...rest,
+		  ];
 }
 
 /**

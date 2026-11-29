@@ -122,11 +122,16 @@ class Site {
 	/**
 	 * Has the site carry a pattern a plugin registered, `e2e-plugin/banner`,
 	 * titled Plugin Banner, from the next request until the next reset.
+	 *
+	 * @param {Object}  [options]
+	 * @param {boolean} [options.inserter=true] Whether the plugin has it shown
+	 *                                          in the inserter.
 	 */
-	async registerPluginPattern() {
+	async registerPluginPattern( { inserter = true } = {} ) {
 		await this.requestUtils.rest( {
 			method: 'POST',
 			path: `${ HELPER }/plugin-pattern`,
+			data: { inserter },
 		} );
 	}
 

@@ -128,8 +128,7 @@ under the editor. The registry is built for each request, for the user making
 it: someone without `edit_theme_options` is offered none of the plugin's
 actions, since every one would be refused, and where
 `Pattern_Builder_Security::theme_write_status()` says the theme cannot be
-written, only the ones that do not write it — Edit, Export as JSON, and Save
-to my collection.
+written, only the ones that do not write it — Edit, and Save to my collection.
 DataViews has no disabled state with a reason for an action, so there they are
 absent rather than greyed. The modules are told the same status, as
 `themeWrite` in their settings.
@@ -251,7 +250,7 @@ button, which is what a primary action is.
 |---|---|
 | Theme pattern | **Edit**, **Rename**, **Duplicate**, **Move to site**, **Save to my collection**, **Delete** — all the plugin's. None of core's is offered. |
 | Site pattern | **Move to theme**, then core's own: Delete, Edit, Rename, Export as JSON, Duplicate. |
-| A plugin's pattern | **Copy to theme** and **Export as JSON** — the plugin's, since core offers its own export on a site pattern only. |
+| A plugin's pattern | **Copy to theme**, and nothing else. |
 | A pattern the theme asked the directory for | Core's Duplicate. |
 
 Edit, Move to theme and Copy to theme are primary, which puts each at the top
@@ -275,11 +274,6 @@ where that route is:
   [Converting between theme and user](#converting-between-theme-and-user).
 - **Copy to theme** is the plugin copy, `fromPlugin`. See
   [Patterns a plugin registered](#patterns-a-plugin-registered-plugin).
-- **Export as JSON** calls nothing: `exportPluginPattern()` hands the browser
-  the row's own fields through `downloadPatternJson()`, the file the plugin's
-  screens export and its create-from-JSON flows read. It is here because on
-  7.2 the plugin's own screen no longer lists a plugin's patterns
-  ([The browse page](#the-browse-page)).
 - **Save to my collection** is `PatternCloudControls`, the collection picker
   and upload the editor's sidebar has, in the action's modal. It is registered
   only for someone connected to the cloud, so a disconnected site's menu simply
@@ -482,22 +476,21 @@ own sidebar: those patterns belong to a plugin and can only be copied.
 
 | | Tabs, in order |
 |---|---|
-| WordPress 6.8 to 7.1 | Theme, User, Plugin, Uploaded, Directory, Agents |
-| WordPress 7.2 | My collections, Directory, Agent, Theme |
+| WordPress 6.8 to 7.1 | Theme, User, Plugin, My collections, Directory, Agent |
+| WordPress 7.2 | My collections, Directory, Agent, Theme, Plugin |
 
 Before 7.2 the Site Editor cannot be extended, so this screen is where every
-kind of pattern is browsed: five collections (the last two served by the cloud
-browser) and the Agents tab ([below](#the-agents-tab)). On 7.2 the Site
-Editor's Patterns list is that place
+kind of pattern is browsed: five collections (My collections and Directory
+served by the cloud browser) and the Agent tab ([below](#the-agent-tab)). On
+7.2 the Site Editor's Patterns list is that place
 ([above](#the-site-editors-patterns-list)), and this screen leads with what the
 Site Editor has no room for: the account's collections, the directory, the
 agent connection, and Add Theme Pattern in the header. 7.2 gives a plugin no
 way to add a screen inside the Site Editor, which is why it stays under
 Appearance.
 
-A tab has one key whatever it is called, so an address holds across versions:
-My collections is `uploaded`, the tab this documentation calls Uploaded, and
-Agent is `agents`, the Agents tab. Only the label differs.
+A tab has one name and one key on every WordPress. The keys are older than two
+of the names: My collections is `uploaded`, and Agent is `agents`.
 
 **The page says which it is.** `Pattern_Builder_Admin::browse_state()` adds two
 things to the settings the browse screen is printed with:
@@ -507,37 +500,42 @@ anywhere else, and `connected`, whether the current user has a cloud token.
 The first is both the answer and the link, so nothing can show the link on a
 WordPress where the list is not Pattern Builder's to point at.
 
-**User and Plugin are not on the 7.2 screen**, because everything they offered
-is on a row of the Site Editor's list or one click behind it. A site pattern's
-row has Move to theme and core's Edit, Rename, Duplicate, Export as JSON and
-Delete, and core's Edit opens it in the Site Editor, where the plugin's
+**User is not on the 7.2 screen**, because everything it offered is on a site
+pattern's row in the Site Editor's list or one click behind it: the row has
+Move to theme and core's Edit, Rename, Duplicate, Export as JSON and Delete,
+and core's Edit opens the pattern in the Site Editor, where the plugin's
 document panels still carry Pattern Source (the conversion and the cloud
-upload) and Pattern Actions (Export markup among them). A plugin's row has
-Copy to theme and Export as JSON. The one thing with no home there is a
-plugin pattern's bare markup as a file, which the JSON holds. Both tabs, and
-`PluginPatternDetailsPanel`, are still what 6.8 to 7.1 show.
+upload) and Pattern Actions (Export markup among them).
 
-**Theme stays on 7.2, and shows every theme pattern.** The Site Editor's list
-drops every registered pattern whose `inserter` is false before it lists
-anything, so a theme pattern whose header says `Inserter: no` is not in it at
-all: no row, no title to click, no menu. A browser test holds both halves of
-that on 7.2. This tab is the only list that has it. It shows all of the theme's
-patterns rather than only the hidden ones, since a list of some of them would
-have to explain which. The category rail of a local tab ends with **Not shown
-in the inserter**, with a count, whenever the tab holds such a pattern, on
-every WordPress. On 7.2 one line above the grid says what the tab is and links
-to the Site Editor's list, *Manage all patterns*; no other tab carries it, and
-there is no notice to dismiss.
+**Theme and Plugin stay on 7.2, and each shows every pattern of its kind.** The
+Site Editor's list drops every registered pattern whose `inserter` is false
+before it lists anything, so a theme pattern whose header says `Inserter: no`,
+or one a plugin registered with `inserter` false as shop plugins do by the
+dozen, is not in it at all: no row, no title to click, no menu. These two tabs
+are the only lists that have them, and a browser test holds both halves of that
+on 7.2 for each kind. They show all of their patterns rather than only the
+hidden ones, since a list of some of them would have to explain which. The
+Plugin tab is also where a plugin's pattern is exported, on every WordPress:
+its row in the Site Editor offers Copy to theme and nothing else. The category
+rail of a local tab ends with **Not shown in the inserter**, with a count,
+whenever the tab holds such a pattern. On 7.2 one line above the grid of each
+of the two says what the tab is and links to the Site Editor's list, *Manage
+all patterns*; no other tab carries it, and there is no notice to dismiss.
 
 **The tab the screen opens on** is `initialTab()`, beside `browseTabs()`. A
-`tab` in the address always wins, which is how the page comes back to a tab
-after reloading itself. Without one it is Theme — except on 7.2 for someone
-connected to patternbuilderwp.com, who lands on My collections. Both cloud tabs
-are a sign-in form until there is a token, and the plugin is whole without an
-account, so a disconnected site opens on its own theme's patterns rather than
-on a form. An address naming a tab this WordPress does not show — `tab=user` or
-`tab=plugin` on 7.2, or anything else — opens Theme, where on 7.2 the line
-above the grid is the way to the Site Editor.
+`tab` in the address always wins. Without one it is Theme — except on 7.2 for
+someone connected to patternbuilderwp.com, who lands on My collections. Both
+cloud tabs are a sign-in form until there is a token, and the plugin is whole
+without an account, so a disconnected site opens on its own theme's patterns
+rather than on a form. An address naming a tab this WordPress does not show —
+`tab=user` on 7.2, or anything else — opens Theme, where on 7.2 the line above
+the grid is the way to the Site Editor.
+
+**Selecting a tab puts it in the address**, with `history.replaceState`, so
+nothing is added to the browser's history. The editor's Back button returns to
+the address the pattern was opened from, and the page reloads itself after the
+MCP Adapter is installed: both come back to the tab the person was on rather
+than to the one the screen opens on.
 
 **Every tile is a document drawn by a server.** A cloud tile is the service's
 preview document; a local tile is this site's own front-end render
@@ -578,8 +576,7 @@ filling another's slots renders the other pattern's placeholder copy.
 
 A pattern plugin puts its patterns in the block pattern registry and nowhere
 else. There is no file this plugin may write and no row to update, so the
-Plugin tab — on WordPress before 7.2; from 7.2 it is the pattern's row in the
-Site Editor's list — is the one read-only collection of local patterns:
+Plugin tab is the one read-only collection of local patterns:
 `PluginPatternDetailsPanel` shows what the plugin declared and offers a copy
 rather than an edit, and the only way to change one — or to put one on the
 cloud, which needs somewhere to keep the `Cloud:` reference — is to copy it
@@ -647,7 +644,7 @@ rule is exact and states itself: **an origin carrying a scheme never leaves
 this site**. `Pattern_File_Store::is_cloud_origin()` is that rule, and the
 porter asks it before putting an origin in a package.
 
-## The Agents tab
+## The Agent tab
 
 The last tab connects Claude to the site over MCP (see
 [`abilities.md`](abilities.md#over-mcp)) for someone who has never configured an

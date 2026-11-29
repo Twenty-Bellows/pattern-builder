@@ -63,13 +63,13 @@ The `Origin:` file header, and `pattern_builder_origin` post meta for user patte
 | Install, package carries an `origin` | Write it, unchanged. |
 | Install, no `origin`, and the package's handle is not the connected account's | Write the package's own name. |
 | Install, no `origin`, and it is the account's own pattern | Write nothing. |
-| Copy from the Plugin tab | Write `plugin:` and the registered name. |
+| Copy to theme, from the Plugin tab or, on WordPress 7.2, a plugin pattern's row in the Site Editor | Write `plugin:` and the registered name. |
 | Upload | Send the header, unless it carries a scheme. |
 
 **An origin carrying a scheme never leaves this site.** A bare origin is a cloud
 name and the only kind the service can resolve: it renders one as *"Originally
 from {name}"* linking to that pattern's page, so a name it cannot hold would
-publish a link to nothing. A copy made from the Plugin tab names a registered
+publish a link to nothing. A copy of a plugin's pattern names a registered
 pattern instead, which is not a cloud name, so it is written `plugin:twentig/hero`
 and `Pattern_File_Store::is_cloud_origin()` keeps it out of the package. Segment
 count would not have separated them — nothing stops a plugin registering
@@ -85,7 +85,7 @@ The Pattern Source panel — which both the browse sidebar and the editor render
 ## 6. What goes away
 
 - `PUT /cloud/library/{id}`, the proxy route that moved a cloud pattern.
-- **Move to collection** in the Uploaded tab's details sidebar and in `PatternCloudPanel`.
+- **Move to collection** in the My collections tab's details sidebar and in `PatternCloudPanel`.
 - The delete-collection dialog's *move its patterns to Personal* option: deleting a collection deletes its patterns, and the dialog says so.
 - The "move within the cap" line in the over-policy banner.
 

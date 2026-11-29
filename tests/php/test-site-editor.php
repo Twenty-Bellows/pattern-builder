@@ -261,7 +261,6 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$ours    = array(
 			'pattern-builder-move-to-theme',
 			'pattern-builder-copy-to-theme',
-			'pattern-builder-export',
 			'pattern-builder-edit',
 			'pattern-builder-rename',
 			'pattern-builder-duplicate',
@@ -285,8 +284,6 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$this->assertTrue( $by_id['pattern-builder-move-to-theme']['isPrimary'] );
 		$this->assertTrue( $by_id['pattern-builder-copy-to-theme']['isPrimary'] );
 		$this->assertArrayNotHasKey( 'isPrimary', $by_id['pattern-builder-delete'] );
-		$this->assertSame( 'Export as JSON', $by_id['pattern-builder-export']['label'], 'Core’s words for it.' );
-		$this->assertArrayNotHasKey( 'isPrimary', $by_id['pattern-builder-export'] );
 		$this->assertSame( 'Rename', $by_id['pattern-builder-rename']['modalHeader'] );
 		$this->assertSame( 'Duplicate pattern', $by_id['pattern-builder-duplicate']['modalHeader'] );
 
@@ -303,7 +300,7 @@ class Test_Site_Editor extends Pattern_Test_Case {
 
 		$actions = Pattern_Builder_Site_Editor::action_definitions();
 
-		$this->assertCount( 9, $actions );
+		$this->assertCount( 8, $actions );
 		foreach ( $actions as $action ) {
 			$this->assertSame( 'list', $action['context'], $action['id'] );
 		}
@@ -335,7 +332,7 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$ids = array_column( Pattern_Builder_Site_Editor::action_definitions(), 'id' );
 		remove_filter( 'file_mod_allowed', '__return_false' );
 
-		$this->assertSame( array( 'pattern-builder-edit', 'pattern-builder-export' ), $ids );
+		$this->assertSame( array( 'pattern-builder-edit' ), $ids );
 	}
 
 	/**

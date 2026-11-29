@@ -179,12 +179,6 @@ class Pattern_Builder_Site_Editor {
 			)
 			: array();
 
-		// Core offers its own Export as JSON on a site pattern only; this one is a plugin's.
-		$export = array(
-			'id'    => 'pattern-builder-export',
-			'label' => __( 'Export as JSON', 'pattern-builder' ),
-		);
-
 		$actions = Pattern_Builder_Security::theme_write_status()['allowed']
 			? array_merge(
 				array(
@@ -198,7 +192,6 @@ class Pattern_Builder_Site_Editor {
 						'label'     => __( 'Copy to theme', 'pattern-builder' ),
 						'isPrimary' => true,
 					),
-					$export,
 					$edit,
 					array(
 						'id'                => 'pattern-builder-rename',
@@ -225,7 +218,7 @@ class Pattern_Builder_Site_Editor {
 					),
 				)
 			)
-			: array_merge( array( $edit, $export ), $save );
+			: array_merge( array( $edit ), $save );
 
 		foreach ( $actions as $index => $action ) {
 			$actions[ $index ]['context'] = 'list';
