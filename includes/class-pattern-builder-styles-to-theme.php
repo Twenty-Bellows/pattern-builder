@@ -661,10 +661,20 @@ class Pattern_Builder_Styles_To_Theme {
 					return $user;
 				}
 
-				return array(
+				$post = array(
 					'settings' => array_replace_recursive( isset( $now['normal']['settings'] ) ? $now['normal']['settings'] : array(), $kept['settings'] ),
 					'styles'   => array_replace_recursive( isset( $now['normal']['styles'] ) ? $now['normal']['styles'] : array(), $kept['styles'] ),
 				);
+
+				// Fonts (piece 13): a list the site keeps is kept whole, not laid item by item over the file's.
+				foreach ( self::leaves( $kept ) as $leaf ) {
+					// An empty one is a list only where presets are kept, by origin.
+					if ( is_array( $leaf[1] ) && array_is_list( $leaf[1] ) && ( $leaf[1] || in_array( end( $leaf[0] ), WP_Theme_JSON::VALID_ORIGINS, true ) ) ) {
+						_wp_array_set( $post, $leaf[0], $leaf[1] );
+					}
+				}
+
+				return $post;
 			},
 		);
 	}
@@ -882,12 +892,18 @@ class Pattern_Builder_Styles_To_Theme {
 			// site's choice, kept as core stores it, and the file keeps the font and its faces.
 			$is_fonts = 'fontFamilies' === end( $path );
 			$off      = null;
+			$as_theme = false;
 			if ( $is_fonts && isset( $origins['theme'] ) && is_array( $origins['theme'] ) ) {
-				$whole = Pattern_Builder_Fonts_To_Theme::never_removed( $presets, $start );
-				if ( ! Pattern_Builder_Json_Text::same( $whole, $presets ) ) {
-					$presets = $whole;
-					$off     = $origins['theme'];
-				}
+				$fonts    = Pattern_Builder_Fonts_To_Theme::themes_list(
+					$presets,
+					$origins['theme'],
+					$start,
+					$variation && ! ( is_array( $own ) && array_is_list( $own ) ) ? $path : null,
+					isset( $handed[ $key ]['value']['theme'] ) && is_array( $handed[ $key ]['value']['theme'] ) ? $handed[ $key ]['value']['theme'] : array()
+				);
+				$presets  = $fonts['write'];
+				$off      = $fonts['off'] ? $origins['theme'] : null;
+				$as_theme = $fonts['as_theme'];
 			}
 			// Fonts (piece 13), to here.
 
@@ -996,7 +1012,8 @@ class Pattern_Builder_Styles_To_Theme {
 			// the site before this save and only the change to it was written.
 			$careful = $careful_before;
 			$unsaid  = array_slice( $declined, $declined_before );
-			if ( isset( $origins['theme'] ) && is_array( $origins['theme'] ) && ! $variation && ( $unsaid || null !== $stood_list ) && ! _wp_array_get( $kept, array_merge( $path, array( 'theme' ) ), null ) ) {
+			// Fonts (piece 13): `! $as_theme`, since a list of fonts that is the theme's own is not one to keep.
+			if ( isset( $origins['theme'] ) && is_array( $origins['theme'] ) && ! $variation && ! $as_theme && ( $unsaid || null !== $stood_list ) && ! _wp_array_get( $kept, array_merge( $path, array( 'theme' ) ), null ) ) {
 				// With the presets this save made the theme's, which the site's list would otherwise hide.
 				$stays = $origins['theme'];
 				foreach ( $moved as $entry ) {

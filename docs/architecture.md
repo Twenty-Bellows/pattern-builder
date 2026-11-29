@@ -2808,18 +2808,34 @@ one of its faces, in the Font Library and pressing Update is a press that is
 not Save, and the library has no way to bring a theme's own font back once its
 declaration is gone. So whatever the fold makes of the theme's list as the
 editor sent it back, `never_removed()` puts back every family and every face
-the file has. When that changes anything the list as it was sent is kept in the
-site's styles, as core stores it, and the file keeps the font. A family moved
-by the same save joins that kept list, or the site's list would hide it. To
-remove a font from the theme, edit `theme.json` and delete the files from
-`assets/fonts/`.
+the file has (`themes_list()`). When the list as sent leaves something out, it
+is kept in the site's styles, as core stores it and whole, and the file keeps
+the font. A family moved by the same save joins that kept list, or the site's
+list would hide it. To remove a font from the theme, edit `theme.json` and
+delete the files from `assets/fonts/`.
+
+The same holds when a style variation is the site's styles. A variation with a
+list of fonts of its own keeps that list as its file has it. A variation with
+none shows the fonts of `theme.json`, and a list written into its file would
+stand in place of them for everyone who uses the variation: so the list as
+sent is compared with `theme.json`'s, and when it only leaves families or faces
+out, the variation's file gets no list at all. What a variation save keeps on
+the site is laid over the variation as the file now reads, and each list among
+it, a list of presets under its origin or any other, is put there whole: laid
+item by item, a shorter list would take its missing items from the file's.
+
+When the list that comes back is the theme's own again, with nothing left out
+and as the editor was handed it, nothing of it is kept on the site, so a font
+the theme gains later is the site's too.
 
 **Asking is not saving.** The notice that says the site's styles hold
 customizations that aren't in the theme is decided by planning a save without
-making it (`unsaved()`), and a font is planned the same way: each file is named
-as a save would name it, nothing is copied and no folder is made. So the notice
-shows for a font from the library that a style uses, and not for one that
-nothing uses.
+making it (`unsaved()`), and a font is planned the same way: nothing is copied
+and no folder is made. Each file is given the name the save would give it,
+counting the names given earlier in the same family as taken, and a font file
+is read only when a file of its size already stands under the name it would
+take. So the notice shows for a font from the library that a style uses, and
+not for one that nothing uses.
 
 **Licences.** A font file moved into a theme is distributed with it, and
 whether its licence allows that is for whoever builds the theme to check; the

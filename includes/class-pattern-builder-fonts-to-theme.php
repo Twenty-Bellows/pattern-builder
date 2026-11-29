@@ -107,6 +107,41 @@ class Pattern_Builder_Fonts_To_Theme {
 	}
 
 	/**
+	 * What a save does with the theme's font families as the editor sent them back: the
+	 * list to write, which never lacks a family or a face the theme has, and whether the
+	 * list as sent is the site's to keep.
+	 *
+	 * @param array[]       $merged    The list the fold made of the file's and the one sent.
+	 * @param array[]       $sent      The list the editor sent.
+	 * @param array[]       $file      The list the file has.
+	 * @param string[]|null $inherited For a style variation with no list of its own, where
+	 *                                 the list is in theme.json; null otherwise.
+	 * @param array[]       $handed    The theme's list as the editor was handed it.
+	 * @return array { write: array[] the list for the file, off: bool whether the list as
+	 * sent leaves out something the theme has and is kept in the site's styles, as_theme:
+	 * bool whether the list as sent is the theme's own, which is nothing to keep }
+	 */
+	public static function themes_list( $merged, $sent, $file, $inherited, $handed ) {
+		$write = self::never_removed( $merged, $file );
+		$off   = ! Pattern_Builder_Json_Text::same( $write, $merged );
+
+		if ( null !== $inherited ) {
+			// The variation shows theme.json's fonts: a list of its own would stand in place of them.
+			$theme = _wp_array_get( WP_Theme_JSON_Resolver::get_theme_data( array(), array( 'with_supports' => false ) )->get_raw_data(), array_merge( $inherited, array( 'theme' ) ), array() );
+			$theme = is_array( $theme ) ? $theme : array();
+			$whole = self::never_removed( $merged, $theme );
+			$off   = ! Pattern_Builder_Json_Text::same( self::never_removed( $sent, $theme ), $sent );
+			$write = Pattern_Builder_Json_Text::same( $whole, $theme ) ? $file : $whole;
+		}
+
+		return array(
+			'write'    => $write,
+			'off'      => $off,
+			'as_theme' => ! $off && Pattern_Builder_Json_Text::same( $sent, $handed ),
+		);
+	}
+
+	/**
 	 * A list of the theme's font families with nothing taken out of it: every family and
 	 * every face the file has, whatever the list to be written left out.
 	 *
@@ -222,6 +257,7 @@ class Pattern_Builder_Fonts_To_Theme {
 		$moved   = array();
 		$stays   = array();
 		$created = array();
+		$claimed = array();
 		$notes   = array();
 
 		$directory = get_stylesheet_directory() . Pattern_Builder_Assets::THEME_FONT_DIR;
@@ -254,7 +290,7 @@ class Pattern_Builder_Fonts_To_Theme {
 
 			$written = array();
 			foreach ( $sources[ $index ] as $source ) {
-				$copied = self::copy_into_theme( $source[1], $slug, $face, $directory, $dry );
+				$copied = self::copy_into_theme( $source[1], $slug, $face, $directory, $dry, $claimed );
 				if ( is_wp_error( $copied ) ) {
 					foreach ( $created as $relative ) {
 						Pattern_Builder_Security::safe_file_delete( get_stylesheet_directory() . '/' . $relative, array( get_stylesheet_directory() ) );
@@ -454,24 +490,12 @@ class Pattern_Builder_Fonts_To_Theme {
 	 * @param array  $face      The face the file is of.
 	 * @param string $directory The theme's fonts folder, with its trailing slash.
 	 * @param bool   $dry       Whether the file is only to be named, and not written.
+	 * @param array  $claimed   The names this run has given, each with the file it was given
+	 *                          to; the name this call gives joins them.
 	 * @return array|WP_Error { name: the file's name in the folder, created: whether this
 	 * call wrote it }
 	 */
-	private static function copy_into_theme( $file, $slug, $face, $directory, $dry = false ) {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file in the fonts folder.
-		$bytes = file_get_contents( $file );
-		if ( false === $bytes ) {
-			return new WP_Error(
-				'pattern_builder_font_unreadable',
-				sprintf(
-					/* translators: %s: a file's name. */
-					__( 'The font file %s could not be read, so nothing was saved.', 'pattern-builder' ),
-					basename( $file )
-				),
-				array( 'status' => 500 )
-			);
-		}
-
+	private static function copy_into_theme( $file, $slug, $face, $directory, $dry = false, &$claimed = array() ) {
 		$part = static function ( $value, $otherwise ) {
 			$value = trim( (string) preg_replace( '/[^0-9a-z]+/i', '-', is_scalar( $value ) ? strtolower( (string) $value ) : '' ), '-' );
 
@@ -489,9 +513,10 @@ class Pattern_Builder_Fonts_To_Theme {
 
 		// Core looks for a `file:./` path in the active theme first, so a child's file of a name hides the parent's.
 		$parent = get_template_directory() !== get_stylesheet_directory() ? get_template_directory() . Pattern_Builder_Assets::THEME_FONT_DIR : '';
-		$same   = static function ( $path ) use ( $bytes ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file.
-			return is_file( $path ) && filesize( $path ) === strlen( $bytes ) && file_get_contents( $path ) === $bytes;
+
+		// A file is read only when another of its size stands where it would go.
+		$same = static function ( $path ) use ( $file ) {
+			return is_file( $path ) && filesize( $path ) === filesize( $file ) && hash_file( 'sha256', $path ) === hash_file( 'sha256', $file );
 		};
 
 		$extension = (string) pathinfo( $wanted, PATHINFO_EXTENSION );
@@ -499,8 +524,10 @@ class Pattern_Builder_Fonts_To_Theme {
 		$name      = $wanted;
 		$number    = 1;
 		while ( true ) {
-			if ( file_exists( $directory . $name ) ) {
-				if ( $same( $directory . $name ) ) {
+			// A name a face of this run was given is taken as a file there would be.
+			$there = isset( $claimed[ $name ] ) ? $claimed[ $name ] : ( file_exists( $directory . $name ) ? $directory . $name : '' );
+			if ( '' !== $there ) {
+				if ( $same( $there ) ) {
 					return array(
 						'name'    => $name,
 						'created' => false,
@@ -514,10 +541,25 @@ class Pattern_Builder_Fonts_To_Theme {
 			$name = $base . '-' . $number . '.' . $extension;
 		}
 
+		$claimed[ $name ] = $file;
 		if ( $dry ) {
 			return array(
 				'name'    => $name,
 				'created' => false,
+			);
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file in the fonts folder.
+		$bytes = file_get_contents( $file );
+		if ( false === $bytes ) {
+			return new WP_Error(
+				'pattern_builder_font_unreadable',
+				sprintf(
+					/* translators: %s: a file's name. */
+					__( 'The font file %s could not be read, so nothing was saved.', 'pattern-builder' ),
+					basename( $file )
+				),
+				array( 'status' => 500 )
 			);
 		}
 

@@ -90,6 +90,42 @@ JSON;
 JSON;
 
 	/**
+	 * A theme.json with two families of its own, the first with two faces.
+	 */
+	const THEME_JSON_WITH_TWO = <<<'JSON'
+{
+  "version": 3,
+  "settings": {
+    "spacing": { "units": [ "px", "em", "rem" ] },
+    "typography": {
+      "fontFamilies": [
+        {
+          "name": "Alpha",
+          "slug": "alpha",
+          "fontFamily": "Alpha, sans-serif",
+          "fontFace": [
+            { "fontFamily": "Alpha", "fontWeight": "400", "fontStyle": "normal", "src": [ "file:./assets/fonts/alpha-400-normal.woff2" ] },
+            { "fontFamily": "Alpha", "fontWeight": "700", "fontStyle": "normal", "src": [ "file:./assets/fonts/alpha-700-normal.woff2" ] }
+          ]
+        },
+        {
+          "name": "Beta",
+          "slug": "beta",
+          "fontFamily": "Beta, serif",
+          "fontFace": [
+            { "fontFamily": "Beta", "fontWeight": "400", "fontStyle": "normal", "src": [ "file:./assets/fonts/beta-400-normal.woff2" ] }
+          ]
+        }
+      ]
+    }
+  },
+  "styles": {
+    "typography": { "fontFamily": "var(--wp--preset--font-family--alpha)" }
+  }
+}
+JSON;
+
+	/**
 	 * Styles that give the test's family to the site.
 	 */
 	const USES_IT = array( 'typography' => array( 'fontFamily' => 'var(--wp--preset--font-family--pb-test)' ) );
@@ -305,16 +341,101 @@ JSON;
 	 * A save of Global Styles that says which of the theme's styles it was made over, as the
 	 * editor's does.
 	 *
+	 * @param string|null $claim The style variation the editor says the save is of.
+	 * @param bool        $all   Whether the save is Save to theme's, of everything.
 	 * @return WP_REST_Request
 	 */
-	private function editors_request() {
+	private function editors_request( $claim = null, $all = false ) {
 		Pattern_Builder_Theme_Json::forget();
 		$request = new WP_REST_Request( 'PUT', '/wp/v2/global-styles/' . $this->post_id() );
 		if ( $this->as_the_editor ) {
 			$request->set_header( 'X-Pattern-Builder-Styles-Base', Pattern_Builder_Styles_To_Theme::base_token() );
 		}
+		if ( null !== $claim ) {
+			$request->set_header( 'X-Pattern-Builder-Style-Variation', rawurlencode( $claim ) );
+		}
+		if ( $all ) {
+			$request->set_header( 'X-Pattern-Builder-Save-To-Theme', '1' );
+		}
 
 		return $request;
+	}
+
+	/**
+	 * Saves whole settings and styles, as the editor sends them.
+	 *
+	 * @param array       $settings The settings.
+	 * @param array       $styles   The styles.
+	 * @param string|null $claim    The style variation the editor says the save is of.
+	 * @param bool        $all      Whether the save is Save to theme's, of everything.
+	 * @return WP_REST_Response
+	 */
+	private function save_all( $settings, $styles, $claim = null, $all = false ) {
+		$request = $this->editors_request( $claim, $all );
+		$request->set_param( 'settings', $settings );
+		$request->set_param( 'styles', $styles );
+
+		return rest_get_server()->dispatch( $request );
+	}
+
+	/**
+	 * The theme's font families as the editor is handed them.
+	 *
+	 * @return array[]
+	 */
+	private function handed() {
+		Pattern_Builder_Theme_Json::forget();
+
+		return WP_Theme_JSON_Resolver::get_merged_data( 'theme' )->get_settings()['typography']['fontFamilies']['theme'];
+	}
+
+	/**
+	 * Gives the theme two font families and a style variation, Night, and makes Night the
+	 * site's styles as WordPress stores a variation that was picked, before the switch came on.
+	 *
+	 * @param bool $with_fonts Whether Night carries the theme's font families as its own list.
+	 * @return array { settings, styles } as the editor holds them for Night.
+	 */
+	private function pick_night( $with_fonts ) {
+		file_put_contents( $this->theme_dir . '/theme.json', self::THEME_JSON_WITH_TWO );
+		mkdir( $this->theme_dir . '/styles', 0777, true );
+
+		$night = array(
+			'version'  => 3,
+			'title'    => 'Night',
+			'settings' => array(
+				'color' => array(
+					'palette' => array(
+						array(
+							'slug'  => 'base',
+							'color' => '#000000',
+							'name'  => 'Base',
+						),
+					),
+				),
+			),
+			'styles'   => array(
+				'color'      => array( 'background' => 'var(--wp--preset--color--base)' ),
+				'typography' => array( 'lineHeight' => '1.7' ),
+			),
+		);
+		if ( $with_fonts ) {
+			$night['settings']['typography'] = array( 'fontFamilies' => json_decode( self::THEME_JSON_WITH_TWO, true )['settings']['typography']['fontFamilies'] );
+		}
+		file_put_contents( $this->theme_dir . '/styles/night.json', wp_json_encode( $night, JSON_PRETTY_PRINT ) );
+		Pattern_Builder_Theme_Json::forget();
+
+		$normal = ( new WP_Theme_JSON( $night ) )->get_raw_data();
+
+		Pattern_Builder_Save_To_Theme::set_enabled( false );
+		$this->assertSame( 200, $this->save_all( $normal['settings'], $normal['styles'] )->get_status() );
+		Pattern_Builder_Save_To_Theme::set_enabled( true );
+		Pattern_Builder_Theme_Json::forget();
+
+		return array(
+			'settings' => $normal['settings'],
+			'styles'   => $normal['styles'],
+		);
 	}
 
 	/**
@@ -1201,6 +1322,221 @@ JSON;
 		$this->assertSame( array( 'pb-test', 'second-font' ), wp_list_pluck( $this->declared(), 'slug' ) );
 		$this->assertSame( array( 'second-font' ), wp_list_pluck( $this->kept()['settings']['typography']['fontFamilies']['theme'], 'slug' ) );
 		$this->assertStringContainsString( '/assets/fonts/second-font-400-normal.woff2', $this->font_faces() );
+	}
+
+	/**
+	 * Which of the theme's two families is turned off.
+	 *
+	 * @return array[]
+	 */
+	public function data_families_turned_off() {
+		return array(
+			'the first' => array( 0, array( 'beta' ) ),
+			'the last'  => array( 1, array( 'alpha' ) ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_families_turned_off
+	 *
+	 * @param int      $off  The family turned off.
+	 * @param string[] $left The slugs left on.
+	 */
+	public function test_with_a_style_variation_in_use_a_theme_font_turned_off_is_kept_as_the_list_that_was_sent( $off, $left ) {
+		$night  = $this->pick_night( true );
+		$before = $this->file( 'styles/night.json' );
+
+		$settings = $night['settings'];
+		array_splice( $settings['typography']['fontFamilies']['theme'], $off, 1 );
+		$sent = $settings['typography']['fontFamilies']['theme'];
+
+		$this->assertSame( 200, $this->save_all( $settings, $night['styles'], 'Night' )->get_status() );
+
+		$this->assertSame( $before, $this->file( 'styles/night.json' ) );
+		$this->assertSame( self::THEME_JSON_WITH_TWO, $this->file() );
+		// The list as it was sent, whole: not laid family by family over the variation's.
+		$this->assertSame( $sent, $this->kept_fonts()['theme'] );
+		$this->assertSame( $left, wp_list_pluck( wp_get_global_settings( array( 'typography', 'fontFamilies', 'theme' ) ), 'slug' ) );
+	}
+
+	public function test_a_style_variation_with_no_fonts_of_its_own_takes_no_list_when_a_theme_font_is_turned_off() {
+		$night  = $this->pick_night( false );
+		$before = $this->file( 'styles/night.json' );
+		$handed = $this->handed();
+		$this->assertSame( array( 'alpha', 'beta' ), wp_list_pluck( $handed, 'slug' ) );
+
+		// The Font Library sends the theme's list with every save, here as it was handed.
+		$settings = $night['settings'];
+		$settings['typography']['fontFamilies']['theme'] = $handed;
+		$this->assertSame( 200, $this->save_all( $settings, $night['styles'], 'Night' )->get_status() );
+		$this->assertSame( $before, $this->file( 'styles/night.json' ) );
+		$this->assertArrayNotHasKey( 'theme', $this->kept_fonts() );
+
+		// And with Alpha turned off, and then one face of it.
+		$fewer = $handed;
+		array_pop( $fewer[0]['fontFace'] );
+		foreach ( array( array( $handed[1] ), $fewer ) as $sent ) {
+			$settings['typography']['fontFamilies']['theme'] = $sent;
+			$this->assertSame( 200, $this->save_all( $settings, $night['styles'], 'Night' )->get_status() );
+
+			$this->assertSame( $before, $this->file( 'styles/night.json' ) );
+			$this->assertSame( self::THEME_JSON_WITH_TWO, $this->file() );
+			$this->assertSame( $sent, $this->kept_fonts()['theme'] );
+		}
+	}
+
+	public function test_with_a_style_variation_in_use_a_font_nothing_uses_is_kept_beside_the_variations_own_list() {
+		$night  = $this->pick_night( true );
+		$before = $this->file( 'styles/night.json' );
+		$family = $this->install( array( array( 'pb-test-regular.woff2', 'regular.woff2', '400', 'normal' ) ) );
+
+		$settings = $night['settings'];
+		$settings['typography']['fontFamilies']['custom'] = array( $family );
+		$this->assertSame( 200, $this->save_all( $settings, $night['styles'], 'Night' )->get_status() );
+
+		// Each list whole, under its own origin: neither is laid over the other.
+		$this->assertSame( $before, $this->file( 'styles/night.json' ) );
+		$this->assertSame( array( $family ), $this->kept_fonts()['custom'] );
+		$this->assertSame( $night['settings']['typography']['fontFamilies']['theme'], $this->kept_fonts()['theme'] );
+	}
+
+	public function test_a_theme_font_turned_off_and_on_again_leaves_no_copy_of_the_themes_list_on_the_site() {
+		file_put_contents( $this->theme_dir . '/theme.json', self::THEME_JSON_WITH_TWO );
+		$handed = $this->handed();
+
+		$this->assertSame( 200, $this->save( array(), array(), array( $handed[1] ) )->get_status() );
+		$this->assertSame( array( 'beta' ), wp_list_pluck( $this->kept_fonts()['theme'], 'slug' ) );
+
+		$this->assertSame( 200, $this->save( array(), array(), $handed )->get_status() );
+		$this->assertSame( self::THEME_JSON_WITH_TWO, $this->file() );
+		$this->assertSame( array(), $this->kept_fonts() );
+
+		// A font the theme gains afterwards is the site's too.
+		$data = json_decode( self::THEME_JSON_WITH_TWO, true );
+		$data['settings']['typography']['fontFamilies'][] = array(
+			'name'       => 'Gamma',
+			'slug'       => 'gamma',
+			'fontFamily' => 'Gamma, serif',
+		);
+		file_put_contents( $this->theme_dir . '/theme.json', wp_json_encode( $data ) );
+		Pattern_Builder_Theme_Json::forget();
+		$this->assertSame( array( 'alpha', 'beta', 'gamma' ), wp_list_pluck( wp_get_global_settings( array( 'typography', 'fontFamilies', 'theme' ) ), 'slug' ) );
+	}
+
+	public function test_under_a_child_theme_a_parents_font_turned_off_changes_neither_file() {
+		$this->theme_dir = $this->use_a_template_theme( true );
+		$parent          = get_template_directory();
+		file_put_contents( $parent . '/theme.json', self::THEME_JSON_WITH_TWO );
+		file_put_contents( $this->theme_dir . '/theme.json', self::THEME_JSON );
+		$handed = $this->handed();
+		$this->assertSame( array( 'alpha', 'beta' ), wp_list_pluck( $handed, 'slug' ) );
+
+		$this->assertSame( 200, $this->save( array(), array(), array( $handed[1] ) )->get_status() );
+
+		$this->assertSame( self::THEME_JSON_WITH_TWO, file_get_contents( $parent . '/theme.json' ) );
+		$this->assertSame( self::THEME_JSON, $this->file() );
+		$this->assertSame( array( 'beta' ), wp_list_pluck( $this->kept_fonts()['theme'], 'slug' ) );
+	}
+
+	public function test_save_to_theme_of_everything_keeps_a_theme_font_that_is_turned_off() {
+		file_put_contents( $this->theme_dir . '/theme.json', self::THEME_JSON_WITH_TWO );
+		$handed = $this->handed();
+
+		$response = $this->save_all( array( 'typography' => array( 'fontFamilies' => array( 'theme' => array( $handed[1] ) ) ) ), array(), null, true );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( self::THEME_JSON_WITH_TWO, $this->file() );
+		$this->assertSame( array( 'beta' ), wp_list_pluck( $this->kept_fonts()['theme'], 'slug' ) );
+	}
+
+	public function test_a_face_turned_off_leaves_the_files_faces_as_they_are_and_in_their_order() {
+		file_put_contents( $this->theme_dir . '/theme.json', self::THEME_JSON_WITH_TWO );
+		$fewer = $this->handed();
+		array_shift( $fewer[0]['fontFace'] );
+
+		$this->assertSame( 200, $this->save( array(), array(), $fewer )->get_status() );
+
+		$this->assertSame( self::THEME_JSON_WITH_TWO, $this->file() );
+		$this->assertSame( $fewer, $this->kept_fonts()['theme'] );
+	}
+
+	public function test_a_save_made_over_other_styles_than_the_themes_copies_nothing() {
+		$family  = $this->install( array( array( 'pb-test-regular.woff2', 'regular.woff2', '400', 'normal' ) ) );
+		$request = $this->editors_request();
+		$request->set_header( 'X-Pattern-Builder-Styles-Base', 'stale' );
+		$request->set_param( 'settings', array( 'typography' => array( 'fontFamilies' => array( 'custom' => array( $family ) ) ) ) );
+		$request->set_param( 'styles', self::USES_IT );
+
+		$this->assertSame( 409, rest_get_server()->dispatch( $request )->get_status() );
+		clearstatcache();
+		$this->assertDirectoryDoesNotExist( $this->theme_dir . '/assets' );
+	}
+
+	public function test_a_dry_run_names_two_faces_that_would_take_one_name_as_the_save_does() {
+		$family = $this->install(
+			array(
+				array( 'pb-test-regular.woff2', 'latin.woff2', '400', 'normal' ),
+				array( 'pb-test-bold.woff2', 'greek.woff2', '400', 'normal' ),
+				array( 'pb-test-regular.woff2', 'latin-again.woff2', '400', 'normal' ),
+			)
+		);
+		$family['fontFace'][0]['unicodeRange'] = 'U+0000-00FF';
+		$family['fontFace'][1]['unicodeRange'] = 'U+0370-03FF';
+		$family['fontFace'][2]['unicodeRange'] = 'U+0100-024F';
+
+		$dry = Pattern_Builder_Fonts_To_Theme::move( $family, null, true );
+		clearstatcache();
+		$this->assertDirectoryDoesNotExist( $this->theme_dir . '/assets' );
+		$real = Pattern_Builder_Fonts_To_Theme::move( $family, null, false );
+		Pattern_Builder_Fonts_To_Theme::done();
+
+		$names = array( 'file:./assets/fonts/pb-test-400-normal.woff2', 'file:./assets/fonts/pb-test-400-normal-2.woff2', 'file:./assets/fonts/pb-test-400-normal.woff2' );
+		$this->assertSame( $names, wp_list_pluck( $real['family']['fontFace'], 'src' ) );
+		$this->assertSame( $names, wp_list_pluck( $dry['family']['fontFace'], 'src' ) );
+	}
+
+	public function test_asking_what_save_to_theme_would_write_changes_nothing_however_often_it_is_asked() {
+		mkdir( $this->theme_dir . '/assets/fonts', 0777, true );
+		file_put_contents( $this->theme_dir . '/assets/fonts/pb-test-400-normal.woff2', 'not the same bytes' );
+		$used   = $this->install(
+			array(
+				array( 'pb-test-regular.woff2', 'regular.woff2', '400', 'normal' ),
+				array( 'pb-test-bold.woff2', 'bold.woff2', '700', 'normal' ),
+			)
+		);
+		$unused = $this->install( array( array( 'pb-test-regular.ttf', 'unused.ttf', '400', 'normal' ) ), 'unused', 'Unused' );
+
+		Pattern_Builder_Save_To_Theme::set_enabled( false );
+		$this->assertSame( 200, $this->save( array( $used, $unused ) )->get_status() );
+		Pattern_Builder_Save_To_Theme::set_enabled( true );
+
+		$snapshot = function () {
+			clearstatcache();
+			$seen  = array();
+			$files = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $this->theme_dir, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::SELF_FIRST );
+			foreach ( $files as $file ) {
+				$seen[ $file->getPathname() ] = $file->isDir() ? 'folder' : md5_file( $file->getPathname() ) . ':' . filemtime( $file->getPathname() );
+			}
+			ksort( $seen );
+			clean_post_cache( $this->post_id() );
+			$seen['post'] = get_post( $this->post_id() )->post_content;
+
+			return $seen;
+		};
+
+		$before = $snapshot();
+		for ( $asked = 0; $asked < 3; $asked++ ) {
+			Pattern_Builder_Theme_Json::forget();
+			$this->assertSame( 'theme.json', Pattern_Builder_Styles_To_Theme::unsaved()['path'] );
+		}
+		$this->assertSame( $before, $snapshot() );
+
+		// The save then gives each file the name the dry run gave it.
+		$dry = Pattern_Builder_Fonts_To_Theme::move( $used, null, true );
+		$this->assertSame( 200, $this->save( array( $used, $unused ) )->get_status() );
+		$this->assertSame( wp_list_pluck( $dry['family']['fontFace'], 'src' ), wp_list_pluck( $this->declared()[0]['fontFace'], 'src' ) );
+		$this->assertSame( 'file:./assets/fonts/pb-test-400-normal-2.woff2', $dry['family']['fontFace'][0]['src'] );
+		$this->assertSame( 'not the same bytes', $this->file( 'assets/fonts/pb-test-400-normal.woff2' ) );
 	}
 
 	public function test_a_font_on_a_block_moves_as_one_of_the_sites_does() {

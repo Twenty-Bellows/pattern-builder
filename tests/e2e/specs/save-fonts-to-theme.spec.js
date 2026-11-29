@@ -380,6 +380,103 @@ test.describe( 'A font from the Font Library', () => {
 		expect( await site.debugLog() ).toBe( '' );
 	} );
 
+	test( 'of the theme’s, turned off while a style variation is the site’s styles, is off in the site’s list and nowhere else', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const face = ( family, weight ) => ( {
+			fontFamily: family,
+			fontWeight: weight,
+			fontStyle: 'normal',
+			src: [
+				`file:./assets/fonts/${ family.toLowerCase() }-${ weight }-normal.woff2`,
+			],
+		} );
+		const alpha = {
+			name: 'Alpha',
+			slug: 'alpha',
+			fontFamily: 'Alpha, sans-serif',
+			fontFace: [ face( 'Alpha', '400' ), face( 'Alpha', '700' ) ],
+		};
+		const beta = {
+			name: 'Beta',
+			slug: 'beta',
+			fontFamily: 'Beta, serif',
+			fontFace: [ face( 'Beta', '400' ) ],
+		};
+		const night = {
+			$schema: 'https://schemas.wp.org/trunk/theme.json',
+			version: 3,
+			title: 'Night',
+			settings: {
+				color: {
+					palette: [
+						{ slug: 'base', color: '#000000', name: 'Base' },
+					],
+				},
+				typography: { fontFamilies: [ alpha, beta ] },
+			},
+			styles: {
+				color: { background: 'var(--wp--preset--color--base)' },
+				typography: {
+					fontFamily: 'var(--wp--preset--font-family--beta)',
+				},
+			},
+		};
+		const nightText = JSON.stringify( night, null, '\t' ) + '\n';
+		await site.writeThemeFile( 'styles/night.json', nightText );
+		const themeJson = await site.themeFile( 'theme.json' );
+
+		// Night is the site's styles, stored as WordPress stores a variation that was
+		// picked, from before the switch came on.
+		await admin.visitSiteEditor();
+		const id = await page.evaluate( () =>
+			window.wp.data
+				.resolveSelect( 'core' )
+				.__experimentalGetCurrentGlobalStylesId()
+		);
+		await site.setSaveToTheme( false );
+		await requestUtils.rest( {
+			method: 'PUT',
+			path: `/wp/v2/global-styles/${ id }`,
+			data: {
+				settings: {
+					color: { palette: { theme: night.settings.color.palette } },
+					typography: { fontFamilies: { theme: [ alpha, beta ] } },
+				},
+				styles: night.styles,
+			},
+		} );
+		await site.setSaveToTheme( true );
+
+		// Alpha is turned off in the Font Library, which saves the site's styles itself.
+		const library = await openFontLibrary( { admin, page, site } );
+		await library.getByRole( 'button', { name: /^Alpha/ } ).click();
+		await library.getByRole( 'checkbox' ).first().uncheck();
+		await library.getByRole( 'button', { name: 'Update' } ).click();
+		await expect(
+			library.getByText( 'Font family updated successfully.' )
+		).toBeVisible();
+
+		// Neither file lost the font, and the site's list is Beta as Beta is.
+		expect( await site.themeFile( 'styles/night.json' ) ).toBe( nightText );
+		expect( await site.themeFile( 'theme.json' ) ).toBe( themeJson );
+		const stored = await storedStyles( requestUtils, id );
+		expect(
+			stored.settings.typography.fontFamilies.theme.map( ( family ) => [
+				family.slug,
+				family.fontFace.map(
+					( { fontFamily, fontWeight } ) =>
+						`${ fontFamily } ${ fontWeight }`
+				),
+			] )
+		).toEqual( [ [ 'beta', [ 'Beta 400' ] ] ] );
+
+		expect( await site.debugLog() ).toBe( '' );
+	} );
+
 	test( 'that the styles use moves with WordPress’s own Save, one that they do not stays, and the front end loads the theme’s file', async ( {
 		admin,
 		editor,
