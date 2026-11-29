@@ -11,7 +11,8 @@ browses the read-only ones a plugin registers beside them — copying one into t
 theme with the patterns it places — and connects to
 [patternbuilderwp.com](https://patternbuilderwp.com) for sharing them. Through
 its abilities, an agent can also read and write the theme's templates and
-template parts.
+template parts, and while its switch is on the Site Editor's own Save writes
+them to the theme's files.
 
 - **Requires:** WordPress 6.8+, PHP 7.4+ · **License:** GPL-2.0-or-later
 - **Issues:** https://github.com/twenty-bellows/pattern-builder/issues
@@ -127,8 +128,17 @@ version to agree in all four places it is read from: `package.json`, readme.txt'
 The things that bite. Each is expanded in the document beside it.
 
 - **Theme pattern files are the single source of truth.** Nothing is mirrored
-  into the database and no core REST route is intercepted.
-  ([architecture](docs/architecture.md))
+  into the database, and no core REST route is intercepted but one: saving a
+  template or a template part, which `Pattern_Builder_Save_To_Theme` answers by
+  writing the theme's file while its switch is on. That class is the only place
+  a core route is answered. ([architecture](docs/architecture.md#save-goes-to-the-theme))
+- **A save that goes to the theme never falls back to the database**, and never
+  writes this site's addresses or database IDs into the file. A pattern the
+  editor was sent as a copy goes back as a reference while its blocks still
+  equal the pattern; what can't be written without the site refuses the save
+  and is named. The switch is the `pattern_builder_save_to_theme` option, on by
+  default only in `local`, `development` and `staging` environments.
+  ([architecture](docs/architecture.md#save-goes-to-the-theme))
 - **The vendored runtime must stay logic-identical** to
   [synced-patterns-for-themes](https://github.com/Twenty-Bellows/synced-patterns-for-themes):
   `Pattern_Block`, `Pattern_Resolver`, `Block_Markup`,

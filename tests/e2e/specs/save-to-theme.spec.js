@@ -195,6 +195,42 @@ test.describe( 'Saving a template part in the Site Editor', () => {
 		expect( await site.debugLog() ).toBe( '' );
 	} );
 
+	test( 'writes a pattern that was changed here as blocks, and says the reference is gone', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+
+		await editor.canvas
+			.getByRole( 'document', { name: 'Block: Heading' } )
+			.filter( { hasText: 'This is a Theme UNSYNCED Pattern' } )
+			.fill( 'Changed in the header' );
+
+		await saveInSiteEditor( page );
+
+		await expect(
+			snackbar( page, 'Saved to theme · parts/header.html' )
+		).toBeVisible();
+		await expect(
+			notice(
+				page,
+				/The reference to simple-theme\/theme-unsynced-pattern is gone from the file/
+			)
+		).toBeVisible();
+
+		const file = await site.themeFile( HEADER_FILE );
+		expect( file ).toContain( 'Changed in the header' );
+		expect( file ).not.toContain( 'simple-theme/theme-unsynced-pattern' );
+		expect( file ).not.toContain( 'patternName' );
+		// The pattern nobody touched is still a reference.
+		expect( file ).toContain(
+			'<!-- wp:pattern {"slug":"simple-theme/theme-image-test"} /-->'
+		);
+		expect( await site.posts( 'wp_template_part' ) ).toEqual( [] );
+	} );
+
 	test( 'fails, and says why, when the part holds a pattern stored on the site', async ( {
 		admin,
 		editor,
@@ -395,5 +431,177 @@ test.describe( 'A customized template in the Templates list', () => {
 		).toBeVisible();
 		expect( await site.themeFile( PAGE_FILE ) ).toBe( content + '\n' );
 		expect( await site.posts( 'wp_template' ) ).toEqual( [] );
+	} );
+} );
+
+test.describe( 'Saving several things at once in the Site Editor', () => {
+	test( 'writes the template and the part to the theme and saves the rest as before', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const settings = await requestUtils.rest( { path: '/wp/v2/settings' } );
+
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template',
+			'simple-theme//page'
+		);
+
+		// The template, edited in the canvas; and a part and a site setting, edited beside it.
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Added to the page template' },
+		} );
+		await page.evaluate( ( header ) => {
+			const { editEntityRecord } = window.wp.data.dispatch( 'core' );
+
+			editEntityRecord( 'postType', 'wp_template_part', header, {
+				content:
+					'<!-- wp:paragraph -->\n<p>Tagline edited from the template</p>\n<!-- /wp:paragraph -->',
+			} );
+			editEntityRecord( 'root', 'site', undefined, {
+				title: 'Renamed in a browser test',
+			} );
+		}, HEADER );
+
+		try {
+			await saveInSiteEditor( page );
+
+			// Every file is named, and WordPress's own words stay for what did not go
+			// to the theme. How many snackbars that takes is WordPress's to decide.
+			for ( const said of [ HEADER_FILE, PAGE_FILE, 'Site updated.' ] ) {
+				await expect( snackbar( page, said ) ).toBeVisible();
+			}
+			await expect( snackbar( page, 'Saved to theme' ) ).not.toHaveCount(
+				0
+			);
+
+			expect( await site.themeFile( HEADER_FILE ) ).toContain(
+				'Tagline edited from the template'
+			);
+			const template = await site.themeFile( PAGE_FILE );
+			expect( template ).toContain( 'Added to the page template' );
+			expect( template ).toContain(
+				'<!-- wp:template-part {"slug":"header","tagName":"header"} /-->'
+			);
+			for ( const slug of [
+				'theme-unsynced-pattern',
+				'theme-synced-pattern',
+				'theme-nested-test',
+			] ) {
+				expect( template ).toContain(
+					`<!-- wp:pattern {"slug":"simple-theme/${ slug }"} /-->`
+				);
+			}
+			expect( await site.posts( 'wp_template' ) ).toEqual( [] );
+			expect( await site.posts( 'wp_template_part' ) ).toEqual( [] );
+			await expect
+				.poll(
+					async () =>
+						(
+							await requestUtils.rest( {
+								path: '/wp/v2/settings',
+							} )
+						).title
+				)
+				.toBe( 'Renamed in a browser test' );
+		} finally {
+			await requestUtils.rest( {
+				method: 'POST',
+				path: '/wp/v2/settings',
+				data: { title: settings.title },
+			} );
+		}
+	} );
+} );
+
+test.describe( 'A template made in the Site Editor', () => {
+	// The steps to "Add template" differ between the two versions; what both end in is
+	// this request, sent here the way the editor's data layer sends it.
+	test( 'becomes a file in the theme, and the editor is told it is one', async ( {
+		admin,
+		page,
+		site,
+	} ) => {
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template',
+			'simple-theme//index'
+		);
+
+		const created = await page.evaluate( () =>
+			window.wp.data
+				.dispatch( 'core' )
+				.saveEntityRecord( 'postType', 'wp_template', {
+					slug: 'single-post',
+					title: 'Single item: Post',
+					status: 'publish',
+					content:
+						'<!-- wp:post-title /-->\n\n<!-- wp:post-content /-->',
+				} )
+		);
+
+		await expect(
+			snackbar( page, 'Saved to theme · templates/single-post.html' )
+		).toBeVisible();
+		expect( created.id ).toBe( 'simple-theme//single-post' );
+		expect( created.source ).toBe( 'theme' );
+		expect( created.wp_id ).toBe( 0 );
+		expect( await site.themeFile( 'templates/single-post.html' ) ).toBe(
+			'<!-- wp:post-title /-->\n\n<!-- wp:post-content /-->\n'
+		);
+		expect( await site.posts( 'wp_template' ) ).toEqual( [] );
+	} );
+} );
+
+test.describe( 'The switch', () => {
+	test( 'is a toggle in the editor’s Pattern Builder sidebar', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		const before = await site.themeFile( HEADER_FILE );
+
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await page
+			.getByRole( 'region', { name: 'Editor top bar' } )
+			.getByRole( 'button', { name: 'Pattern Builder', exact: true } )
+			.click();
+		await page.getByRole( 'button', { name: 'Configuration' } ).click();
+
+		const toggle = page.getByRole( 'checkbox', {
+			name: 'Save templates to the theme',
+		} );
+		await expect( toggle ).toBeChecked();
+		// What it costs is said once, here.
+		await expect(
+			page.getByText( 'WordPress keeps no revisions of a template' )
+		).toBeVisible();
+
+		const answered = page.waitForResponse(
+			( response ) =>
+				response
+					.url()
+					.includes( '/pattern-builder/v1/save-to-theme' ) &&
+				response.ok()
+		);
+		await toggle.click();
+		await answered;
+		await expect( toggle ).not.toBeChecked();
+
+		await editor.canvas
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.filter( { hasText: 'Header tagline' } )
+			.fill( 'Saved with the switch off' );
+		await saveInSiteEditor( page );
+
+		await expect
+			.poll( () => site.posts( 'wp_template_part' ) )
+			.toHaveLength( 1 );
+		expect( await site.themeFile( HEADER_FILE ) ).toBe( before );
 	} );
 } );

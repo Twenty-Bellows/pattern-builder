@@ -88,6 +88,8 @@ open to administrators only, that lets the tests:
 
 - ask which WordPress the site runs;
 - read a file of the active theme, or list them all;
+- list the posts of a type, which is how a test finds that no template was left
+  in the database;
 - read the PHP debug log;
 - **reset** the site.
 
@@ -96,6 +98,11 @@ mounted (wp-env) or linked (SQLite) at `wp-content/e2e-fixtures/`, outside the
 themes directory. A reset deletes `wp-content/themes/simple-theme` and copies
 the fixture over it. So a test that saves a theme pattern writes into the site,
 never into the working tree, and the next test starts from the fixture again.
+
+The fixture has an index and a page template and a header and a footer part.
+The page template places an unsynced pattern, a synced one and one that nests
+others; the header places a pattern that holds the theme's images, and a
+Navigation block.
 
 **Add fixture files there** — a pattern, a template, a template part a spec
 needs to find in the theme. The directory is tracked, and it is not
@@ -148,7 +155,7 @@ test.describe( 'Duplicating a theme pattern', () => {
 | Fixture | Gives |
 |---|---|
 | `patternBuilder` | `visit()` opens Appearance → Pattern Builder. `tile( title )` is a pattern's tile, by its whole title. `select( title )` selects it, `details` is the sidebar that fills, and `action( name )` presses Duplicate, Delete or another of its actions. `editFromBrowser( title )` opens a theme pattern the way a person does; `edit( id )` opens one directly, and `edit( postId, { user: true } )` a user pattern. `canvas` is the editor's canvas, `save()` saves and waits for the notice. `visitSiteEditorPatterns()` opens the Site Editor's Patterns list on either version; `siteEditorPatterns` is that list and `siteEditorPatternActions` the Actions button of each pattern in it. On 7.2, `siteEditorPattern( title )` is one pattern's cell, `openSiteEditorPatternActions( title )` opens its Actions menu and returns it, and `siteEditorPatternAction( title, name )` chooses an action from it. |
-| `site` | `wpVersion`, `isWordPress( range )`, `reset()`, `themeFile( path )`, `themeFiles()`, `debugLog()`. |
+| `site` | `wpVersion`, `isWordPress( range )`, `reset()`, `themeFile( path )`, `themeFiles()`, `posts( type )`, `setSaveToTheme( enabled )`, `debugLog()`. |
 | `browserErrors` | The console errors and uncaught exceptions the page has raised so far. Ask for it in a test that asserts there were none. |
 | `page`, `admin`, `editor`, `pageUtils`, `requestUtils` | From `@wordpress/e2e-test-utils-playwright`, unchanged: visiting an admin page, inserting a block, an authenticated REST request and the rest. |
 

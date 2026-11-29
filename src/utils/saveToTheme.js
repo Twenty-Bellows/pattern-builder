@@ -119,6 +119,22 @@ export function isTemplateSaveRequest( options ) {
 }
 
 /**
+ * Whether a request is one that creates a template or a template part.
+ *
+ * @param {Object} options The options `apiFetch` was called with.
+ * @return {boolean} Whether it is a POST to the collection rather than to one of its items.
+ */
+export function isTemplateCreateRequest( options ) {
+	return (
+		isTemplateSaveRequest( options ) &&
+		String( options.method ).toUpperCase() === 'POST' &&
+		/\/wp\/v2\/(templates|template-parts)\/?(\?|$)/.test(
+			String( options.path ?? options.url ?? '' )
+		)
+	);
+}
+
+/**
  * The snackbar for one save, or several at once.
  *
  * @param {string[]} paths       The theme files written, as paths inside the theme.

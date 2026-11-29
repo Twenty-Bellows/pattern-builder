@@ -18,6 +18,7 @@ import {
 	canSaveToTheme,
 	customizedMessage,
 	isCustomizedTemplate,
+	isTemplateCreateRequest,
 	isTemplateSaveRequest,
 	refusalMessage,
 	savedToThemeMessage,
@@ -140,9 +141,18 @@ export function announceSaves() {
 }
 
 /**
+ * The snackbars of WordPress's that were given file names, by id: what each said before,
+ * what it says now, and the saves it names.
+ *
+ * @type {Map<string, {base: string, message: string, saves: Object[]}>}
+ */
+const replaced = new Map();
+
+/**
  * Puts the file names into WordPress's own snackbar once it appears, so a save ends in
  * one message. When everything saved went to the theme the message is the plugin's;
- * otherwise WordPress's stays, with the files after it.
+ * otherwise WordPress's stays, with the files after it. A snackbar that already names
+ * files takes the ones that arrive after it.
  */
 function replaceCoreNotice() {
 	if ( unannounced.length === 0 ) {
@@ -160,23 +170,30 @@ function replaceCoreNotice() {
 		return;
 	}
 
-	const saves = unannounced;
+	const earlier = replaced.get( notice.id );
+	const isOurs = earlier?.message === notice.content;
 	const onlyTemplates = [ ...saving.values() ].every( ( { name } ) =>
 		TEMPLATE_POST_TYPES.includes( name )
 	);
-	unannounced = [];
-
-	dispatch( noticesStore ).createSuccessNotice(
-		savedToThemeMessage(
-			saves.map( ( save ) => save.path ),
-			onlyTemplates ? '' : notice.content
-		),
-		{
-			id: notice.id,
-			type: 'snackbar',
-			actions: onlyTemplates ? [] : notice.actions,
-		}
+	let base = '';
+	if ( isOurs ) {
+		base = earlier.base;
+	} else if ( ! onlyTemplates ) {
+		base = notice.content;
+	}
+	const saves = [ ...( isOurs ? earlier.saves : [] ), ...unannounced ];
+	const message = savedToThemeMessage(
+		saves.map( ( save ) => save.path ),
+		base
 	);
+	unannounced = [];
+	replaced.set( notice.id, { base, message, saves } );
+
+	dispatch( noticesStore ).createSuccessNotice( message, {
+		id: notice.id,
+		type: 'snackbar',
+		actions: base ? notice.actions : [],
+	} );
 	showNotes( saves );
 }
 
@@ -256,6 +273,12 @@ export function installSaveToThemeMonitor() {
 			const save = themeSaveOf( body );
 			if ( save ) {
 				unannounced.push( save );
+
+				// WordPress says a new template was created, in a snackbar with no name
+				// to find it by, so where it went is said beside it.
+				if ( isTemplateCreateRequest( options ) ) {
+					setTimeout( announceSaves );
+				}
 			}
 
 			return body;
@@ -269,6 +292,7 @@ export function installSaveToThemeMonitor() {
 		if ( beingSaved.length && ! wasSaving ) {
 			// A new save: what the last one was refused for no longer stands.
 			saving.clear();
+			replaced.clear();
 			coreFailureExpected = false;
 			if (
 				select( noticesStore )

@@ -4,11 +4,9 @@
  * serializable half and points it here; the default export is keyed by action id.
  */
 
-import { store as coreStore } from '@wordpress/core-data';
 import { dispatch } from '@wordpress/data';
 import { __ } from '@wordpress/i18n';
 import { upload } from '@wordpress/icons';
-import { store as noticesStore } from '@wordpress/notices';
 
 import {
 	canSaveToTheme,
@@ -39,8 +37,9 @@ export function isSavableToTheme( item ) {
  * @return {Promise<void>}
  */
 export async function saveToTheme( items, { onActionPerformed } = {} ) {
-	const { saveEntityRecord } = dispatch( coreStore );
-	const { createErrorNotice, createSuccessNotice } = dispatch( noticesStore );
+	const { saveEntityRecord } = dispatch( 'core' );
+	const { createErrorNotice, createSuccessNotice } =
+		dispatch( 'core/notices' );
 	const paths = [];
 
 	try {

@@ -1,0 +1,358 @@
+/**
+ * Save goes to the theme: what the editor says about a save, and which rows of the
+ * Templates list are offered Save to theme.
+ */
+
+import {
+	canResetTemplate,
+	canSaveToTheme,
+	customizedMessage,
+	isCustomizedTemplate,
+	isTemplateCreateRequest,
+	isTemplateSaveRequest,
+	refusalMessage,
+	savedToThemeMessage,
+	themeSaveOf,
+} from '../../src/utils/saveToTheme';
+import { resetSettings } from '../../src/site-editor/settings';
+import templateActions, {
+	isSavableToTheme,
+} from '../../src/site-editor/template-actions';
+
+const ON = { saveToTheme: { enabled: true }, themeWrite: { allowed: true } };
+
+describe( 'canSaveToTheme', () => {
+	it( 'is true when the switch is on and the theme can be written', () => {
+		expect( canSaveToTheme( ON ) ).toBe( true );
+	} );
+
+	it( 'is false with the switch off, or when nothing was printed', () => {
+		expect(
+			canSaveToTheme( { ...ON, saveToTheme: { enabled: false } } )
+		).toBe( false );
+		expect( canSaveToTheme( undefined ) ).toBe( false );
+		expect( canSaveToTheme( {} ) ).toBe( false );
+	} );
+
+	it( 'is false when the theme’s files cannot be changed', () => {
+		expect(
+			canSaveToTheme( { ...ON, themeWrite: { allowed: false } } )
+		).toBe( false );
+	} );
+} );
+
+describe( 'isCustomizedTemplate', () => {
+	it( 'is a template or a part with something saved on the site', () => {
+		expect(
+			isCustomizedTemplate( { type: 'wp_template', source: 'custom' } )
+		).toBe( true );
+		expect(
+			isCustomizedTemplate( {
+				type: 'wp_template_part',
+				source: 'custom',
+			} )
+		).toBe( true );
+	} );
+
+	it( 'is not one that comes from the theme’s file or a plugin', () => {
+		expect(
+			isCustomizedTemplate( { type: 'wp_template', source: 'theme' } )
+		).toBe( false );
+		expect(
+			isCustomizedTemplate( { type: 'wp_template', source: 'plugin' } )
+		).toBe( false );
+	} );
+
+	it( 'is nothing else', () => {
+		expect( isCustomizedTemplate( undefined ) ).toBe( false );
+		expect(
+			isCustomizedTemplate( { type: 'wp_block', source: 'custom' } )
+		).toBe( false );
+		expect( isCustomizedTemplate( { type: 'page' } ) ).toBe( false );
+	} );
+} );
+
+describe( 'canResetTemplate', () => {
+	it( 'needs something of the theme’s or a plugin’s to go back to', () => {
+		expect(
+			canResetTemplate( {
+				type: 'wp_template_part',
+				source: 'custom',
+				has_theme_file: true,
+			} )
+		).toBe( true );
+		expect(
+			canResetTemplate( {
+				type: 'wp_template',
+				source: 'custom',
+				has_theme_file: false,
+				plugin: 'acme',
+			} )
+		).toBe( true );
+		expect(
+			canResetTemplate( {
+				type: 'wp_template',
+				source: 'custom',
+				has_theme_file: false,
+			} )
+		).toBe( false );
+		expect(
+			canResetTemplate( {
+				type: 'wp_template',
+				source: 'theme',
+				has_theme_file: true,
+			} )
+		).toBe( false );
+	} );
+} );
+
+describe( 'customizedMessage', () => {
+	it( 'names the kind of thing in WordPress’s words', () => {
+		expect( customizedMessage( 'wp_template' ) ).toBe(
+			'This template has customizations that aren’t in the theme.'
+		);
+		expect( customizedMessage( 'wp_template_part' ) ).toBe(
+			'This template part has customizations that aren’t in the theme.'
+		);
+	} );
+} );
+
+describe( 'themeSaveOf', () => {
+	it( 'reads where a save went from its response', () => {
+		expect(
+			themeSaveOf( {
+				id: 'acme//header',
+				pattern_builder_theme_save: {
+					path: 'parts/header.html',
+					notes: [ 'A note.' ],
+				},
+			} )
+		).toEqual( { path: 'parts/header.html', notes: [ 'A note.' ] } );
+	} );
+
+	it( 'is null for a response that says nothing of the theme', () => {
+		expect( themeSaveOf( { id: 'acme//header' } ) ).toBeNull();
+		expect( themeSaveOf( undefined ) ).toBeNull();
+		expect(
+			themeSaveOf( { pattern_builder_theme_save: { path: '' } } )
+		).toBeNull();
+	} );
+
+	it( 'gives a save without notes an empty list', () => {
+		expect(
+			themeSaveOf( {
+				pattern_builder_theme_save: { path: 'templates/index.html' },
+			} )
+		).toEqual( { path: 'templates/index.html', notes: [] } );
+	} );
+} );
+
+describe( 'isTemplateSaveRequest', () => {
+	it( 'is a create or an update of a template or a part', () => {
+		expect(
+			isTemplateSaveRequest( {
+				method: 'PUT',
+				path: '/wp/v2/template-parts/acme//header?_locale=user',
+			} )
+		).toBe( true );
+		expect(
+			isTemplateSaveRequest( {
+				method: 'POST',
+				path: '/wp/v2/templates',
+			} )
+		).toBe( true );
+	} );
+
+	it( 'is not a read, a delete, or another route', () => {
+		expect(
+			isTemplateSaveRequest( { path: '/wp/v2/templates/acme//index' } )
+		).toBe( false );
+		expect(
+			isTemplateSaveRequest( {
+				method: 'DELETE',
+				path: '/wp/v2/templates/acme//index',
+			} )
+		).toBe( false );
+		expect(
+			isTemplateSaveRequest( { method: 'POST', path: '/wp/v2/pages/3' } )
+		).toBe( false );
+		expect(
+			isTemplateSaveRequest( {
+				method: 'POST',
+				path: '/wp/v2/templates-of-doom',
+			} )
+		).toBe( false );
+	} );
+} );
+
+describe( 'isTemplateCreateRequest', () => {
+	it( 'is a POST to the collection', () => {
+		expect(
+			isTemplateCreateRequest( {
+				method: 'POST',
+				path: '/wp/v2/templates?_locale=user',
+			} )
+		).toBe( true );
+		expect(
+			isTemplateCreateRequest( {
+				method: 'POST',
+				path: '/wp/v2/template-parts',
+			} )
+		).toBe( true );
+	} );
+
+	it( 'is not an update of one template', () => {
+		expect(
+			isTemplateCreateRequest( {
+				method: 'PUT',
+				path: '/wp/v2/templates/acme//index',
+			} )
+		).toBe( false );
+		expect(
+			isTemplateCreateRequest( {
+				method: 'POST',
+				path: '/wp/v2/templates/acme//index',
+			} )
+		).toBe( false );
+	} );
+} );
+
+describe( 'savedToThemeMessage', () => {
+	it( 'names the file', () => {
+		expect( savedToThemeMessage( [ 'parts/header.html' ] ) ).toBe(
+			'Saved to theme · parts/header.html'
+		);
+	} );
+
+	it( 'names each of a few files once', () => {
+		expect(
+			savedToThemeMessage( [
+				'parts/header.html',
+				'templates/index.html',
+				'parts/header.html',
+			] )
+		).toBe( 'Saved to theme · parts/header.html, templates/index.html' );
+	} );
+
+	it( 'counts more than three', () => {
+		expect(
+			savedToThemeMessage( [ 'a.html', 'b.html', 'c.html', 'd.html' ] )
+		).toBe( 'Saved to theme · 4 files' );
+	} );
+
+	it( 'follows WordPress’s own words when other things were saved too', () => {
+		expect(
+			savedToThemeMessage( [ 'parts/header.html' ], 'Site updated.' )
+		).toBe( 'Site updated. Saved to theme · parts/header.html' );
+	} );
+
+	it( 'says nothing when nothing went to the theme', () => {
+		expect( savedToThemeMessage( [], 'Site updated.' ) ).toBe( '' );
+	} );
+} );
+
+describe( 'refusalMessage', () => {
+	it( 'is the server’s reason for a refusal of this plugin’s', () => {
+		expect(
+			refusalMessage( {
+				code: 'pattern_builder_site_data',
+				message: 'Nothing was saved, because…',
+				data: { status: 400 },
+			} )
+		).toBe( 'Nothing was saved, because…' );
+		expect(
+			refusalMessage( {
+				code: 'pb_template_has_php',
+				message: 'The template was not stored.',
+			} )
+		).toBe( 'The template was not stored.' );
+	} );
+
+	it( 'is any other refusal that comes in plain words', () => {
+		expect(
+			refusalMessage( {
+				code: 'rest_cannot_manage_templates',
+				message: 'Sorry, you are not allowed to do that.',
+				data: { status: 403 },
+			} )
+		).toBe( 'Sorry, you are not allowed to do that.' );
+	} );
+
+	it( 'leaves a failed server and a lost connection to the editor', () => {
+		expect(
+			refusalMessage( {
+				code: 'internal_server_error',
+				message: 'There has been a critical error.',
+				data: { status: 500 },
+			} )
+		).toBe( '' );
+		expect(
+			refusalMessage( {
+				code: 'invalid_json',
+				message: 'The response is not a valid JSON response.',
+			} )
+		).toBe( '' );
+		expect( refusalMessage( undefined ) ).toBe( '' );
+	} );
+} );
+
+describe( 'Save to theme on a row', () => {
+	const print = ( settings ) => {
+		document.head.innerHTML = `<script type="application/json" id="wp-script-module-data-@pattern-builder/template-actions">${ JSON.stringify(
+			settings
+		) }</script>`;
+		resetSettings();
+	};
+	const customized = {
+		id: 'acme//page',
+		type: 'wp_template',
+		source: 'custom',
+		has_theme_file: true,
+	};
+
+	afterEach( () => {
+		document.head.innerHTML = '';
+		resetSettings();
+	} );
+
+	it( 'is offered on a customized template and a customized part', () => {
+		print( ON );
+
+		expect( isSavableToTheme( customized ) ).toBe( true );
+		expect(
+			isSavableToTheme( { ...customized, type: 'wp_template_part' } )
+		).toBe( true );
+	} );
+
+	it( 'is offered on a template made on the site, which has no file yet', () => {
+		print( ON );
+
+		expect(
+			isSavableToTheme( { ...customized, has_theme_file: false } )
+		).toBe( true );
+	} );
+
+	it( 'is not offered on a row nothing is hiding', () => {
+		print( ON );
+
+		expect( isSavableToTheme( { ...customized, source: 'theme' } ) ).toBe(
+			false
+		);
+	} );
+
+	it( 'is not offered with the switch off or a theme that cannot be written', () => {
+		print( { ...ON, saveToTheme: { enabled: false } } );
+		expect( isSavableToTheme( customized ) ).toBe( false );
+
+		print( { ...ON, themeWrite: { allowed: false } } );
+		expect( isSavableToTheme( customized ) ).toBe( false );
+	} );
+
+	it( 'gives the action registered in PHP its JavaScript half', () => {
+		const action = templateActions[ 'pattern-builder-save-to-theme' ];
+
+		expect( action.isEligible ).toBe( isSavableToTheme );
+		expect( typeof action.callback ).toBe( 'function' );
+		expect( action.supportsBulk ).toBe( true );
+	} );
+} );

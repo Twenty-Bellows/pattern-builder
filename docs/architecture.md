@@ -6,8 +6,10 @@ the patternbuilderwp.com integration is [`cloud.md`](cloud.md).
 ## The idea
 
 Theme pattern files are the single source of truth. Nothing is mirrored into the
-database, no core REST route is intercepted, and a synced pattern is referenced
-by its slug rather than by a post ID.
+database, a synced pattern is referenced by its slug rather than by a post ID,
+and no core REST route is intercepted but one: saving a template or a template
+part, which [writes the theme's file](#save-goes-to-the-theme) while a switch
+is on.
 
 Two constraints shaped the design, and each is answered with a mechanism core
 already uses elsewhere.
@@ -154,7 +156,7 @@ reference to it — and that companion is the row. `getPatternSlug()` in
 passes around. Every action and field goes through those two rather than
 reading `item.name`.
 
-The one action so far is **Edit**, offered on theme pattern rows only, which
+On the Patterns list the one action so far is **Edit**, offered on theme pattern rows only, which
 opens the pattern at the address `getAdminEditorUrl()` builds — the same edit
 mode every other surface uses. Core's own Edit is not offered on those rows, so a row has
 exactly one.
@@ -713,7 +715,7 @@ delete is still asked about. The parameter is not core's `force`, which on a
 course by clients that mean nothing more than that.
 
 A user pattern is deleted through core's own `wp/v2/blocks` route, as it always
-was, because no core route is intercepted. So for a user pattern the question
+was, because that route is not intercepted. So for a user pattern the question
 is the client's to ask, with the instances route; `delete_pattern()` enforces
 it for callers on the server. `PatternActionsPanel` asks the instances route
 for either kind, deletes straight away when the answer is empty, and otherwise
@@ -967,9 +969,10 @@ binding, or in a new shape added to `written_call_shapes()` in code.
 
 Templates and template parts are files too, and the same rule holds for them:
 the theme's file is what Pattern Builder writes, and nothing it writes lands
-anywhere else. They are reached only through the abilities
-([`abilities.md`](abilities.md#templates-and-template-parts)); there is no
-editing surface for them here, because the Site Editor already is one.
+anywhere else. An agent reaches them through the abilities
+([`abilities.md`](abilities.md#templates-and-template-parts)), and a person
+through the Site Editor's own Save ([below](#save-goes-to-the-theme)); there is
+no editing surface for them here, because the Site Editor already is one.
 
 `Pattern_Builder_Template_Store` is the one door, the way
 `update_theme_pattern()` is for patterns. It asks the guard
@@ -1021,6 +1024,222 @@ as itself. Deleting removes
 the active theme's file, any customization and, when nothing of the slug is left
 to render, that entry. It refuses the last `index.html`, without which WordPress
 stops treating the theme as a block theme. A template a plugin registered is read-only, as a plugin pattern is.
+
+## Save goes to the theme
+
+While the switch is on, saving a template or a template part in the Site Editor
+writes the theme's file. There is no export step, and nothing is left in the
+database to render in place of the file afterwards. The person uses WordPress's
+own Save.
+
+**This is the one core route the plugin intercepts**, and
+`Pattern_Builder_Save_To_Theme` is the one place it happens. It filters
+`rest_dispatch_request`, which WordPress asks after it has validated the request
+and run the route's permission check, and before `rest_request_after_callbacks`.
+So core still decides who may save and what a valid request is, `Editor_Support`
+still recomposes the response for the editor, and only the controller's callback
+is replaced. The filter answers when the handler is the `create_item` or
+`update_item` of core's `WP_REST_Templates_Controller` on the `wp_template` or
+`wp_template_part` route, the template is the active theme's, and the switch is
+on. Everything else is left to core:
+
+- a request that carries `source: theme`, which is how WordPress's Reset removes
+  a customization;
+- deleting, autosaves and revisions, which have other callbacks or controllers;
+- a template filed under a theme that isn't active;
+- every other entity. Pages, navigation menus and global styles in the same
+  Save are saved as they always were;
+- anything that isn't a REST save: `wp_update_post()` on a `wp_template` from
+  WP-CLI or another plugin writes a row, as before. Only the editor's route is
+  intercepted, because that is the one whose answer the plugin can see through.
+
+The actions core fires after it has inserted a template's post don't fire for an
+intercepted save, since there is no post to hand them.
+
+**What a save does.** The markup is given its references back and cleared of
+this site's data (both below), then written through
+`Pattern_Builder_Template_Store`, which asks the guard, writes into the active
+theme's folder and removes a customization of the same slug. A parent theme's
+template saved from a child theme is written into the child, and a template a
+plugin registered becomes the theme's own file of that slug, as a customization
+of it would have been the site's. A request with no
+content, which is what Save to theme sends for a customization nobody is
+editing, writes the markup stored on the site. A title and a part's area go to
+`theme.json` as the store records them; a description has nowhere to go in a
+theme and is dropped. A new template or part is created as a file, under a
+numbered slug when the one asked for is taken, as core numbers a second row of
+a name. A template made in the Site Editor is offered to every post type, where
+one that `theme.json` lists is offered to pages unless the entry says otherwise,
+so its entry names the public post types the site has. WordPress's own
+hierarchy templates (`single`, `page-about`) get no entry.
+
+**If the write fails, the save fails**, with the reason, and nothing falls back
+to the database: a row would hide the file again. That includes the guard's
+refusals. On a site where the theme can't be written, saving a template is
+refused until the switch is turned off, and the refusal names the switch.
+
+**The answer is core's own.** Once the file is written the template is read
+back with `get_block_template()` and prepared by the same controller, so the
+editor receives what WordPress answers for a theme file: `source: theme`,
+`wp_id: 0`, `has_theme_file: true`, no author, no modified date, the same
+`id`. Two things are added: a `pattern_builder_theme_save` field carrying the
+path written and any notes, and an `X-Pattern-Builder-Theme-File` header.
+Nothing loads the template before the file is written, because `Editor_Support`
+recomposes a response from the first load of a template in the request. Core
+keeps each `theme.json` it has decoded for the rest of a request, so the title,
+area and post types just recorded are put on the template from the store's own
+reading before it is prepared.
+
+### References are restored
+
+WordPress hands the editor a template with its patterns inlined, and saves what
+comes back. Written as it arrives, a theme file would lose every
+`<!-- wp:pattern -->` and gain a copy of each pattern as this site renders it:
+this site's language, this site's address in every image. What arrives differs
+by version and by place:
+
+| | WordPress 7.2 | WordPress 6.8 |
+|---|---|---|
+| An unsynced pattern of one block | inlined, its root marked `metadata.patternName` with the pattern's title, description and categories | inlined, with no mark |
+| An unsynced pattern of several blocks | inlined, with no mark | inlined, with no mark |
+| A pattern nested in a pattern | inlined with it | inlined with it |
+| A synced theme pattern | kept as a reference, or inlined: both were captured (kept in a template, inlined and marked in a template part) | kept as a reference, or inlined: both were captured (inlined in a template, kept in a template part) |
+| A pattern placed from the inserter | marked `metadata.patternName` | marked `metadata.patternName` |
+| `core/template-part` | kept, with `theme` added | kept, with `theme` added |
+
+So the mark can't be relied on, and `restore_references()` goes by content.
+
+- **Which patterns are looked for.** The ones the file referenced before the
+  save, and the customization's when there is one; and any pattern *of the
+  theme's* that a block is marked with. A mark naming a pattern of a plugin's or
+  of core's is not followed, since a reference to it would make the theme need
+  whatever registered it.
+- **What counts as the pattern.** A run of sibling blocks that equals the
+  pattern's blocks with every reference in both followed down to plain blocks,
+  so it doesn't matter which nested reference the editor kept and which it
+  inlined. The longest pattern is tried first.
+- **What "equals" means.** The editor rewrites what it loads: it drops an
+  attribute at its default, moves a value to the attribute that replaced an
+  older one (7.2 turns a paragraph's `align` into a text-align style), orders a
+  tag's attributes its own way, and adds the marks above. None of that is a
+  change someone made. So two blocks are equal when they have the same name,
+  the same attribute values wherever those are held, the same HTML tag by tag
+  (whitespace, attribute order, class order and style order apart), and equal
+  inner blocks. A block's name in the list view is a label and is ignored,
+  unless the block is a content slot, whose name is what its content is filed
+  under.
+- **A run that was changed is blocks.** Someone edited the copy, so the copy is
+  the truth: it is written inline, without the mark and without the title,
+  description and categories WordPress copied onto it. The response notes each
+  reference the file had and no longer has, and the editor shows the note.
+- **A reference the editor kept** is written as it is, whatever it names.
+
+A pattern whose own markup the editor would rewrite beyond those four things,
+because it was written by hand in a form a block's current `save()` doesn't
+produce, reads as changed and is written inline. Saving the pattern once in
+Pattern Builder makes its file what the editor writes.
+
+### Nothing of this site's is written
+
+`without_site_data()` is the one method that knows what is site-specific. It
+stands in for the implementation shared with theme pattern writes and is to be
+replaced by it.
+
+*Dropped, because it only names a row and changes nothing a visitor sees:* the
+attachment ID of an image, cover, media and text, video, audio, file or gallery,
+with the `wp-image-N` class and `data-id` attribute that repeat it; the ID of
+the page a navigation link points at; a Navigation block's `ref`. The editor
+gives a Navigation block the ID of the site's menu as soon as it shows one, so a
+refusal would make every header unsaveable. Without `ref` the block shows the
+site's most recent menu, and a person who had chosen another is told so in a
+note. The active theme's own `theme` attribute on a template part reference is
+dropped by the store.
+
+*Rewritten:* an address on this site that isn't a file becomes a path
+(`https://example.com/about/` becomes `/about/`), in attributes and in HTML.
+
+*Refused, naming it, because it can't be said without the site:*
+
+- a `core/block`, which references a synced pattern stored on the site by its
+  post ID. The refusal names the pattern and says to move it to the theme first;
+- an address under the content, includes or admin folders: a file in the media
+  library or in the theme's own folder. A template file is plain HTML and has no
+  PHP to reach either. When the block sits inside what was a pattern, the
+  refusal says which pattern stopped matching;
+- a Query Loop filtered by this site's categories, authors or posts, and a
+  Latest Posts, Avatar or Page List block that chooses by an ID.
+
+`queryId` is left alone: it numbers a query on the page and names no row.
+Blocks other plugins hooked into the template arrive as blocks and are written
+as blocks, as core's own theme export writes them.
+
+### The switch
+
+One site option, `pattern_builder_save_to_theme`, holding `yes` or `no` once
+someone has set it. Until then `is_enabled()` answers by
+`wp_get_environment_type()`: on for `local`, `development` and `staging`, off
+for `production`, so the plugin left active on a live site doesn't turn a
+client's save into a theme write. The `pattern_builder_save_to_theme` filter has
+the last word. The option is removed on uninstall.
+
+A person sets it with one toggle, **Save templates to the theme**, under
+Configuration in the editor's Pattern Builder sidebar, through
+`POST /pattern-builder/v1/save-to-theme`. The sentence beside it is the one
+place the costs are said: WordPress keeps no revisions of a template saved this
+way, because the theme's history is git; and on a multisite network the option
+is each site's own but the theme is shared, so one site's save changes the file
+for every site that uses the theme.
+
+Nothing is written when the plugin is updated. A customization that was there
+stays until someone edits and saves it, chooses Save to theme, or resets it.
+
+### What the editor shows
+
+`SaveToThemeMonitor`, in the editor bundle, adds three things and nothing else.
+
+**"Saved to theme · parts/header.html."** An `apiFetch` middleware reads
+`pattern_builder_theme_save` from each template save's response. When
+WordPress's own snackbar for the save appears (`editor-save` for one entity,
+`site-editor-save-success` for the Save panel), it is replaced under the same id
+by one naming the files, up to three by name and more by count. If the same
+save also held things that didn't go to the theme, WordPress's words stay and
+the files follow them. WordPress raises no findable snackbar when a template is
+created, so that one is said beside it.
+
+**Why a save was refused.** WordPress says "Saving failed." and nothing more.
+The monitor shows the server's message in an error notice for a refusal in
+plain words, and takes down WordPress's.
+
+**One notice on a customized template.** When the template or part open in the
+editor has `source: custom`, the switch is on and the theme can be written:
+"This template has customizations that aren't in the theme.", with **Save to
+theme** and, when there is a file to go back to, **Reset**. Save to theme saves
+the entity, with the edits on screen if there are any, which is the intercepted
+save. Reset does what WordPress's own Reset does, with the same public calls:
+it reads the file's version, makes its blocks the template's with
+`source: theme`, and saves, which core answers by deleting the row. WordPress's
+action itself is private to its editor, which is why it is repeated rather than
+called.
+
+On WordPress 7.2 a customized template's or part's row in the Site Editor's
+lists gets **Save to theme** too, registered by
+`Pattern_Builder_Site_Editor::register_template_actions()` with the module
+`@pattern-builder/template-actions`. WordPress's own Reset is already on those
+rows.
+
+**The lists the page was printed with.** The Site Editor prints its lists of
+templates and parts into the page, and `apiFetch` answers the first request for
+each from there, however long after. The editor reads both lists again after
+every save, so the first save of a session used to be followed by the template
+as it was before: stored on the site, customized. The monitor asks for both
+lists itself when the first template save comes back, which uses the printed
+copies up and leaves the editor's request to reach the server.
+
+**After a save** the entity is clean, undo and redo work as after any save, and
+a reload shows the file. The first paragraph of this section is what a browser
+test holds on both versions: it edits the header in the Site Editor, saves, and
+finds the change in the file, each reference still a reference, no address of
+the site and no ID in it, and no row in the database.
 
 ## Previews
 
@@ -1133,7 +1352,7 @@ edited it first, or check the theme's pattern files afterwards.
 | `Pattern_Builder_API` | `POST /pattern-builder/v1/process-theme` (bulk localize / import images), `GET /pattern-builder/v1/conversion`, what converting a pattern would touch, and `GET /pattern-builder/v1/instances`, where a pattern is placed. |
 | `Pattern_Builder_Admin` | Appearance → Pattern Builder: the browse grid and the edit-mode boot. |
 | `Pattern_Builder_Editor` | Enqueues the management bundle on block-editor screens. |
-| `Pattern_Builder_Site_Editor` | WordPress 7.2's entity actions and fields for the Site Editor's Patterns list, and the script modules behind them. See [above](#the-site-editors-patterns-list). |
+| `Pattern_Builder_Site_Editor` | WordPress 7.2's entity actions and fields for the Site Editor's Patterns list, Save to theme on its template and part rows, and the script modules behind them. See [above](#the-site-editors-patterns-list). |
 | `Pattern_Builder_Preview` | Whole-page renders, the lab-theme swap, and the grid's tiles. |
 | `Pattern_Builder_Assets` / `Pattern_Builder_Fonts` | The images and typefaces a pattern can point at. |
 | `Pattern_Builder_Theme_Json` | One load/save/edit door over the two places a theme.json-shaped config lives. |
@@ -1142,6 +1361,7 @@ edited it first, or check the theme's pattern files afterwards.
 | `Safe_Css` | The safe subset of literal CSS a variation may carry. See [`cloud.md`](cloud.md). |
 | `Pattern_Builder_Markup_Checks` | The failures PHP can see and every one of them silent at render. |
 | `Pattern_Builder_Template_Store` | The theme's templates and template parts: resolved as core resolves them, written only into the active theme. See [below](#templates-and-template-parts). |
+| `Pattern_Builder_Save_To_Theme` | The Site Editor's Save for a template or a template part, answered from the theme's file: the one intercepted core route, reference restoration, site data, and the switch. See [above](#save-goes-to-the-theme). |
 | `Pattern_Builder_Template_Checks` | The markup checks, plus what a theme file may not carry and what will not travel with it. |
 | `Pattern_Builder_Usage` | Where a pattern is used: the patterns, templates, template parts and posts that place it, directly or through another pattern. See [`abilities.md`](abilities.md). |
 | `Pattern_Builder_References` | Every place that names a pattern, the rewrite that points them at its new address when it's converted, and the instances a delete asks about. See [above](#converting-between-theme-and-user). |
@@ -1157,7 +1377,8 @@ Three classic webpack bundles:
 
 - **`PatternBuilder_EditorTools`** — every block-editor screen: the sidebar,
   the document panels for `pb_pattern` and `wp_block` (Source with conversion,
-  Synced Status, Metadata, Associations, Bindings), and the save monitor.
+  Synced Status, Metadata, Associations, Bindings), the save monitor, and
+  `SaveToThemeMonitor` for templates.
 - **`PatternBuilder_Runtime`** — the vendored content runtime, enqueued only
   when this plugin owns it.
 - **`PatternBuilder_Admin`** — the browse grid, and the edit-mode boot of
@@ -1166,13 +1387,16 @@ Three classic webpack bundles:
   post.php and rewrites the address bar; a string id would 404 there), and a
   `MainDashboardButton` fill whose Back button returns to the `back` URL.
 
-One script module, built by the second of the two configurations
+Two script modules, built by the second of the two configurations
 `webpack.config.js` exports (`--experimental-modules` is what makes there be
 two):
 
 - **`site-editor/pattern-actions`** — registered as
   `@pattern-builder/pattern-actions`: the JavaScript half of the actions on the
   Site Editor's Patterns list. See [above](#the-site-editors-patterns-list).
+- **`site-editor/template-actions`** — registered as
+  `@pattern-builder/template-actions`: Save to theme on a customized template's
+  or part's row. See [above](#what-the-editor-shows).
 
 A module entry is a line in that configuration's `entry` and a line in
 `Pattern_Builder_Site_Editor::MODULES`. The module configuration waits for the
@@ -1188,7 +1412,8 @@ Supporting modules: `src/site-editor/` (`pattern-item`, `settings`), `src/admin/
 `src/cloud/` (see [`cloud.md`](cloud.md)), `src/components/`, `src/objects/`,
 `src/utils/` (`tileKey`, `patternTree`, `blockValidity`, `patternExport`,
 `telemetry`, `bindings`, `patternConversion`, `repointBlocks`,
-`patternDeletion`, and `patternEditorUrl`, which is apart from
+`patternDeletion`, `saveToTheme`, which reads no page so a bundle and a module
+get the same answers from it, and `patternEditorUrl`, which is apart from
 `patternNavigation` so a script module can build an address without the data
 stores), and
 `src/runtime/` (vendored; keep identical to the companion's `src/`).

@@ -241,6 +241,46 @@ class Test_Site_Editor extends Pattern_Test_Case {
 	}
 
 	/**
+	 * Save to theme is registered on templates and on template parts, after core's Reset,
+	 * and points at the module that decides which rows it is offered on.
+	 */
+	public function test_registers_save_to_theme_on_templates_and_parts() {
+		$this->require_entity_apis();
+		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::TEMPLATE_ACTIONS_MODULE ] );
+
+		foreach ( array( 'wp_template', 'wp_template_part' ) as $post_type ) {
+			$actions = array_column( wp_get_registered_entity_actions( 'postType', $post_type ), null, 'id' );
+
+			$this->assertArrayHasKey( 'reset-post', $actions, 'Core’s Reset is still there.' );
+			$this->assertSame(
+				array(
+					'id'     => 'pattern-builder-save-to-theme',
+					'label'  => 'Save to theme',
+					'origin' => array( 'registeredBy' => 'pattern-builder' ),
+				),
+				$actions['pattern-builder-save-to-theme']
+			);
+
+			$modules = array_column( wp_get_registered_entity_action_modules( 'postType', $post_type ), 'actions', 'id' );
+
+			$this->assertSame( array( 'pattern-builder-save-to-theme' ), $modules[ Pattern_Builder_Site_Editor::TEMPLATE_ACTIONS_MODULE ] );
+		}
+
+		$this->assertArrayNotHasKey( 'pattern-builder-save-to-theme', array_column( wp_get_registered_entity_actions( 'postType', 'wp_block' ), null, 'id' ) );
+	}
+
+	/**
+	 * The modules are told whether Save goes to the theme and whether the theme can be
+	 * written, which is what a row's Save to theme is offered on.
+	 */
+	public function test_module_data_carries_the_switch() {
+		$data = Pattern_Builder_Site_Editor::module_data( array() );
+
+		$this->assertSame( \TwentyBellows\PatternBuilder\Pattern_Builder_Save_To_Theme::client_state(), $data['saveToTheme'] );
+		$this->assertArrayHasKey( 'allowed', $data['themeWrite'] );
+	}
+
+	/**
 	 * The editor script declares the module, which is what puts it in the page's import map.
 	 */
 	public function test_the_editor_script_declares_the_module() {

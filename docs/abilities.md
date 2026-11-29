@@ -397,6 +397,11 @@ input schema cannot say "one of", so the ability does.
 describes. Every one takes a `type`, `"template"` or `"template-part"`, and a
 `slug`, the filename without `.html`.
 
+A person reaches the same store without an ability: while its switch is on, the
+Site Editor's Save writes a template or a part to its file
+([`architecture.md`](architecture.md#save-goes-to-the-theme)). The abilities
+don't depend on the switch.
+
 **What a read returns is what renders**, resolved in core's order: a Site Editor
 customization, then the active theme's file, then the parent's, then a template
 a plugin registered. Each says which in `source` (`custom`, `theme` or `plugin`),
