@@ -125,10 +125,24 @@ The things that bite. Each is expanded in the document beside it.
   `Pattern_Builder_References`: `core/pattern` and a slug one way, `core/block`
   and a post ID the other. A reference left behind renders as nothing. Theme to
   user is refused while a theme file places the pattern, because a theme file
-  can't carry a database ID to another site. That rewrite changes one comment
-  in a file as text, and is the only write to a theme file that goes around the
-  two doors named here.
+  can't carry a database ID to another site, and either way is refused while a
+  place no rewrite reaches holds the reference: a parent theme's file, a
+  plugin's pattern. That rewrite changes one comment in a file as text, and is
+  the only write to a theme file that goes around the two doors named here.
   ([architecture](docs/architecture.md#converting-between-theme-and-user))
+- **Everything written, deleted or rewritten is in the active theme.** A parent
+  theme's files are read, never changed: editing a parent's pattern writes a
+  copy of the same slug into the child, which WordPress uses in its place, and
+  deleting or converting one is refused.
+  ([architecture](docs/architecture.md#writing-to-the-theme))
+- **Every change to a theme file passes
+  `Pattern_Builder_Security::guard_theme_write()`**, which is where the child
+  theme rule, the host's say on file changes (`wp_is_file_mod_allowed()`) and
+  whether the place can be written are decided. The three `safe_file_*`
+  helpers ask it themselves and are the only functions that touch a theme
+  file; an operation of several steps asks it before its first, so it can't
+  stop half-way for a reason knowable at the start.
+  ([architecture](docs/architecture.md#writing-to-the-theme))
 - **Every template and template part write goes through
   `Pattern_Builder_Template_Store`**, into the active theme's own folders, and
   folds a Site Editor customization of the same slug into the file. A

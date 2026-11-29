@@ -183,7 +183,10 @@ The link lives **on the pattern itself**: the `Cloud:` file header, or
 `{handle}/{collection}/{slug}`, written by an upload (the name the service
 answers with) and by an install (the name the package carries), carried through
 theme↔user conversion, a rename and `update-pattern`, and dropped by
-duplication.
+duplication. A parent theme's pattern can't carry it, since a parent's files
+are never changed, so uploading one from a child theme writes a copy of the
+pattern into the child to hold the header
+([`architecture.md`](architecture.md#writing-to-the-theme)).
 
 It is a separate field from `Origin:` because a pattern can be somebody else's
 work *and* have a copy of its own; overwriting attribution with a
