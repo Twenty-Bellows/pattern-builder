@@ -241,6 +241,9 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 		$read  = $this->request( 'GET', '/wp/v2/template-parts/' . get_stylesheet() . '//header', array( 'context' => 'edit' ) )->get_data();
 
 		unset( $saved[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ] );
+		// When each was read is the moment it was read.
+		$this->assertIsInt( $saved[ Pattern_Builder_Save_To_Theme::EDITOR_FIELD ]['read'] );
+		unset( $saved[ Pattern_Builder_Save_To_Theme::EDITOR_FIELD ]['read'], $read[ Pattern_Builder_Save_To_Theme::EDITOR_FIELD ]['read'] );
 
 		$this->assertSame( $read, $saved );
 		$this->assertSame( 'header', $saved['area'] );
