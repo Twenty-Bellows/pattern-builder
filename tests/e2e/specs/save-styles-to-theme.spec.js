@@ -351,23 +351,23 @@ test.describe( 'Saving styles in the Site Editor', () => {
 		const themeJson = await site.themeFile( 'theme.json' );
 		const id = await openSiteEditor( { admin, page } );
 
-		// Choosing the variation, as its tile in Browse styles does, and changing a colour.
-		const edits = await page.evaluate( () => {
-			const dark = window.wp.data
+		// Choosing the variation, as its tile in Browse styles does, then changing a color.
+		const dark = await page.evaluate( () => {
+			const variation = window.wp.data
 				.select( 'core' )
 				.__experimentalGetCurrentThemeGlobalStylesVariations()
-				.find( ( variation ) => variation.title === 'Dark' );
+				.find( ( { title } ) => title === 'Dark' );
 
-			return {
-				settings: dark.settings,
-				styles: {
-					...dark.styles,
-					color: { ...dark.styles.color, background: '#1a2b3c' },
-					css: '.wp-site-blocks { letter-spacing: 2px; }',
-				},
-			};
+			return { settings: variation.settings, styles: variation.styles };
 		} );
-		await editStyles( page, id, edits );
+		await editStyles( page, id, dark );
+		await editStyles( page, id, {
+			styles: {
+				...dark.styles,
+				color: { ...dark.styles.color, background: '#1a2b3c' },
+				css: '.wp-site-blocks { letter-spacing: 2px; }',
+			},
+		} );
 
 		await saveInSiteEditor( page );
 
@@ -401,7 +401,7 @@ test.describe( 'Saving styles in the Site Editor', () => {
 				'globalStyles',
 				recordId
 			);
-			const dark = core
+			const file = core
 				.__experimentalGetCurrentThemeGlobalStylesVariations()
 				.find( ( variation ) => variation.title === 'Dark' );
 
@@ -413,9 +413,9 @@ test.describe( 'Saving styles in the Site Editor', () => {
 				),
 				same:
 					JSON.stringify( user.styles ) ===
-						JSON.stringify( dark.styles ) &&
+						JSON.stringify( file.styles ) &&
 					JSON.stringify( user.settings ) ===
-						JSON.stringify( dark.settings ),
+						JSON.stringify( file.settings ),
 			};
 		}, id );
 		expect( chosen ).toEqual( { dirty: false, same: true } );
@@ -495,5 +495,286 @@ test.describe( 'Saving styles in the Site Editor', () => {
 		expect( stored.styles ).toEqual( {
 			typography: { lineHeight: '1.9' },
 		} );
+	} );
+} );
+
+const UI_THEME =
+	JSON.stringify(
+		{
+			$schema: 'https://schemas.wp.org/wp/6.8/theme.json',
+			version: 3,
+			settings: {
+				appearanceTools: true,
+				color: {
+					palette: [
+						{ slug: 'base', color: '#ffffff', name: 'Base' },
+						{
+							slug: 'contrast',
+							color: '#111111',
+							name: 'Contrast',
+						},
+					],
+				},
+				typography: {
+					fontSizes: [
+						{ slug: 'small', size: '0.9rem', name: 'Small' },
+						{ slug: 'big', size: '2rem', name: 'Big' },
+					],
+				},
+			},
+			styles: {
+				color: {
+					background: 'var(--wp--preset--color--base)',
+					text: 'var(--wp--preset--color--contrast)',
+				},
+			},
+			templateParts: [
+				{ name: 'header', title: 'Header', area: 'header' },
+				{ name: 'footer', title: 'Footer', area: 'footer' },
+			],
+		},
+		null,
+		'\t'
+	) + '\n';
+
+const UI_DARK =
+	JSON.stringify(
+		{
+			version: 3,
+			title: 'Dark',
+			settings: {
+				color: {
+					palette: [
+						{ slug: 'base', color: '#000000', name: 'Base' },
+						{
+							slug: 'contrast',
+							color: '#eeeeee',
+							name: 'Contrast',
+						},
+					],
+				},
+			},
+			styles: {
+				color: { background: '#000000', text: '#eeeeee' },
+				typography: { lineHeight: '1.7' },
+				elements: { link: { color: { text: '#88aaff' } } },
+			},
+		},
+		null,
+		'\t'
+	) + '\n';
+
+const UI_CSS =
+	'.wp-site-blocks { word-spacing: 5px; }\n.x::before { content: "\\201C q \\\\ /"; }';
+
+/**
+ * A session in the Styles screen with its own controls: optionally a style variation is
+ * chosen, then a color of the palette is changed in the color picker, a font size preset is
+ * resized, CSS is typed into Additional CSS, and WordPress's own Save is pressed.
+ *
+ * @param {Object}  fixtures              The test's fixtures.
+ * @param {Object}  fixtures.admin        The admin helper.
+ * @param {Object}  fixtures.page         The page.
+ * @param {Object}  fixtures.site         The site.
+ * @param {Object}  fixtures.requestUtils The REST client.
+ * @param {boolean} variation             Whether the Dark variation is chosen first.
+ * @return {Promise<Object>} What the save left: the snackbars, the files, the site's
+ *                           styles, and the CSS and computed styles of the front end.
+ */
+async function stylesSession( { admin, page, site, requestUtils }, variation ) {
+	await site.writeThemeFile( 'theme.json', UI_THEME );
+	await site.writeThemeFile( 'styles/dark.json', UI_DARK );
+	await admin.visitSiteEditor();
+
+	const navigation = page.getByRole( 'region', { name: 'Navigation' } );
+	await navigation
+		.getByRole( 'button', { name: 'Styles', exact: true } )
+		.click();
+	const styles = page.getByRole( 'region', { name: 'Styles' } );
+	const back = () => styles.getByRole( 'button', { name: 'Back' } ).click();
+
+	if ( variation ) {
+		await styles.getByRole( 'button', { name: 'Browse styles' } ).click();
+		await styles.getByRole( 'button', { name: /Dark/ } ).first().click();
+		await back();
+	}
+
+	await styles.getByRole( 'button', { name: 'Colors' } ).click();
+	await styles.getByRole( 'button', { name: 'Edit palette' } ).click();
+	await styles.getByRole( 'button', { name: 'Base', exact: true } ).click();
+	const hex = page.getByRole( 'textbox', { name: 'Hex color' } );
+	await hex.click();
+	await hex.press( 'ControlOrMeta+A' );
+	await page.keyboard.type( '0A2B3C', { delay: 30 } );
+	await hex.press( 'Enter' );
+	await expect
+		.poll( () =>
+			page.evaluate( () => {
+				const core = window.wp.data.select( 'core' );
+				const record = core.getEditedEntityRecord(
+					'root',
+					'globalStyles',
+					core.__experimentalGetCurrentGlobalStylesId()
+				);
+
+				return JSON.stringify(
+					record?.settings?.color?.palette?.theme ?? []
+				);
+			} )
+		)
+		.toContain( '0a2b3c' );
+	await page.keyboard.press( 'Escape' );
+	await back();
+	await back();
+
+	await styles.getByRole( 'button', { name: 'Typography' } ).click();
+	await styles.getByRole( 'button', { name: 'Font size presets' } ).click();
+	await styles.getByRole( 'button', { name: 'Big', exact: true } ).click();
+	await styles.getByRole( 'spinbutton', { name: 'Size' } ).fill( '3' );
+	await styles.getByRole( 'spinbutton', { name: 'Size' } ).press( 'Tab' );
+	await back();
+	await back();
+	await back();
+
+	await styles.getByRole( 'button', { name: 'More' } ).click();
+	await page.getByRole( 'menuitem', { name: 'Additional CSS' } ).click();
+	await styles.getByRole( 'textbox' ).first().fill( UI_CSS );
+
+	await navigation.getByRole( 'button', { name: /^(Save|Review)/ } ).click();
+	await page
+		.getByRole( 'dialog', { name: 'Review changes' } )
+		.getByRole( 'button', { name: 'Save', exact: true } )
+		.click();
+	await expect( page.getByTestId( 'snackbar' ).first() ).toBeVisible();
+	const snackbars = await page.getByTestId( 'snackbar' ).allTextContents();
+	await expect(
+		navigation.getByRole( 'button', { name: 'Saved' } )
+	).toBeDisabled();
+
+	const id = await page.evaluate( () =>
+		window.wp.data.select( 'core' ).__experimentalGetCurrentGlobalStylesId()
+	);
+	const held = await editorStyles( page, id );
+	const stored = await requestUtils.rest( {
+		path: `/wp/v2/global-styles/${ id }`,
+		params: { context: 'edit' },
+	} );
+	const result = {
+		snackbars,
+		dirty: held.dirty,
+		stored,
+		themeJson: await site.themeFile( 'theme.json' ),
+		dark: await site.themeFile( 'styles/dark.json' ),
+	};
+
+	await page.goto( '/' );
+	result.css = await page.evaluate( () =>
+		[ ...document.querySelectorAll( 'style' ) ]
+			.filter( ( style ) =>
+				/global-styles|custom-css|core-block-supports/.test( style.id )
+			)
+			.map( ( style ) => `/*${ style.id }*/${ style.textContent }` )
+			.join( '\n' )
+	);
+	result.computed = await page.evaluate( () => {
+		const body = window.getComputedStyle( document.body );
+
+		return {
+			background: body.backgroundColor,
+			big: body.getPropertyValue( '--wp--preset--font-size--big' ),
+			wordSpacing: window.getComputedStyle(
+				document.querySelector( '.wp-site-blocks' )
+			).wordSpacing,
+		};
+	} );
+
+	return result;
+}
+
+test.describe( 'A session in the Styles screen, with its own controls', () => {
+	// The Styles screen is another screen before 7.2; what a save does is held above on both.
+	test.beforeEach( ( { site } ) => {
+		test.skip( ! site.isWordPress( '>= 7.2' ), 'Needs WordPress >= 7.2.' );
+	} );
+
+	test( 'leaves the front end as WordPress’s own save would, in theme.json', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const fixtures = { admin, page, requestUtils, site };
+
+		await site.setSaveToTheme( false );
+		const core = await stylesSession( fixtures, false );
+		await site.reset();
+		const saved = await stylesSession( fixtures, false );
+
+		expect( saved.snackbars.join( ' ' ) ).toContain(
+			'Saved to theme · theme.json'
+		);
+		expect( saved.css ).toBe( core.css );
+		expect( saved.computed ).toEqual( {
+			background: 'rgb(10, 43, 60)',
+			big: '3rem',
+			wordSpacing: '5px',
+		} );
+
+		const file = JSON.parse( saved.themeJson );
+		expect( file.settings.color.palette[ 0 ] ).toEqual( {
+			slug: 'base',
+			color: '#0a2b3c',
+			name: 'Base',
+		} );
+		// The editor is never handed `small`, which WordPress has a font size of its own
+		// for, and so sends the list back without it. It is the theme's all the same.
+		expect( file.settings.typography.fontSizes ).toEqual( [
+			{ slug: 'small', size: '0.9rem', name: 'Small' },
+			{ slug: 'big', size: '3rem', name: 'Big' },
+		] );
+		expect( file.styles.css ).toBe( UI_CSS );
+		// Two values changed where they stood, and one line was put in.
+		expect(
+			linesGone( UI_THEME, saved.themeJson ).map( ( line ) =>
+				line.trim()
+			)
+		).toEqual( [ '"color": "#ffffff",', '"size": "2rem",' ] );
+		expect(
+			saved.themeJson.split( '\n' ).length - UI_THEME.split( '\n' ).length
+		).toBe( 1 );
+
+		expect( saved.dark ).toBe( UI_DARK );
+		expect( saved.dirty ).toBe( false );
+		expect( saved.stored.settings ).toEqual( {} );
+		expect( saved.stored.styles ).toEqual( {} );
+	} );
+
+	test( 'writes into the variation that was chosen and then changed, and nowhere else', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const fixtures = { admin, page, requestUtils, site };
+
+		await site.setSaveToTheme( false );
+		const core = await stylesSession( fixtures, true );
+		await site.reset();
+		const saved = await stylesSession( fixtures, true );
+
+		expect( saved.snackbars.join( ' ' ) ).toContain(
+			'Saved to theme · styles/dark.json'
+		);
+		expect( saved.css ).toBe( core.css );
+		expect( saved.themeJson ).toBe( UI_THEME );
+
+		const file = JSON.parse( saved.dark );
+		expect( file.settings.color.palette[ 0 ].color ).toBe( '#0a2b3c' );
+		expect( file.styles.css.trim() ).toBe( UI_CSS );
+		expect( file.styles.elements.link.color.text ).toBe( '#88aaff' );
+		expect( file.title ).toBe( 'Dark' );
+		expect( saved.dirty ).toBe( false );
+		// The site goes on using the variation.
+		expect( saved.stored.styles.color.background ).toBe( '#000000' );
 	} );
 } );
