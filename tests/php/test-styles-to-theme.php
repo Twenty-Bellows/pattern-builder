@@ -882,7 +882,8 @@ JSON;
 		$this->assertSame( '#222222', $file['settings']['color']['palette'][1]['color'] );
 		// The site's list had done without Base, which the file keeps: so the site keeps its list, and says so.
 		$this->assertStringContainsString( 'settings.color.palette: base', implode( ' ', $saved['notes'] ) );
-		$this->assertSame( array( 'contrast' ), wp_list_pluck( $this->kept()['settings']['color']['palette']['theme'], 'slug' ) );
+		$this->assertSame( array( 'contrast', 'custom-accent' ), wp_list_pluck( $this->kept()['settings']['color']['palette']['theme'], 'slug' ) );
+		$this->assertArrayNotHasKey( 'custom', $this->kept()['settings']['color']['palette'] );
 		$this->assertArrayNotHasKey( 'styles', $this->kept() );
 		// The front end is as it was; a color that was the site's is the theme's now.
 		$this->assertSame( $core[0], $this->outcome()[0] );

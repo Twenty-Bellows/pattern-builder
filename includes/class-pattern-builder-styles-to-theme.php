@@ -714,6 +714,7 @@ class Pattern_Builder_Styles_To_Theme {
 			$careful_before  = $careful;
 			$careful         = $careful || '' !== $picked;
 			self::$add_only  = $additive;
+			$moved           = array();
 
 			$switch = $version_2 && ( isset( $origins['theme'] ) || ! empty( $origins['custom'] ) ) ? self::version_2_switch( $file, $path ) : '';
 			if ( '' !== $switch ) {
@@ -780,6 +781,7 @@ class Pattern_Builder_Styles_To_Theme {
 				}
 
 				$presets = self::with_entry( $presets, $entry );
+				$moved[] = $entry;
 			}
 
 			if ( isset( $origins['default'] ) ) {
@@ -801,7 +803,12 @@ class Pattern_Builder_Styles_To_Theme {
 			$careful = $careful_before;
 			$unsaid  = array_slice( $declined, $declined_before );
 			if ( isset( $origins['theme'] ) && is_array( $origins['theme'] ) && ! $variation && ( $unsaid || null !== $stood_list ) && ! _wp_array_get( $kept, array_merge( $path, array( 'theme' ) ), null ) ) {
-				_wp_array_set( $kept, array_merge( $path, array( 'theme' ) ), $origins['theme'] );
+				// With the presets this save made the theme's, which the site's list would otherwise hide.
+				$stays = $origins['theme'];
+				foreach ( $moved as $entry ) {
+					$stays = self::with_entry( $stays, $entry );
+				}
+				_wp_array_set( $kept, array_merge( $path, array( 'theme' ) ), $stays );
 			}
 			if ( '' !== $picked && $unsaid ) {
 				$declined = array_slice( $declined, 0, $declined_before );
