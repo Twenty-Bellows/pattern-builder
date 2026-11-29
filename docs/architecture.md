@@ -728,7 +728,17 @@ code on the server: a title, blocks and `synced` in, the pattern and what was
 removed out. It takes categories the way a create through an ability does:
 the slugs to file the pattern under, and the new ones with their labels, which
 are planned before the pattern is written and declared in the theme after
-([below](#pattern-categories)).
+([below](#pattern-categories)). It also takes a `description` and `keywords`
+for the file's headers, which the dialog doesn't ask for.
+
+An agent does the same through the `create-pattern-from-page` ability
+([`abilities.md`](abilities.md#a-theme-pattern-from-blocks-on-a-page)), which
+calls that method, after reading the page with `get-page-blocks`. It has no
+selection, so it names the blocks by their own markup, and `Pattern_Builder_Page_Blocks` is what an editor would otherwise
+answer: where blocks start and end in a post's markup, whether a fragment is
+whole blocks side by side, whether a pattern may take their place there, and
+whether the post is open in someone's editor. The synced instance it writes
+into the post is the one `placeThemePattern()` places.
 
 **What happens to the selected blocks follows WordPress** (`placeThemePattern()`).
 
@@ -1122,8 +1132,9 @@ the pattern is written, so a pattern that couldn't be stored leaves no category
 behind.
 - **A collection installed into the theme**
   ([`collections.md`](collections.md)).
-- **An agent**, through `newCategories` on `create-pattern` and
-  `update-pattern` ([`abilities.md`](abilities.md)).
+- **An agent**, through `newCategories` on `create-pattern`,
+  `update-pattern` and `create-pattern-from-page`
+  ([`abilities.md`](abilities.md)).
 
 `lacking()` is what the first two ask: the slugs nothing registers, plus those
 only this plugin registers on a collection's behalf, which a theme has to
@@ -1172,7 +1183,11 @@ the save hooks fire for whatever caches the page. Two details matter there. The
 content is slashed first, because `wp_update_post()` unslashes an array and
 block attributes are full of `\u003c`. And kses is off for the duration: an
 administrator on multisite has no `unfiltered_html`, and moving one comment
-shouldn't cost a page the rest of its markup.
+shouldn't cost a page the rest of its markup. `unfiltered()` is what lifts it,
+and it puts the filters back as it found them rather than as WordPress would
+set them for the current user: those differ when something has turned the
+filters on for a user who may save unfiltered HTML, and a rewrite must not be
+what turns them off for the rest of the request.
 
 **User to theme rewrites everything it can reach**, the active theme's files
 included. A theme file that named a database ID ends up naming a slug, which is
@@ -1235,7 +1250,12 @@ one method behind it, for a theme pattern's file and a user pattern's post. It
 deletes a pattern nothing places. One that is placed it deletes only when told
 the caller has confirmed, and otherwise answers
 `pattern_builder_pattern_in_use` (409) carrying the instances. A plugin's
-pattern is refused: there is nothing of this site's to delete.
+pattern is refused: there is nothing of this site's to delete. Whether a
+pattern could be deleted at all (not a plugin's, the user may, the file can go)
+is `deletable()`, which `delete_pattern()` asks first and which the
+`delete-pattern` ability asks before it counts instances, since that ability
+answers with them rather than deleting on its first call
+([`abilities.md`](abilities.md#deleting-duplicating-and-renaming)).
 
 Nothing blocks a delete the way the theme's files block a theme-to-user
 conversion. That refusal exists because the conversion would write a database
@@ -1310,7 +1330,8 @@ file that holds any other PHP is not duplicated
 (`pattern_file_has_custom_php`), for the reason it is not saved: the pattern
 in hand is the output of one run, and a copy of that is not a copy of the file.
 A plugin's pattern is refused and pointed at `fromPlugin`, which already copies
-one into the theme.
+one into the theme; the `duplicate-pattern` ability refuses one itself, in
+words that name `copy-plugin-pattern`.
 
 **Rename changes the title only**, as WordPress's own Rename does. A theme
 pattern's slug is its address and a user pattern's post ID is, and neither
@@ -1320,7 +1341,10 @@ pattern on disk is its title goes through `update_theme_pattern()` with
 byte of the file alone. A whole write would do more than rename: it re-renders
 the file, so it would flatten localized strings unless asked to localize, and
 import the images the pattern points at. It is also why a file that is a
-program can be renamed though it can't be saved.
+program can be renamed though it can't be saved. `title_only` set to `strict`
+refuses where the line can't be changed alone rather than fall back to the
+whole write; an agent's rename, an `update-pattern` that sends a title and
+nothing else, asks for that.
 
 What keeps the title inside the header is a comparison of the file before and
 after, token by token (`token_get_all()`): the two must be the same program
@@ -1880,7 +1904,7 @@ the reason, until a later attempt succeeds or the theme registers them itself.
 | `Pattern_Builder_API` | `POST /pattern-builder/v1/process-theme` (bulk localize / import images), `GET /pattern-builder/v1/conversion`, what converting a pattern would touch, `GET /pattern-builder/v1/instances`, where a pattern is placed, `/pattern-builder/v1/theme-tokens`, the colors and sizes a pattern uses that the theme lacks, and `POST /pattern-builder/v1/categories`, which adds a pattern category to the theme. |
 | `Pattern_Builder_Theme_Categories` | The theme's generated `inc/pattern-categories.php`: generating it, reading it back, adding to it. See [above](#pattern-categories). |
 | `Pattern_Builder_Functions_File` | The one line in the theme's `functions.php` that loads that file, and where it may go. |
-| `Pattern_Builder_Admin` | Appearance → Pattern Builder: the browse grid and the edit-mode boot. |
+| `Pattern_Builder_Admin` | Appearance → Pattern Builder: the browse grid and the edit-mode boot, and the address a pattern opens at there (`edit_url()`). |
 | `Pattern_Builder_Editor` | Enqueues the management bundle on block-editor screens. |
 | `Pattern_Builder_Site_Editor` | WordPress 7.2's entity actions and fields for the Site Editor's Patterns list, and the script modules behind them. See [above](#the-site-editors-patterns-list). |
 | `Pattern_Builder_Preview` | Whole-page renders, the lab-theme swap, and the grid's tiles. |
@@ -1894,6 +1918,7 @@ the reason, until a later attempt succeeds or the theme registers them itself.
 | `Pattern_Builder_Template_Store` | The theme's templates and template parts: resolved as core resolves them, written only into the active theme. See [below](#templates-and-template-parts). |
 | `Pattern_Builder_Template_Checks` | The markup checks, plus what a theme file may not carry and what will not travel with it. |
 | `Pattern_Builder_Usage` | Where a pattern is used: the patterns, templates, template parts and posts that place it, directly or through another pattern. See [`abilities.md`](abilities.md). |
+| `Pattern_Builder_Page_Blocks` | A post's blocks for a caller with no editor: which whole blocks a fragment of its markup names, whether they could become a pattern where they are, who has the post open, and the revision that keeps what it held. See [`abilities.md`](abilities.md#a-theme-pattern-from-blocks-on-a-page). |
 | `Pattern_Builder_References` | Every place that names a pattern, the rewrite that points them at its new address when it's converted, and the instances a delete asks about. See [above](#converting-between-theme-and-user). |
 | `Pattern_Builder_Migration` | The one-time 1.x upgrade, and the step per version after it. |
 | `Pattern_Builder_Security` / `Pattern_Builder_Localization` | The guard on every theme write and the path-validated filesystem helpers behind it; pattern localization. |

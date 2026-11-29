@@ -32,6 +32,25 @@ class Pattern_Builder_Admin {
 	}
 
 	/**
+	 * Where a pattern opens in the editor: this screen, in its edit mode.
+	 *
+	 * @param Abstract_Pattern $pattern A theme pattern or a user pattern.
+	 * @return string Admin URL.
+	 */
+	public static function edit_url( Abstract_Pattern $pattern ) {
+		$args = array(
+			'page'    => self::PAGE_SLUG,
+			'pattern' => rawurlencode( (string) $pattern->id ),
+		);
+
+		if ( 'theme' !== $pattern->source ) {
+			$args['type'] = 'user';
+		}
+
+		return add_query_arg( $args, admin_url( 'themes.php' ) );
+	}
+
+	/**
 	 * Lets this screen's editor edit block bindings.
 	 *
 	 * Core maps `edit_block_binding` to `do_not_allow` for an editor context

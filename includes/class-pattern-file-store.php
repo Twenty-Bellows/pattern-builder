@@ -619,8 +619,8 @@ class Pattern_File_Store {
 	 * @param bool   $synced Whether the pattern is synced.
 	 * @param array  $options Optional: `categories`, the slugs the pattern is filed under;
 	 * `new_categories`, slug => label, for the ones among them the theme has to declare,
-	 * as Pattern_Builder_Theme_Categories::plan() takes them; and the settings
-	 * update_theme_pattern() takes.
+	 * as Pattern_Builder_Theme_Categories::plan() takes them; `description` and
+	 * `keywords`, for the file's headers; and the settings update_theme_pattern() takes.
 	 * @return array|WP_Error {
 	 *     @type Abstract_Pattern $pattern    The pattern as written.
 	 *     @type array[]          $removed    What was removed from the blocks, as
@@ -643,7 +643,9 @@ class Pattern_File_Store {
 
 		$categories     = array_values( array_filter( array_map( 'strval', (array) ( $options['categories'] ?? array() ) ), 'strlen' ) );
 		$new_categories = (array) ( $options['new_categories'] ?? array() );
-		unset( $options['categories'], $options['new_categories'] );
+		$description    = (string) ( $options['description'] ?? '' );
+		$keywords       = array_values( array_filter( array_map( 'strval', (array) ( $options['keywords'] ?? array() ) ), 'strlen' ) );
+		unset( $options['categories'], $options['new_categories'], $options['description'], $options['keywords'] );
 
 		// Whether the theme can declare them is asked before the pattern is written.
 		if ( $new_categories ) {
@@ -662,12 +664,14 @@ class Pattern_File_Store {
 		$saved   = $this->update_theme_pattern(
 			new Abstract_Pattern(
 				array(
-					'title'      => $title,
-					'name'       => $this->available_theme_name( $title ),
-					'content'    => (string) $content,
-					'synced'     => (bool) $synced,
-					'categories' => $categories,
-					'source'     => 'theme',
+					'title'       => $title,
+					'name'        => $this->available_theme_name( $title ),
+					'content'     => (string) $content,
+					'description' => $description,
+					'keywords'    => $keywords,
+					'synced'      => (bool) $synced,
+					'categories'  => $categories,
+					'source'      => 'theme',
 				)
 			),
 			$options,
@@ -697,6 +701,35 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * Whether the current user could delete a pattern at all, whatever places it: it is not
+	 * a plugin's, the user may delete its kind, and a theme pattern's file is one that can go.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern.
+	 * @return true|WP_Error
+	 */
+	public function deletable( Abstract_Pattern $pattern ) {
+		if ( 'plugin' === $pattern->source ) {
+			return new WP_Error(
+				'pattern_builder_plugin_pattern_is_read_only',
+				__( 'A pattern a plugin registered cannot be deleted. It lives in that plugin, not in this site’s theme or database.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$allowed = 'user' === $pattern->source ? current_user_can( 'delete_post', (int) $pattern->id ) : current_user_can( 'edit_theme_options' );
+
+		if ( ! $allowed ) {
+			return new WP_Error(
+				'insufficient_permissions',
+				__( 'You do not have permission to delete this pattern.', 'pattern-builder' ),
+				array( 'status' => 403 )
+			);
+		}
+
+		return $this->guard_deletion( $pattern );
+	}
+
+	/**
 	 * Deletes a theme pattern's file or a user pattern's post, once the caller knows where
 	 * the pattern is used. Nothing that placed it is rewritten.
 	 *
@@ -707,30 +740,13 @@ class Pattern_File_Store {
 	 * pattern that is placed somewhere and not confirmed.
 	 */
 	public function delete_pattern( Abstract_Pattern $pattern, $confirmed = false ) {
-		if ( 'plugin' === $pattern->source ) {
-			return new WP_Error(
-				'pattern_builder_plugin_pattern_is_read_only',
-				__( 'A pattern a plugin registered cannot be deleted. It lives in that plugin, not in this site’s theme or database.', 'pattern-builder' ),
-				array( 'status' => 400 )
-			);
-		}
-
-		$is_user = 'user' === $pattern->source;
-		$allowed = $is_user ? current_user_can( 'delete_post', (int) $pattern->id ) : current_user_can( 'edit_theme_options' );
-
-		if ( ! $allowed ) {
-			return new WP_Error(
-				'insufficient_permissions',
-				__( 'You do not have permission to delete this pattern.', 'pattern-builder' ),
-				array( 'status' => 403 )
-			);
-		}
-
 		// Before asking whether to go ahead with a delete that could not happen.
-		$deletable = $this->guard_deletion( $pattern );
+		$deletable = $this->deletable( $pattern );
 		if ( is_wp_error( $deletable ) ) {
 			return $deletable;
 		}
+
+		$is_user = 'user' === $pattern->source;
 
 		if ( ! $confirmed ) {
 			$places = Pattern_Builder_References::places( Pattern_Builder_References::token_of( $pattern ) );
@@ -1088,7 +1104,8 @@ class Pattern_File_Store {
 	 * @param Abstract_Pattern $pattern The pattern to update.
 	 * @param array            $options Optional settings: 'localize' (bool),
 	 * 'import_images' (bool), 'title_only' (bool) to change the `Title:` header's line and
-	 * no other byte of the file.
+	 * no other byte of the file, or "strict" to refuse where that line can't be changed
+	 * alone rather than write the file whole.
 	 * @param array|null       $removed Set to what was removed from the markup because it
 	 * named a row of this site's database, as Pattern_Builder_Site_Data::strip() reports it.
 	 * @return Abstract_Pattern|WP_Error The pattern as re-read from disk, or an error.
@@ -1118,6 +1135,14 @@ class Pattern_File_Store {
 			$retitled = $this->retitle_theme_pattern_file( $pattern );
 			if ( null !== $retitled ) {
 				return $retitled;
+			}
+
+			if ( 'strict' === $options['title_only'] ) {
+				return new WP_Error(
+					'pattern_builder_title_not_changed_alone',
+					__( 'This pattern’s file has no Title line that can be changed by itself, so renaming it would mean writing the whole file again. Nothing was changed.', 'pattern-builder' ),
+					array( 'status' => 409 )
+				);
 			}
 		}
 
