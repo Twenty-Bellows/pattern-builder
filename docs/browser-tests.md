@@ -14,6 +14,7 @@ tests/e2e/
   support/pattern-builder.js   the plugin's screens
   support/global-setup.js  logs in once, refuses a site that is not a test site
   mu-plugins/              the helper the test sites carry
+  fixtures/simple-theme/   the theme the sites run, before a test touches it
   wp-env/7.2.json          the two sites, as wp-env configurations
   wp-env/6.8.json
   cloud-roundtrip.php      not part of this suite: the manual cloud check
@@ -29,7 +30,7 @@ line.
 
 The two files differ in three things: `core`, `port` (8720 and 8680), and
 `plugins` — MCP Adapter is on the 7.2 site only, because it requires WordPress
-6.9 and a `wp plugin activate` on 6.8 is refused.
+6.9. Both pin PHP 8.3, which is what the suite has been run on.
 
 **With Docker**, which is what the pull request workflow uses:
 
@@ -41,13 +42,18 @@ npx wp-env start --config tests/e2e/wp-env/6.8.json
 WP_BASE_URL=http://localhost:8680 npm run test:e2e
 ```
 
-wp-env keeps an environment per configuration file, so both run side by side
-and neither touches the development site `.wp-env.json` describes. `stop` and
-`destroy` take the same `--config`.
+Run wp-env from the repository root: the paths in those files are relative to
+the directory it is started in, not to the file. It keeps an environment per
+configuration file, so both run side by side and neither touches the
+development site `.wp-env.json` describes. `stop` and `destroy` take the same
+`--config`.
 
-**Without Docker**, `bin/sqlite-site.sh` builds the same site on SQLite and
-serves it with PHP's own server. It reads `core` and `plugins` from the same
-file, so the two kinds of site cannot drift apart:
+**Without Docker**, `bin/sqlite-site.sh` builds the site on SQLite and serves
+it with PHP's own server. It reads `core`, `plugins` and the `config` constants
+from the same file, and a reset sets the permalinks on both, so what the two
+kinds of site share is written once. They still differ where they must: SQLite
+and PHP's server on one side, MySQL and Apache on the other, and the PHP that
+happens to be on the machine rather than the pinned one.
 
 ```
 bin/sqlite-site.sh 7.2 8720            # prints where the site went
@@ -56,10 +62,17 @@ WP_BASE_URL=http://localhost:8720 npm run test:e2e
 ```
 
 A third argument puts the site somewhere other than the temporary directory.
-The script rebuilds from scratch each time, keeps its downloads in
-`~/.cache/pattern-builder-sites`, and also writes a `run-phpunit.sh` that runs
-the PHP suite against that WordPress. `npm run build` first, either way: the
-site runs the plugin from this checkout.
+
+**The directory is rebuilt from scratch: everything in it is deleted first.**
+So the script takes only a directory that does not exist yet, an empty one, or
+one it built before — which it knows by the `.pattern-builder-site` file it
+leaves there. It refuses anything else, and any directory that holds this
+checkout or the home directory. A site built some other way has to be removed
+by hand before its directory can be reused.
+
+The script keeps its downloads in `~/.cache/pattern-builder-sites`, and also
+writes a `run-phpunit.sh` that runs the PHP suite against that WordPress.
+`npm run build` first, either way: the site runs the plugin from this checkout.
 
 On a machine whose Chromium was not installed by this Playwright, set
 `PB_E2E_CHROMIUM` to the executable.
@@ -67,24 +80,43 @@ On a machine whose Chromium was not installed by this Playwright, set
 ## What a test site is
 
 A test site carries `tests/e2e/mu-plugins/pattern-builder-e2e.php` as a must-use
-plugin, and the suite will not start against a site without it. The helper adds
-a REST namespace, `pattern-builder-e2e/v1`, open to administrators only, that
-lets the tests:
+plugin, and the suite will not start against a site without it. The helper does
+nothing at all unless the site is `local` and its configuration defines
+`PATTERN_BUILDER_E2E` true, which both kinds of site get from the `config` of
+their wp-env file. There it adds a REST namespace, `pattern-builder-e2e/v1`,
+open to administrators only, that lets the tests:
 
 - ask which WordPress the site runs;
 - read a file of the active theme, or list them all;
 - read the PHP debug log;
 - **reset** the site.
 
-**The theme is a copy.** The fixture, `dev-assets/themes/simple-theme`, is
+**The theme is a copy.** The fixture, `tests/e2e/fixtures/simple-theme`, is
 mounted (wp-env) or linked (SQLite) at `wp-content/e2e-fixtures/`, outside the
 themes directory. A reset deletes `wp-content/themes/simple-theme` and copies
 the fixture over it. So a test that saves a theme pattern writes into the site,
 never into the working tree, and the next test starts from the fixture again.
 
-A reset also deletes every post of every type, the pattern categories, the
-plugin's options, transients and user meta, sets the editor's welcome guides
-off, answers the telemetry question with no, and empties the debug log.
+**Add fixture files there** — a pattern, a template, a template part a spec
+needs to find in the theme. The directory is tracked, and it is not
+`dev-assets/themes`, which is gitignored and is where the development site
+writes. A file added to the fixture changes what every spec sees, so a spec
+that counts the theme's patterns has to be moved with it.
+
+**A reset** leaves:
+
+- the theme a fresh copy of the fixture, active, with no theme mods;
+- no posts of any type, which takes pages, user patterns, global styles,
+  template and template part customizations, font families and navigation
+  menus with it;
+- no terms, no uploaded files, and no user but the first;
+- `/%postname%/` permalinks;
+- none of the plugin's options, transients or user meta, except that the
+  telemetry question is answered with no;
+- the editor's welcome guides off, and an empty debug log.
+
+It does not touch any other option. A test that changes one — the site title,
+the front page setting — puts it back itself.
 
 Reads go through the site rather than the file system because under wp-env the
 theme copy is inside a container. The same test passes on both kinds of site
@@ -102,7 +134,8 @@ test.describe( 'Duplicating a theme pattern', () => {
 
 	test( 'writes a second file', async ( { patternBuilder, site } ) => {
 		await patternBuilder.visit();
-		await patternBuilder.tile( 'Theme Synced Pattern' ).click();
+		await patternBuilder.select( 'Theme Synced Pattern' );
+		await patternBuilder.action( 'Duplicate' );
 		// …
 		expect( await site.themeFiles() ).toContain( 'patterns/copy.php' );
 		expect( await site.debugLog() ).toBe( '' );
@@ -114,7 +147,7 @@ test.describe( 'Duplicating a theme pattern', () => {
 
 | Fixture | Gives |
 |---|---|
-| `patternBuilder` | `visit()` opens Appearance → Pattern Builder. `tile( title )` is a pattern's tile. `editFromBrowser( title )` opens a theme pattern the way a person does; `edit( id )` opens one directly, and `edit( postId, { user: true } )` a user pattern. `canvas` is the editor's canvas, `save()` saves and waits for the notice. `visitSiteEditorPatterns()` opens the Site Editor's Patterns list, and `siteEditorPatterns` is that list. |
+| `patternBuilder` | `visit()` opens Appearance → Pattern Builder. `tile( title )` is a pattern's tile, by its whole title. `select( title )` selects it, `details` is the sidebar that fills, and `action( name )` presses Duplicate, Delete or another of its actions. `editFromBrowser( title )` opens a theme pattern the way a person does; `edit( id )` opens one directly, and `edit( postId, { user: true } )` a user pattern. `canvas` is the editor's canvas, `save()` saves and waits for the notice. `visitSiteEditorPatterns()` opens the Site Editor's Patterns list on either version; `siteEditorPatterns` is that list and `siteEditorPatternActions` the Actions button of each pattern in it. |
 | `site` | `wpVersion`, `isWordPress( range )`, `reset()`, `themeFile( path )`, `themeFiles()`, `debugLog()`. |
 | `browserErrors` | The console errors and uncaught exceptions the page has raised so far. Ask for it in a test that asserts there were none. |
 | `page`, `admin`, `editor`, `pageUtils`, `requestUtils` | From `@wordpress/e2e-test-utils-playwright`, unchanged: visiting an admin page, inserting a block, an authenticated REST request and the rest. |
@@ -132,11 +165,24 @@ Three habits keep the suite solid:
 - Find things by role and name, as `patternBuilder` does. A class name is a
   last resort.
 - State a test needs — a user pattern, a page — is created through
-  `requestUtils` in the test itself. Nothing carries over.
+  `requestUtils` in the test itself. Nothing a reset covers carries over, and
+  the list above is what it covers.
+- The Site Editor is not the same screen on 6.8 and 7.2. Its Patterns list is
+  a grid of cells on 7.2 and plain items on 6.8, in regions with different
+  names; the helpers find what both have, and a test that needs the grid says
+  `skipUnlessWordPress( '>= 7.2' )`.
 
-`browserErrors` is not asserted empty everywhere, because the editor is not
-clean today: opening a theme pattern logs a 404 for an `autosaves` route the
-`pb_pattern` entity does not have.
+**The suite runs with one worker, and has to.** There is one site, with one
+theme directory and one database, and every test resets them. `--workers=2`
+would have one test's reset delete the file another is reading.
+
+### Known noise
+
+- Opening a theme pattern in the editor logs a 404 for an `autosaves` route the
+  `pb_pattern` entity does not have, so the edit spec does not assert
+  `browserErrors` empty.
+- The fixture's Localization Test Pattern holds one block the editor reports as
+  invalid.
 
 ## Running
 
@@ -156,5 +202,6 @@ outside every linter and the ship set.
 
 `.github/workflows/tests.yml` runs on every pull request, whatever branch it
 targets, in three jobs: the four pre-push checks and `npm run test:unit`; the
-PHP suite on WordPress 7.2, on a site `bin/sqlite-site.sh` builds; and the
-browser tests on each of the two wp-env sites.
+PHP suite, on a site `bin/sqlite-site.sh` builds; and the browser tests on each
+of the two wp-env sites. The PHP suite runs on WordPress 7.2 only: it does not
+pass on 6.8 today.

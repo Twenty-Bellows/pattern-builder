@@ -47,7 +47,7 @@ Node 18+, PHP 7.4+ with Composer, Docker for `wp-env` and the PHP tests.
 | `npm run test:unit` | JavaScript unit tests (no Docker). |
 | `npm run test:php` | PHP tests in wp-env (**Docker**). |
 | `npm run test:e2e` | Browser tests, against the site `WP_BASE_URL` names (Node 20+). |
-| `bin/sqlite-site.sh 7.2 8720` | Build a WordPress on SQLite for the browser tests and the PHP suite (no Docker). |
+| `bin/sqlite-site.sh 7.2 8720` | Build a WordPress on SQLite for the browser tests and the PHP suite (no Docker). Deletes and rebuilds its directory. |
 | `npm run start` / `npm run stop` / `npm run clean` | wp-env lifecycle. |
 | `npm run plugin-test` | Build, zip and open in WP Playground. |
 | `npm run version-bump` | Bump the patch version everywhere it is tracked; `npm run version-bump -- 2.2.0` sets one outright. |
@@ -73,10 +73,13 @@ not undo it.
 **No Docker?** `bin/sqlite-site.sh <7.2|6.8> <port> [directory]` builds a
 WordPress on SQLite with this checkout as its plugin, and prints where it put
 it. That directory's `run-phpunit.sh` runs the PHP suite host-native, and
-`serve.sh` serves the site for the browser tests.
+`serve.sh` serves the site for the browser tests. The directory is deleted and
+rebuilt each time, so the script takes only a new one, an empty one, or one it
+built before.
 
-Everything passes there on 7.2 except, on a host without a media pipeline,
-`test_convert_theme_image_pattern_exports_assets`. `Test_Mcp` skips unless the
+Everything passes there except, on a host without a media pipeline,
+`test_convert_theme_image_pattern_exports_assets`. The PHP suite is run on 7.2
+only: it does not pass on 6.8 today. `Test_Mcp` skips unless the
 MCP Adapter plugin is in that WordPress's plugins directory; wp-env installs a
 pinned release, and so must a `.wp-env.override.json` that lists its own
 `plugins`, since that list replaces the base one.
@@ -85,8 +88,9 @@ pinned release, and so must a `.wp-env.override.json` that lists its own
 `tests/e2e/wp-env/` whose `core` line is the one place its version is named:
 `npx wp-env start --config tests/e2e/wp-env/7.2.json`, then `npm run test:e2e`
 — or, with no Docker, the site above and `WP_BASE_URL=http://localhost:<port>
-npm run test:e2e`. A test site's theme is a copy the tests reset, never
-`dev-assets/themes` in the working tree. A change a person clicks through
+npm run test:e2e`. A test site's theme is a copy of
+`tests/e2e/fixtures/simple-theme` that the tests reset, never the working
+tree; a fixture a spec needs is added there. A change a person clicks through
 gets a spec. ([browser tests](docs/browser-tests.md))
 
 **Pull requests** run the pre-push checks, `npm run test:unit`, the PHP suite
