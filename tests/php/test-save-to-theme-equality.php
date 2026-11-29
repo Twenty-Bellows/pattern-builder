@@ -23,6 +23,9 @@ class Test_Save_To_Theme_Equality extends Pattern_Test_Case {
 		'style order (artefact)',
 		'attr default explicit (artefact)',
 		'align -> style.typography.textAlign (artefact per builder)',
+		'indentation between block tags (artefact)',
+		'a whole attribute at its default (artefact)',
+		'an attribute with no value (artefact)',
 	);
 
 	/**
@@ -97,6 +100,32 @@ class Test_Save_To_Theme_Equality extends Pattern_Test_Case {
 		$c['html block comment changed'] = array( '<!-- wp:html --><div><!--[if IE]>x<![endif]--></div><!-- /wp:html -->', '<!-- wp:html --><div><!-- y --></div><!-- /wp:html -->' );
 		$c['textarea / title text'] = array( '<!-- wp:html --><textarea>a</textarea><!-- /wp:html -->', '<!-- wp:html --><textarea>b</textarea><!-- /wp:html -->' );
 		$c['svg changed'] = array( '<!-- wp:html --><svg><path d="M0 0"/></svg><!-- /wp:html -->', '<!-- wp:html --><svg><path d="M1 1"/></svg><!-- /wp:html -->' );
+		$q = static function ( $query ) {
+			return '<!-- wp:query {"queryId":1,"query":' . $query . '} --><div class="wp-block-query"></div><!-- /wp:query -->';
+		};
+		$p = static function ( $html, $attrs = '' ) {
+			return '<!-- wp:paragraph' . ( '' === $attrs ? '' : ' ' . $attrs ) . ' -->' . $html . '<!-- /wp:paragraph -->';
+		};
+		// An object with nothing in it is not the same as none: a block reads the two apart.
+		$c['empty style object vs none']                    = array( '<!-- wp:group {"style":{}} --><div class="wp-block-group"></div><!-- /wp:group -->', '<!-- wp:group --><div class="wp-block-group"></div><!-- /wp:group -->' );
+		$c['empty layout object vs none']                   = array( '<!-- wp:buttons --><div class="wp-block-buttons"></div><!-- /wp:buttons -->', '<!-- wp:buttons {"layout":{}} --><div class="wp-block-buttons"></div><!-- /wp:buttons -->' );
+		// A default is the whole attribute's, never a key's inside one.
+		$c['query: keys of the default spelled']            = array( $q( '{"perPage":3,"sticky":"","exclude":[]}' ), $q( '{"perPage":3}' ) );
+		$c['query: inherit turned on in a partial object']  = array( $q( '{"postType":"post","perPage":3}' ), $q( '{"postType":"post","perPage":3,"inherit":true}' ) );
+		$c['query: order taken out of a partial object']    = array( $q( '{"postType":"post","perPage":3,"order":"asc"}' ), $q( '{"postType":"post","perPage":3}' ) );
+		$c['query: the default order spelled in an object'] = array( $q( '{"postType":"post","order":"desc"}' ), $q( '{"postType":"post"}' ) );
+		$c['style: one property twice, the other way round'] = array( $p( '<p style="color:red;color:blue">A</p>' ), $p( '<p style="color:blue;color:red">A</p>' ) );
+		$c['a space before the words of a paragraph']       = array( $p( '<p>Hello</p>' ), $p( '<p> Hello</p>' ) );
+		$c['a space after the words of a paragraph']        = array( $p( '<p>Hello</p>' ), $p( '<p>Hello </p>' ) );
+		$c['a space before the words of a list item']       = array( '<!-- wp:list-item --><li>A</li><!-- /wp:list-item -->', '<!-- wp:list-item --><li> A</li><!-- /wp:list-item -->' );
+		$c['spaces inside table cells']                     = array( '<!-- wp:table --><figure class="wp-block-table"><table><tbody><tr><td>A</td><td>B</td></tr></tbody></table></figure><!-- /wp:table -->', '<!-- wp:table --><figure class="wp-block-table"><table><tbody><tr><td>A </td><td> B</td></tr></tbody></table></figure><!-- /wp:table -->' );
+		$c['spaces around a button\'s label']               = array( '<!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button">Go</a></div><!-- /wp:button -->', '<!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button"> Go </a></div><!-- /wp:button -->' );
+		$c['a space after a summary\'s words']              = array( '<!-- wp:details --><details class="wp-block-details"><summary>Q</summary></details><!-- /wp:details -->', '<!-- wp:details --><details class="wp-block-details"><summary>Q </summary></details><!-- /wp:details -->' );
+		$c['a newline for a space inside a sentence']       = array( $p( "<p>Hello\nworld</p>" ), $p( '<p>Hello world</p>' ) );
+		$c['words added between two blocks']                = array( $p( '<p>A</p>' ), $p( '<p>A</p>' ) . "\n\nstray text\n\n" );
+		$c['indentation between block tags (artefact)']     = array( "<!-- wp:group -->\n<div class=\"wp-block-group\">\n\t<!-- wp:paragraph -->\n\t<p>A</p>\n\t<!-- /wp:paragraph -->\n</div>\n<!-- /wp:group -->", '<!-- wp:group --><div class="wp-block-group"><!-- wp:paragraph --><p>A</p><!-- /wp:paragraph --></div><!-- /wp:group -->' );
+		$c['a whole attribute at its default (artefact)']   = array( '<!-- wp:post-title {"level":2} /-->', '<!-- wp:post-title /-->' );
+		$c['an attribute with no value (artefact)']         = array( '<!-- wp:audio --><figure class="wp-block-audio"><audio controls src="https://example.com/a.mp3"></audio></figure><!-- /wp:audio -->', '<!-- wp:audio --><figure class="wp-block-audio"><audio controls="" src="https://example.com/a.mp3"></audio></figure><!-- /wp:audio -->' );
 		return $c;
 	}
 
@@ -130,9 +159,7 @@ class Test_Save_To_Theme_Equality extends Pattern_Test_Case {
 			'query gets queryId 3' => array( '<!-- wp:query {"query":{"perPage":3}} --><div class="wp-block-query"></div><!-- /wp:query -->', '<!-- wp:query {"queryId":3,"query":{"perPage":3}} --><div class="wp-block-query"></div><!-- /wp:query -->' ),
 			'self-closing img / vs none' => array( '<!-- wp:image --><figure class="wp-block-image"><img src="/x.png" alt=""></figure><!-- /wp:image -->', '<!-- wp:image --><figure class="wp-block-image"><img src="/x.png" alt=""/></figure><!-- /wp:image -->' ),
 			'heading missing wp-block-heading class (old markup)' => array( '<!-- wp:heading --><h2>A</h2><!-- /wp:heading -->', '<!-- wp:heading --><h2 class="wp-block-heading">A</h2><!-- /wp:heading -->' ),
-			'empty attr object {}' => array( '<!-- wp:group {"style":{}} --><div class="wp-block-group"></div><!-- /wp:group -->', '<!-- wp:group --><div class="wp-block-group"></div><!-- /wp:group -->' ),
 			'tagName div default' => array( '<!-- wp:group {"tagName":"div"} --><div class="wp-block-group"></div><!-- /wp:group -->', '<!-- wp:group --><div class="wp-block-group"></div><!-- /wp:group -->' ),
-			'query nested default (sticky "")' => array( '<!-- wp:query {"query":{"perPage":3,"sticky":"","exclude":[]}} --><div class="wp-block-query"></div><!-- /wp:query -->', '<!-- wp:query {"query":{"perPage":3}} --><div class="wp-block-query"></div><!-- /wp:query -->' ),
 		);
 	}
 

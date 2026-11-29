@@ -91,6 +91,30 @@ class Pattern_Builder_Save_To_Theme {
 	const MOST_WITNESS_BYTES = 8388608;
 
 	/**
+	 * What the name of a pattern made of a template's media begins with, after the theme's
+	 * namespace. With the header below it is the mark of a pattern this class may write over.
+	 */
+	const MEDIA_PATTERN_PREFIX = 'template-media-';
+
+	/**
+	 * The header of such a pattern's file that names the template it was made for, as that
+	 * template's path in the theme without its extension: `Template Media: parts/header`.
+	 */
+	const MEDIA_PATTERN_HEADER = 'Template Media';
+
+	/**
+	 * Block attributes that hold words, whatever the words spell: an address in one of them
+	 * is something a person typed to be read, and is left as typed.
+	 */
+	const TEXT_ATTRIBUTES = array( 'label', 'title', 'content', 'text', 'alt', 'caption', 'placeholder', 'description', 'citation', 'value', 'summary', 'name', 'buttonText', 'ariaLabel', 'anchor', 'className', 'metadata' );
+
+	/**
+	 * Query arguments that name a row of this site by its number, as a link does while the
+	 * site has no permalink structure.
+	 */
+	const NUMBERED_LINK = '/[?&](?:p|page_id|attachment_id|cat|tag_id|author)=\d+/';
+
+	/**
 	 * The witnesses of the save being answered, by pattern slug.
 	 *
 	 * @var string[]
@@ -218,6 +242,18 @@ class Pattern_Builder_Save_To_Theme {
 			}
 			self::$witnesses[ $slug ] = $markup;
 		}
+	}
+
+	/**
+	 * Forgets what the editor sent, once the save it came with is answered: it speaks for
+	 * that save and no other.
+	 *
+	 * @return void
+	 */
+	private static function forget_editor_evidence() {
+		self::$witnesses  = array();
+		self::$by_witness = false;
+		self::$read_at    = 0;
 	}
 
 	/**
@@ -426,6 +462,7 @@ class Pattern_Builder_Save_To_Theme {
 		self::read_editor_evidence( $request );
 
 		$saved = $this->write( $store, $type, $record['slug'], null === $content ? $record['content'] : $content, $meta, $record );
+		self::forget_editor_evidence();
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
@@ -465,6 +502,7 @@ class Pattern_Builder_Save_To_Theme {
 		self::read_editor_evidence( $request );
 
 		$saved = $this->write( $store, $type, $unique, (string) $content, $meta, null );
+		self::forget_editor_evidence();
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
@@ -585,17 +623,35 @@ class Pattern_Builder_Save_To_Theme {
 		$unclaimed = array();
 		$blocks    = self::restore_blocks( $prepared['blocks'], $baselines, $changed, $restored, $unclaimed );
 
+		$notes    = $prepared['notes'];
 		$problems = array();
-		$blocks   = self::without_site_addresses( $blocks, $problems, $changed, true );
+		$blocks   = self::without_site_addresses( $blocks, $problems, $changed, true, $notes );
 		if ( $problems ) {
 			return self::site_data_refusal( $problems );
 		}
 
-		$notes   = $prepared['notes'];
+		$notes   = array_merge( $notes, self::block_notes( $blocks ) );
 		$title   = isset( $meta['title'] ) ? $meta['title'] : ( null !== $record && '' !== (string) $record['title'] ? $record['title'] : $slug );
-		$undo    = array();
-		$kept    = array();
-		$moved   = self::media_as_patterns( self::media_by_copy( $blocks ), (string) $title, $unclaimed, $notes, $undo, $kept, $changed );
+		$folders = get_block_theme_folders( get_stylesheet() );
+		$work    = array(
+			'title'    => (string) $title,
+			'owner'    => array(
+				'path'      => $folders[ Pattern_Builder_Template_Store::post_type( $type ) ] . '/' . $slug,
+				'post_type' => Pattern_Builder_Template_Store::post_type( $type ),
+				'slug'      => $slug,
+			),
+			'store'    => new Pattern_File_Store(),
+			'restored' => array_column( $restored, 'slug' ),
+			'notes'    => $notes,
+			'undo'     => array(),
+			'kept'     => array(),
+			'changed'  => $changed,
+		);
+		$moved   = self::media_as_patterns( self::media_by_copy( $blocks ), $unclaimed, $work );
+		$notes   = $work['notes'];
+		$undo    = $work['undo'];
+		$kept    = $work['kept'];
+		$changed = $work['changed'];
 		$written = is_wp_error( $moved ) ? $moved : null;
 
 		if ( null === $written ) {
@@ -751,9 +807,9 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
-	 * Blocks in which a changed copy of a pattern that holds media anywhere inside it is
-	 * marked as one thing to move, rather than each of its media blocks apart: the copy
-	 * becomes one pattern of the template's own, named after the pattern it was.
+	 * Blocks in which a changed copy of a pattern that holds media is marked as one thing
+	 * to move, rather than each of its media blocks apart: the copy becomes one pattern of
+	 * the template's own, named after the pattern it was.
 	 *
 	 * @param array[] $blocks Parsed blocks, the ones that hold media marked `pbMedia`.
 	 * @return array[]
@@ -764,16 +820,19 @@ class Pattern_Builder_Save_To_Theme {
 		foreach ( $blocks as $index => $block ) {
 			$slug = isset( $block['attrs']['metadata']['patternName'] ) && is_string( $block['attrs']['metadata']['patternName'] ) ? $block['attrs']['metadata']['patternName'] : '';
 
-			if ( '' !== $slug && empty( $block['pbMedia'] ) && $registry->is_registered( $slug ) ) {
-				$inside = array();
+			if ( '' !== $slug && $registry->is_registered( $slug ) ) {
+				$inside = empty( $block['pbMedia'] ) ? array() : $block['pbMedia'];
 				foreach ( self::every_block( (array) $block['innerBlocks'] ) as $inner ) {
 					if ( ! empty( $inner['pbMedia'] ) ) {
 						$inside = array_merge( $inside, $inner['pbMedia'] );
 					}
 				}
 				if ( $inside ) {
+					if ( ! self::has_media_pattern_name( $slug ) ) {
+						$block['pbWord'] = (string) $registry->get_registered( $slug )['title'];
+					}
 					$block['pbMedia'] = $inside;
-					$block['pbWord']  = (string) $registry->get_registered( $slug )['title'];
+					$block['pbCopy']  = $slug;
 					$blocks[ $index ] = $block;
 					continue;
 				}
@@ -788,60 +847,165 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
+	 * Whether a pattern's name is one this class gives the patterns it makes.
+	 *
+	 * @param string $slug A namespaced pattern name.
+	 * @return bool
+	 */
+	private static function has_media_pattern_name( $slug ) {
+		$parts = explode( '/', (string) $slug, 2 );
+
+		return 0 === strpos( (string) end( $parts ), self::MEDIA_PATTERN_PREFIX );
+	}
+
+	/**
+	 * Whether a pattern is one this class made of a template's media, for this template,
+	 * and nothing else places it: the only kind it may write over.
+	 *
+	 * The name says the pattern was made here and the header says for which template; a
+	 * pattern someone wrote, or renamed, or placed anywhere else, is theirs.
+	 *
+	 * @param Pattern_File_Store $store The pattern store.
+	 * @param string             $slug  A pattern's name.
+	 * @param array              $owner The template being saved: path, post_type, slug.
+	 * @return bool
+	 */
+	private static function is_own_media_pattern( $store, $slug, $owner ) {
+		if ( ! self::has_media_pattern_name( $slug ) ) {
+			return false;
+		}
+
+		$pattern = $store->find_theme_pattern( $slug );
+		$header  = '/^\s*' . preg_quote( self::MEDIA_PATTERN_HEADER, '/' ) . ':[ \t]*(\S.*?)\s*$/mi';
+		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- The pattern's own property.
+		if ( ! $pattern || ! preg_match( $header, (string) $pattern->additionalMetadata, $made_for ) || $made_for[1] !== $owner['path'] ) {
+			return false;
+		}
+
+		$places = Pattern_Builder_References::places( Pattern_Builder_References::token_of( $pattern ) );
+		if ( $places['plugins'] ) {
+			return false;
+		}
+		foreach ( $places['files'] as $file ) {
+			if ( isset( $file['theme'] ) || $owner['path'] . '.html' !== $file['file'] ) {
+				return false;
+			}
+		}
+		foreach ( $places['posts'] as $place ) {
+			$post = get_post( $place['id'] );
+			// The template's own customization is folded into the file by this save.
+			if ( ! $post || $owner['post_type'] !== $post->post_type || $owner['slug'] !== $post->post_name ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * The files of this site a registered pattern holds, as `pbMedia` lists them.
+	 *
+	 * @param string $slug A pattern's name.
+	 * @return array Path from the host's root => the address as written.
+	 */
+	private static function media_of_pattern( $slug ) {
+		$registry = WP_Block_Patterns_Registry::get_instance();
+		if ( ! $registry->is_registered( $slug ) ) {
+			return array();
+		}
+
+		$problems = array();
+		$changed  = false;
+		$notes    = array();
+		$media    = array();
+		$blocks   = self::without_site_addresses( parse_blocks( (string) $registry->get_registered( $slug )['content'] ), $problems, $changed, true, $notes );
+		foreach ( self::every_block( $blocks ) as $block ) {
+			if ( ! empty( $block['pbMedia'] ) ) {
+				$media = array_merge( $media, $block['pbMedia'] );
+			}
+		}
+
+		return $media;
+	}
+
+	/**
+	 * The refusal for blocks that were a pattern's, hold media, and cannot be shown to have
+	 * been changed by anyone: writing them out would copy the pattern's media into new files
+	 * for a difference that may be the editor's own.
+	 *
+	 * @param string $slug    The pattern.
+	 * @param string $address One of the files.
+	 * @return WP_Error
+	 */
+	private static function lost_media_pattern_refusal( $slug, $address ) {
+		return self::site_data_refusal(
+			array(
+				sprintf(
+					/* translators: 1: pattern slug, 2: a URL on this site. */
+					__( 'The blocks placed from the pattern %1$s do not read as that pattern any more, and they hold a file of this site, %2$s. Writing them out would copy the pattern and its media into new files, so it is refused. If you changed those blocks, make the change to the pattern itself in Pattern Builder; if you did not, reload the editor and save again.', 'pattern-builder' ),
+					$slug,
+					$address
+				),
+			)
+		);
+	}
+
+	/**
 	 * Make a theme pattern of each block that holds a file of the media library or the
 	 * theme, and put a reference in its place.
 	 *
 	 * A template file is plain HTML, and only a pattern file can say where the theme is. So
 	 * the block goes into a pattern, written as every theme pattern is, which moves the file
 	 * into the theme and writes the call that finds it there. The pattern is kept out of the
-	 * inserter and named after the template: "Header image".
+	 * inserter, titled after the template ("Header image"), and marked as made for it: its
+	 * name begins `MEDIA_PATTERN_PREFIX` and its header says which template.
 	 *
-	 * A pattern made this way and then changed in the template is the next in the file's
-	 * references that nothing was found for, and is written over rather than joined by
-	 * another: the file placed it, and its blocks came back with a file of the site's in them.
+	 * Only a pattern with that mark, for this template, that nothing else places, is ever
+	 * written over, when its blocks came back changed. Anything else gets a pattern of its
+	 * own, numbered when the name is taken.
 	 *
 	 * @param array[]  $blocks    Parsed blocks, the ones to move marked `pbMedia`.
-	 * @param string   $title     The template's title.
 	 * @param string[] $unclaimed The file's references nothing was found for.
-	 * @param string[] $notes     Collects what a person should know.
-	 * @param array[]  $undo      Collects each file written and what it held before.
-	 * @param string[] $kept      Collects the unclaimed references written over.
-	 * @param bool     $changed   Set true when a block became a reference.
+	 * @param array    $work      The save: `title`, `owner`, `store`, `restored`, and what
+	 *                            it collects: `notes`, `undo`, `kept` (the references
+	 *                            written over) and `changed`.
 	 * @return array[]|WP_Error The blocks, or why a pattern could not be written.
 	 */
-	private static function media_as_patterns( $blocks, $title, $unclaimed, &$notes, &$undo, &$kept, &$changed ) {
-		$store = new Pattern_File_Store();
-		$own   = array();
-		foreach ( $unclaimed as $slug ) {
-			$pattern = $store->find_theme_pattern( $slug );
-			if ( $pattern && ! $pattern->inserter && 0 === strpos( (string) $pattern->title, $title . ' ' ) && ! in_array( $slug, $own, true ) ) {
-				$own[] = $slug;
+	private static function media_as_patterns( $blocks, $unclaimed, &$work ) {
+		$work['own']     = array();
+		$work['foreign'] = array();
+
+		foreach ( array_unique( $unclaimed ) as $slug ) {
+			if ( in_array( $slug, $work['restored'], true ) ) {
+				continue;
+			}
+			if ( self::is_own_media_pattern( $work['store'], $slug, $work['owner'] ) ) {
+				$work['own'][] = $slug;
+			} elseif ( ! isset( self::$witnesses[ $slug ] ) ) {
+				$work['foreign'][ $slug ] = self::media_of_pattern( $slug );
 			}
 		}
 
-		return self::media_as_patterns_in( $blocks, $title, $store, $own, $notes, $undo, $kept, $changed );
+		return self::media_as_patterns_in( $blocks, $work );
 	}
 
 	/**
 	 * One list of blocks, and every list below it, with each block marked `pbMedia` made a
 	 * pattern.
 	 *
-	 * @param array[]            $blocks  Parsed blocks.
-	 * @param string             $title   The template's title.
-	 * @param Pattern_File_Store $store   The pattern store.
-	 * @param string[]           $own     Patterns made of this template before that are to
-	 *                                    be written over, in order.
-	 * @param string[]           $notes   Collects what a person should know.
-	 * @param array[]            $undo    Collects each file written and what it held before.
-	 * @param string[]           $kept    Collects the patterns written over.
-	 * @param bool               $changed Set true when a block became a reference.
+	 * @param array[] $blocks Parsed blocks.
+	 * @param array   $work   The save, as `media_as_patterns()` describes it, with `own`,
+	 *                        its patterns that may be written over, and `foreign`, the
+	 *                        media of each lost pattern no witness spoke for.
 	 * @return array[]|WP_Error
 	 */
-	private static function media_as_patterns_in( $blocks, $title, $store, &$own, &$notes, &$undo, &$kept, &$changed ) {
+	private static function media_as_patterns_in( $blocks, &$work ) {
+		$store = $work['store'];
+
 		foreach ( $blocks as $index => $block ) {
 			if ( empty( $block['pbMedia'] ) ) {
 				if ( ! empty( $block['innerBlocks'] ) ) {
-					$inner = self::media_as_patterns_in( $block['innerBlocks'], $title, $store, $own, $notes, $undo, $kept, $changed );
+					$inner = self::media_as_patterns_in( $block['innerBlocks'], $work );
 					if ( is_wp_error( $inner ) ) {
 						return $inner;
 					}
@@ -850,30 +1014,55 @@ class Pattern_Builder_Save_To_Theme {
 				continue;
 			}
 
-			$word = isset( $block['pbWord'] ) ? $block['pbWord'] : self::media_word( $block );
-			unset( $block['pbMedia'], $block['pbWord'] );
+			$media = $block['pbMedia'];
+			$copy  = isset( $block['pbCopy'] ) ? $block['pbCopy'] : '';
+			$word  = isset( $block['pbWord'] ) ? $block['pbWord'] : self::media_word( $block );
+			unset( $block['pbMedia'], $block['pbWord'], $block['pbCopy'], $block['pbNotes'] );
+
+			// The pattern to write over: the one the block is marked with, or for a block
+			// with no mark the next of this template's own that the file lost.
+			$over = '';
+			if ( '' !== $copy ) {
+				$over = in_array( $copy, $work['own'], true ) ? $copy : '';
+			} elseif ( $work['own'] ) {
+				$over = $work['own'][0];
+			}
+			$work['own'] = array_values( array_diff( $work['own'], array( $over ) ) );
+
+			if ( '' === $over ) {
+				if ( '' !== $copy && ! isset( self::$witnesses[ $copy ] ) ) {
+					return self::lost_media_pattern_refusal( $copy, (string) reset( $media ) );
+				}
+				foreach ( '' === $copy ? $work['foreign'] : array() as $slug => $held ) {
+					$shared = array_intersect_key( $media, $held );
+					if ( $shared ) {
+						return self::lost_media_pattern_refusal( $slug, (string) reset( $shared ) );
+					}
+				}
+			}
+
 			$unmarked = false;
 			$content  = serialize_blocks( self::without_pattern_marks( array( $block ), $unmarked ) );
-			$existing = $own ? $store->find_theme_pattern( array_shift( $own ) ) : null;
+			$existing = '' === $over ? null : $store->find_theme_pattern( $over );
 
 			if ( $existing ) {
 				$pattern          = $existing;
 				$pattern->content = $content;
 			} else {
-				$name    = $title . ' ' . $word;
 				$pattern = new Abstract_Pattern(
 					array(
-						'title'       => $name,
-						'name'        => $store->available_theme_name( $name ),
-						'description' => sprintf(
+						'title'              => $work['title'] . ' ' . $word,
+						'name'               => $store->available_theme_name( self::MEDIA_PATTERN_PREFIX . $work['owner']['slug'] . '-' . $word ),
+						'description'        => sprintf(
 							/* translators: %s: the template's title. */
 							__( 'Made of a block of “%s” when it was saved to the theme, so that its media travels with the theme.', 'pattern-builder' ),
-							$title
+							$work['title']
 						),
-						'content'     => $content,
-						'synced'      => false,
-						'inserter'    => false,
-						'source'      => 'theme',
+						'content'            => $content,
+						'synced'             => false,
+						'inserter'           => false,
+						'source'             => 'theme',
+						'additionalMetadata' => self::MEDIA_PATTERN_HEADER . ': ' . $work['owner']['path'],
 					)
 				);
 			}
@@ -881,48 +1070,87 @@ class Pattern_Builder_Save_To_Theme {
 			$path = $existing ? $store->get_pattern_filepath( $existing ) : null;
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reading a theme's own pattern file.
 			$before  = is_string( $path ) && is_file( $path ) ? file_get_contents( $path ) : null;
+			$assets  = self::asset_files();
 			$removed = array();
 			$saved   = $store->update_theme_pattern( $pattern, array(), $removed );
+
+			// Whatever the write brought into the theme goes back out with it.
+			foreach ( array_diff( self::asset_files(), $assets ) as $asset ) {
+				$work['undo'][] = array(
+					'path'   => $asset,
+					'before' => null,
+				);
+			}
 			if ( is_wp_error( $saved ) ) {
 				return $saved;
 			}
 
-			$path   = $store->get_pattern_filepath( $saved );
-			$undo[] = array(
+			$path           = $store->get_pattern_filepath( $saved );
+			$work['undo'][] = array(
 				'path'   => is_string( $path ) ? $path : '',
 				'before' => $before,
 			);
 
 			$left = array_filter( array_column( $removed, 'siteUrl' ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reading the pattern file just written.
+			$file = is_string( $path ) && is_file( $path ) ? (string) file_get_contents( $path ) : '';
+			foreach ( $media as $address => $written ) {
+				// The file is read back: an address still in it is a file that did not move.
+				if ( false !== strpos( $file, (string) $address ) ) {
+					$left[] = $written;
+				}
+			}
 			if ( $left ) {
 				return self::site_data_refusal(
 					array(
 						sprintf(
 							/* translators: 1: block name, 2: URLs on this site. */
-							__( 'A %1$s block points at this site, at %2$s, and that could not be moved into the theme.', 'pattern-builder' ),
+							__( 'A %1$s block points at a file of this site, %2$s, and that could not be moved into the theme. A file is moved when an Image, Cover, Video, Audio, File or Media & Text block shows it and the file is there to copy; one named only in a `srcset` or a `style`, or one that is missing, is not. Put the file in the theme’s own folder and name it from a pattern, or use one of those blocks.', 'pattern-builder' ),
 							$block['blockName'],
-							implode( ', ', $left )
+							implode( ', ', array_unique( $left ) )
 						),
 					)
 				);
 			}
 
 			if ( $existing ) {
-				$kept[] = $saved->name;
+				$work['kept'][] = $saved->name;
 			}
-			$notes[] = sprintf(
+			$work['notes'][] = sprintf(
 				/* translators: 1: block name, 2: the pattern's title, in quotes. */
 				__( 'A %1$s block held a file of this site, which a template file cannot reach. The block was moved into the theme as the pattern %2$s, with its file, and the template references the pattern.', 'pattern-builder' ),
 				$block['blockName'],
 				'“' . $saved->title . '”'
 			);
-			$notes = array_merge( $notes, Pattern_Builder_Site_Data::messages( $removed ) );
+			$work['notes'] = array_merge( $work['notes'], Pattern_Builder_Site_Data::messages( $removed ) );
 
 			$blocks[ $index ] = self::reference( $saved->name );
-			$changed          = true;
+			$work['changed']  = true;
 		}
 
 		return $blocks;
+	}
+
+	/**
+	 * Every file under the theme's `assets` folder, where a pattern write puts the media it
+	 * moves.
+	 *
+	 * @return string[] Paths.
+	 */
+	private static function asset_files() {
+		$folder = get_stylesheet_directory() . '/assets';
+		if ( ! is_dir( $folder ) ) {
+			return array();
+		}
+
+		$files = array();
+		foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $folder, \FilesystemIterator::SKIP_DOTS ) ) as $entry ) {
+			if ( $entry->isFile() ) {
+				$files[] = $entry->getPathname();
+			}
+		}
+
+		return $files;
 	}
 
 	/**
@@ -1452,18 +1680,10 @@ class Pattern_Builder_Save_To_Theme {
 		$inner = isset( $block['innerBlocks'] ) ? (array) $block['innerBlocks'] : array();
 		$html  = array();
 
-		if ( 'core/navigation' === $name && ! $inner ) {
-			// A Navigation block shows a menu by its ID, or the site's menu when it names
-			// none; the same menu written into the block is the same block.
-			$ref   = empty( $block['attrs']['ref'] ) ? self::default_navigation() : (int) $block['attrs']['ref'];
-			$menu  = self::menu_blocks( $ref );
-			$inner = null === $menu ? array() : self::expanded( $menu );
-		} else {
-			// A Spacer's HTML is its size and nothing else, which its attributes already say.
-			$chunks = 'core/spacer' === $name ? array() : array_values( array_filter( (array) $block['innerContent'], 'is_string' ) );
-			foreach ( $chunks as $chunk ) {
-				$html = array_merge( $html, self::html_tokens( $chunk, $name ) );
-			}
+		// A Spacer's HTML is its size and nothing else, which its attributes already say.
+		$chunks = 'core/spacer' === $name ? array() : array_values( array_filter( (array) $block['innerContent'], 'is_string' ) );
+		foreach ( $chunks as $chunk ) {
+			$html = array_merge( $html, self::html_tokens( $chunk, $name ) );
 		}
 
 		$signatures = array();
@@ -1479,14 +1699,16 @@ class Pattern_Builder_Save_To_Theme {
 	 *
 	 * Evened out, and nothing else:
 	 * - an attribute absent and the same attribute at the default its block type declares,
-	 *   at any depth, since the editor drops a default and a hand-written file may spell it;
-	 * - an empty list or object with no default, which says nothing;
+	 *   the whole attribute and never a key inside one, since the editor drops a default
+	 *   and a hand-written file may spell it;
 	 * - the mark of the pattern a block was inlined from, with the title, description and
 	 *   categories WordPress copies onto it from that pattern;
 	 * - a template part's `theme` when it is the active theme, which the editor adds;
 	 * - a paragraph's `align`, which WordPress 7.2 moves to `style.typography.textAlign`;
 	 * - a Query Loop's `queryId`, a counter the editor numbers queries with;
-	 * - a Navigation block's `ref`, which `signature()` reads as the menu it names.
+	 * - a Query Loop's `perPage` when it takes the request's own query, a Spacer's size in
+	 *   a row or stack, and the name of a block bound to a source, each said where it is done;
+	 * - a Navigation block's `ref`, which is gone or written out before anything is compared.
 	 *
 	 * @param array  $block  A parsed block.
 	 * @param string $assume A pattern to read the block as marked with, when it is not.
@@ -1543,7 +1765,11 @@ class Pattern_Builder_Save_To_Theme {
 		if ( $type && is_array( $type->attributes ) ) {
 			foreach ( $type->attributes as $attribute => $schema ) {
 				if ( is_array( $schema ) && array_key_exists( 'default', $schema ) ) {
-					$attrs[ $attribute ] = array_key_exists( $attribute, $attrs ) ? self::over_default( $schema['default'], $attrs[ $attribute ] ) : $schema['default'];
+					// The whole attribute or nothing: a key left out of an object is read by each
+					// block in its own way, and no rule here can know which.
+					if ( ! array_key_exists( $attribute, $attrs ) ) {
+						$attrs[ $attribute ] = $schema['default'];
+					}
 				}
 			}
 		}
@@ -1666,28 +1892,8 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
-	 * A value laid over the default its attribute declares, key by key where both are
-	 * objects, so a key left out reads as its default.
-	 *
-	 * @param mixed $declared The declared default.
-	 * @param mixed $value   The value the block carries.
-	 * @return mixed
-	 */
-	private static function over_default( $declared, $value ) {
-		if ( ! is_array( $declared ) || ! is_array( $value ) || wp_is_numeric_array( $declared ) || wp_is_numeric_array( $value ) ) {
-			return $value;
-		}
-
-		foreach ( $declared as $key => $inner ) {
-			$value[ $key ] = array_key_exists( $key, $value ) ? self::over_default( $inner, $value[ $key ] ) : $inner;
-		}
-
-		return $value;
-	}
-
-	/**
-	 * A value with its keys in order at every depth, lists left in theirs, and without
-	 * what says nothing: a null, and a list or object with nothing in it.
+	 * A value with its keys in order at every depth, lists left in theirs. Nothing is left
+	 * out: an empty object is not the same as no object to the block that reads it.
 	 *
 	 * @param mixed $value A value.
 	 * @return mixed
@@ -1697,19 +1903,8 @@ class Pattern_Builder_Save_To_Theme {
 			return $value;
 		}
 
-		$is_list = $value && wp_is_numeric_array( $value );
-		$result  = array();
-		foreach ( $value as $key => $item ) {
-			$item = self::ordered( $item );
-			if ( null === $item || array() === $item ) {
-				if ( ! $is_list ) {
-					continue;
-				}
-			}
-			$result[ $key ] = $item;
-		}
-
-		if ( ! $is_list ) {
+		$result = array_map( array( __CLASS__, 'ordered' ), $value );
+		if ( ! $value || ! wp_is_numeric_array( $value ) ) {
 			ksort( $result );
 		}
 
@@ -1719,11 +1914,12 @@ class Pattern_Builder_Save_To_Theme {
 	/**
 	 * A piece of a block's HTML as its tags, text and comments.
 	 *
-	 * Evened out, and nothing else: whitespace beside the tag of a block-level element or
-	 * the edge of the piece, which is the indentation of a file written by hand and which
-	 * HTML does not show; the order of a tag's attributes, of its classes and of its styles; how a
-	 * character is written (`&amp;` and `&`); and the `wp-block-heading` class WordPress
-	 * adds to a heading written before it had one. Inside `pre`, `code` and `textarea`
+	 * Evened out, and nothing else: whitespace with no words in it beside the tag of a
+	 * block-level element or the edge of the piece, which is the indentation of a file
+	 * written by hand; the order of a tag's attributes, of its classes, and of its styles
+	 * where they set different properties; an attribute with no value and the same one
+	 * empty; how a character is written (`&amp;` and `&`); and the `wp-block-heading` class
+	 * WordPress adds to a heading written before it had one. Inside `pre` and `code`
 	 * whitespace is kept as it is.
 	 *
 	 * @param string $html  HTML.
@@ -1781,8 +1977,17 @@ class Pattern_Builder_Save_To_Theme {
 							$rules[] = (string) preg_replace( '/^([^:\s]+)\s*:\s*/', '$1:', $rule );
 						}
 					}
-					sort( $rules );
-					$value = implode( ';', $rules );
+					// By property, each property's declarations in the order written: the
+					// last of two for one property is the one that counts.
+					$sorted = array();
+					foreach ( $rules as $rule ) {
+						$sorted[ strtolower( (string) strtok( $rule, ':' ) ) ][] = $rule;
+					}
+					ksort( $sorted );
+					$value = implode( ';', $sorted ? array_merge( ...array_values( $sorted ) ) : array() );
+				} elseif ( true === $value ) {
+					// An attribute with no value and the same attribute empty are one thing.
+					$value = '';
 				}
 				$attributes[ $name ] = $value;
 			}
@@ -1800,15 +2005,11 @@ class Pattern_Builder_Save_To_Theme {
 				continue;
 			}
 
-			$text = $token[1];
-			if ( 0 === $position || self::is_block_tag( $raw[ $position - 1 ] ) ) {
-				$text = ltrim( $text, " \t\n\r\f" );
-			}
-			if ( $count - 1 === $position || self::is_block_tag( $raw[ $position + 1 ] ) ) {
-				$text = rtrim( $text, " \t\n\r\f" );
-			}
-			if ( '' !== $text ) {
-				$tokens[] = array( 'text', $text );
+			// Whitespace with nothing else in it, beside a block-level tag or the edge. A space
+			// at the start or end of words someone wrote is theirs.
+			$beside = 0 === $position || $count - 1 === $position || self::is_block_tag( $raw[ $position - 1 ] ) || self::is_block_tag( $raw[ $position + 1 ] );
+			if ( ! $beside || '' !== trim( $token[1], " \t\n\r\f" ) ) {
+				$tokens[] = array( 'text', $token[1] );
 			}
 		}
 
@@ -1887,14 +2088,15 @@ class Pattern_Builder_Save_To_Theme {
 
 		$problems = array();
 		$changed  = false;
-		$blocks   = self::without_site_addresses( $prepared['blocks'], $problems, $changed, false );
+		$notes    = $prepared['notes'];
+		$blocks   = self::without_site_addresses( $prepared['blocks'], $problems, $changed, false, $notes );
 		if ( $problems ) {
 			return self::site_data_refusal( $problems );
 		}
 
 		return array(
 			'content' => $changed ? serialize_blocks( $blocks ) : $prepared['content'],
-			'notes'   => $prepared['notes'],
+			'notes'   => array_merge( $notes, self::block_notes( $blocks ) ),
 		);
 	}
 
@@ -1920,18 +2122,21 @@ class Pattern_Builder_Save_To_Theme {
 			return self::site_data_refusal( $problems );
 		}
 
-		$notes = array();
+		$said = array();
 		if ( false !== strpos( $content, 'wp:navigation' ) ) {
-			$bare = false;
-			foreach ( self::every_block( parse_blocks( $baseline ) ) as $block ) {
-				if ( 'core/navigation' === $block['blockName'] && empty( $block['attrs']['ref'] ) && empty( $block['innerBlocks'] ) ) {
-					$bare = true;
-				}
-			}
+			// Each Navigation block against the one in its place in the file, every
+			// reference followed; when the two do not line up, against none.
+			$blocks = parse_blocks( $content );
+			$before = self::navigation_blocks( self::expanded( parse_blocks( $baseline ) ) );
+			$before = count( $before ) === count( self::navigation_blocks( self::expanded( $blocks ) ) ) ? $before : array();
 
-			$changed = false;
-			$blocks  = self::with_menus_written( parse_blocks( $content ), $bare, $notes, $changed );
-			$content = $changed ? serialize_blocks( $blocks ) : $content;
+			$changed  = false;
+			$position = 0;
+			$blocks   = self::with_menus_written( $blocks, $before, $position, $changed );
+			$content  = $changed ? serialize_blocks( $blocks ) : $content;
+			foreach ( self::navigation_blocks( $blocks ) as $block ) {
+				$said[] = isset( $block['pbNotes'] ) ? $block['pbNotes'] : array();
+			}
 		}
 
 		$stripped = Pattern_Builder_Site_Data::strip( $content );
@@ -1939,11 +2144,72 @@ class Pattern_Builder_Save_To_Theme {
 			return $stripped;
 		}
 
+		$position = 0;
+
 		return array(
 			'content' => $stripped['content'],
-			'blocks'  => parse_blocks( $stripped['content'] ),
-			'notes'   => array_merge( $notes, Pattern_Builder_Site_Data::messages( $stripped['removed'] ) ),
+			'blocks'  => array_filter( $said ) ? self::with_block_notes( parse_blocks( $stripped['content'] ), $said, $position ) : parse_blocks( $stripped['content'] ),
+			'notes'   => Pattern_Builder_Site_Data::messages( $stripped['removed'] ),
 		);
+	}
+
+	/**
+	 * The Navigation blocks among some blocks, in the order the document has them. A
+	 * reference is not followed.
+	 *
+	 * @param array[] $blocks Parsed blocks.
+	 * @return array[]
+	 */
+	private static function navigation_blocks( $blocks ) {
+		return array_values(
+			array_filter(
+				self::every_block( $blocks ),
+				static function ( $block ) {
+					return 'core/navigation' === $block['blockName'];
+				}
+			)
+		);
+	}
+
+	/**
+	 * Blocks whose Navigation blocks each carry what is to be said of them, as `pbNotes`,
+	 * so that it is said only of a block that is still there when the file is written.
+	 *
+	 * @param array[] $blocks   Parsed blocks.
+	 * @param array[] $said     The notes of each Navigation block, in document order.
+	 * @param int     $position How many Navigation blocks have been passed.
+	 * @return array[]
+	 */
+	private static function with_block_notes( $blocks, $said, &$position ) {
+		foreach ( $blocks as $index => $block ) {
+			if ( 'core/navigation' === $block['blockName'] ) {
+				if ( ! empty( $said[ $position ] ) ) {
+					$blocks[ $index ]['pbNotes'] = $said[ $position ];
+				}
+				++$position;
+			} elseif ( ! empty( $block['innerBlocks'] ) ) {
+				$blocks[ $index ]['innerBlocks'] = self::with_block_notes( $block['innerBlocks'], $said, $position );
+			}
+		}
+
+		return $blocks;
+	}
+
+	/**
+	 * What the blocks still here carry to be said.
+	 *
+	 * @param array[] $blocks Parsed blocks.
+	 * @return string[]
+	 */
+	private static function block_notes( $blocks ) {
+		$notes = array();
+		foreach ( self::every_block( $blocks ) as $block ) {
+			if ( ! empty( $block['pbNotes'] ) ) {
+				$notes = array_merge( $notes, $block['pbNotes'] );
+			}
+		}
+
+		return array_values( array_unique( $notes ) );
 	}
 
 	/**
@@ -1970,61 +2236,102 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
-	 * Blocks in which each Navigation block that named a menu by its ID holds the menu.
+	 * Blocks in which no Navigation block names a menu by its ID.
 	 *
 	 * A theme carries a menu as the blocks inside its Navigation block, so that is how one
-	 * is written: the links of the menu the block named, and no ID. The site shows the same
-	 * menu and the file names no row. The one case left alone is the block that named no
-	 * menu in the file and was only given the site's own by the editor, which goes back as
-	 * it was. A menu that cannot be read leaves the block without one, and says so.
+	 * is written: the links of the menu the block named, and no ID. One case is left bare:
+	 * the block that, in its own place in the file, named no menu and held no links, and
+	 * was only shown the site's menu by the editor, which nobody has changed since the
+	 * editor read the template. Each block is decided by itself, against the block in its
+	 * place in the file; a block whose menu someone built or changed carries that menu.
 	 *
-	 * @param array[]  $blocks  Parsed blocks.
-	 * @param bool     $bare    Whether the file held a Navigation block that named no menu.
-	 * @param string[] $notes   Collects what a person should know.
-	 * @param bool     $changed Set true when a block was changed.
-	 * @return array[] The blocks.
+	 * @param array[] $blocks   Parsed blocks.
+	 * @param array[] $before   The file's Navigation blocks, in order; none when the file's
+	 *                          and these do not line up.
+	 * @param int     $position How many Navigation blocks have been passed.
+	 * @param bool    $changed  Set true when a block was changed.
+	 * @return array[] The blocks, each changed Navigation block with what to say as `pbNotes`.
 	 */
-	private static function with_menus_written( $blocks, $bare, &$notes, &$changed ) {
+	private static function with_menus_written( $blocks, $before, &$position, &$changed ) {
 		foreach ( $blocks as $index => $block ) {
-			if ( ! empty( $block['innerBlocks'] ) ) {
-				$block['innerBlocks'] = self::with_menus_written( $block['innerBlocks'], $bare, $notes, $changed );
-				$blocks[ $index ]     = $block;
+			if ( self::is_plain_reference( $block ) ) {
+				$position += count( self::navigation_blocks( self::expanded( array( $block ) ) ) );
+				continue;
 			}
 
-			if ( 'core/navigation' !== $block['blockName'] || empty( $block['attrs']['ref'] ) ) {
+			if ( 'core/navigation' !== $block['blockName'] ) {
+				if ( ! empty( $block['innerBlocks'] ) ) {
+					$blocks[ $index ]['innerBlocks'] = self::with_menus_written( $block['innerBlocks'], $before, $position, $changed );
+				}
+				continue;
+			}
+
+			$was = isset( $before[ $position ] ) ? $before[ $position ] : null;
+			++$position;
+			if ( empty( $block['attrs']['ref'] ) ) {
 				continue;
 			}
 
 			$ref = (int) $block['attrs']['ref'];
 			unset( $block['attrs']['ref'] );
-			$changed = true;
-
-			if ( empty( $block['innerBlocks'] ) && ! ( $bare && self::default_navigation() === $ref ) ) {
-				$menu = self::menu_blocks( $ref );
-				if ( null === $menu ) {
-					$notes = array_merge(
-						$notes,
-						Pattern_Builder_Site_Data::messages(
-							array(
-								array(
-									'block'          => 'core/navigation',
-									'attribute'      => 'ref',
-									'changesDisplay' => true,
-								),
-							)
-						)
-					);
-				} else {
-					$block['innerBlocks']  = $menu;
-					$block['innerContent'] = array( "\n" );
-					foreach ( array_keys( $menu ) as $position ) {
-						$block['innerContent'][] = null;
-						$block['innerContent'][] = count( $menu ) - 1 === $position ? "\n" : "\n\n";
-					}
-					$block['innerHTML'] = implode( '', array_filter( $block['innerContent'], 'is_string' ) );
-				}
+			$changed          = true;
+			$blocks[ $index ] = $block;
+			if ( ! empty( $block['innerBlocks'] ) ) {
+				continue;
 			}
 
+			$post = get_post( $ref );
+			$name = '“' . ( $post && '' !== (string) $post->post_title ? $post->post_title : '#' . $ref ) . '”';
+			$bare = null !== $was && empty( $was['innerBlocks'] )
+				&& ( empty( $was['attrs']['ref'] ) ? self::default_navigation() : (int) $was['attrs']['ref'] ) === $ref
+				&& self::menu_is_untouched( $ref );
+
+			if ( $bare ) {
+				$block['pbNotes'] = array(
+					sprintf(
+						/* translators: %s: a menu's title, in quotes. */
+						__( 'A Navigation block names no menu in the theme and was left that way. It shows %s on this site, and on another site that site’s own menu.', 'pattern-builder' ),
+						$name
+					),
+				);
+				$blocks[ $index ] = $block;
+				continue;
+			}
+
+			$notes = array();
+			$menu  = self::menu_blocks( $ref, $notes );
+			if ( null === $menu ) {
+				$notes = array_merge(
+					$notes,
+					Pattern_Builder_Site_Data::messages(
+						array(
+							array(
+								'block'          => 'core/navigation',
+								'attribute'      => 'ref',
+								'changesDisplay' => true,
+							),
+						)
+					)
+				);
+			} else {
+				array_unshift(
+					$notes,
+					sprintf(
+						/* translators: %s: a menu's title, in quotes. */
+						__( 'The menu %s was written into its Navigation block, so the theme carries its links.', 'pattern-builder' ),
+						$name
+					)
+				);
+				$block['innerBlocks']  = $menu;
+				$block['innerContent'] = array( "\n" );
+				foreach ( array_keys( $menu ) as $at ) {
+					$block['innerContent'][] = null;
+					$block['innerContent'][] = count( $menu ) - 1 === $at ? "\n" : "\n\n";
+				}
+				$block['innerHTML'] = implode( '', array_filter( $block['innerContent'], 'is_string' ) );
+			}
+
+			$block['pbNotes'] = $notes;
 			$blocks[ $index ] = $block;
 		}
 
@@ -2032,20 +2339,53 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
-	 * A menu as the blocks a theme file can hold: without the rows its links named, and
-	 * with its links to this site as paths.
+	 * Whether a menu is as it was when the editor read the template: nobody built it or
+	 * changed it in the session that is saving. The menu WordPress makes for a site that
+	 * has none, a list of its pages, is nobody's work whenever it was made.
+	 *
+	 * When the editor did not say when it read the template, nothing is known, and the
+	 * answer is no.
 	 *
 	 * @param int $id A `wp_navigation` post's ID.
+	 * @return bool
+	 */
+	private static function menu_is_untouched( $id ) {
+		$post = get_post( (int) $id );
+		if ( ! $post || 'wp_navigation' !== $post->post_type ) {
+			return false;
+		}
+		if ( preg_match( '#^\s*<!--\s+wp:page-list\s+/-->\s*$#', (string) $post->post_content ) ) {
+			return true;
+		}
+
+		$modified = strtotime( $post->post_modified_gmt . ' UTC' );
+
+		return self::$read_at > 0 && false !== $modified && $modified < self::$read_at;
+	}
+
+	/**
+	 * A menu as the blocks a theme file can hold: without the rows its links named, with
+	 * its links to this site as paths, and without the links that lead to a file of this
+	 * site, which no theme file can reach.
+	 *
+	 * @param int      $id    A `wp_navigation` post's ID.
+	 * @param string[] $notes Collects what a person should know.
 	 * @return array[]|null The blocks, or null for a menu that is not there or is empty.
 	 */
-	private static function menu_blocks( $id ) {
+	private static function menu_blocks( $id, &$notes = array() ) {
 		$id   = (int) $id;
 		$post = $id > 0 ? get_post( $id ) : null;
 		if ( ! $post || 'wp_navigation' !== $post->post_type || ! in_array( $post->post_status, array( 'publish', 'draft' ), true ) ) {
 			return null;
 		}
 
-		$stripped = Pattern_Builder_Site_Data::strip( (string) $post->post_content );
+		// Whoever saved the menu, it is this person who is writing it into a theme file.
+		$content = (string) $post->post_content;
+		if ( ! current_user_can( 'unfiltered_html' ) ) {
+			$content = wp_unslash( wp_filter_post_kses( wp_slash( $content ) ) );
+		}
+
+		$stripped = Pattern_Builder_Site_Data::strip( $content );
 		if ( is_wp_error( $stripped ) ) {
 			return null;
 		}
@@ -2058,19 +2398,80 @@ class Pattern_Builder_Save_To_Theme {
 				}
 			)
 		);
-		if ( ! $blocks ) {
-			return null;
+
+		$title  = '“' . ( '' !== (string) $post->post_title ? $post->post_title : '#' . $id ) . '”';
+		$blocks = self::menu_without_files( $blocks, $title, $notes );
+
+		return $blocks ? $blocks : null;
+	}
+
+	/**
+	 * A menu's blocks with each link to this site as a path, and without each block that
+	 * names a file of this site. The rest of the menu stays.
+	 *
+	 * @param array[]  $blocks Parsed blocks.
+	 * @param string   $title  The menu's title, in quotes.
+	 * @param string[] $notes  Collects what a person should know.
+	 * @param int[]    $left   Set to the positions of the blocks left out.
+	 * @return array[]
+	 */
+	private static function menu_without_files( $blocks, $title, &$notes, &$left = array() ) {
+		$kept = array();
+		$left = array();
+
+		foreach ( $blocks as $index => $block ) {
+			if ( empty( $block['blockName'] ) ) {
+				$kept[] = $block;
+				continue;
+			}
+
+			$found     = self::nothing_found();
+			$rewritten = self::block_as_paths( $block, $found );
+			$files     = array_merge( array_values( $found['media'] ), $found['file'] );
+			if ( $files ) {
+				$left[]  = $index;
+				$notes[] = sprintf(
+					/* translators: 1: a link's label, in quotes, 2: a menu's title, in quotes, 3: a URL on this site. */
+					__( 'The link %1$s of the menu %2$s leads to a file of this site, %3$s, which a theme file cannot reach. It was left out of the menu written into the theme, and the rest of the menu is there; to keep it, put the file in the theme’s own folder and link to it there.', 'pattern-builder' ),
+					'“' . ( isset( $block['attrs']['label'] ) && is_string( $block['attrs']['label'] ) && '' !== $block['attrs']['label'] ? wp_strip_all_tags( $block['attrs']['label'] ) : $block['blockName'] ) . '”',
+					$title,
+					$files[0]
+				);
+				continue;
+			}
+
+			$notes = array_merge( $notes, $found['notes'] );
+			if ( ! empty( $rewritten['innerBlocks'] ) ) {
+				$gone                     = array();
+				$rewritten['innerBlocks'] = self::menu_without_files( $rewritten['innerBlocks'], $title, $notes, $gone );
+				if ( $gone ) {
+					// Each inner block has a place in the HTML around it; a block left out
+					// gives up its place and the whitespace that followed it.
+					$content = array();
+					$at      = 0;
+					$skip    = false;
+					foreach ( $rewritten['innerContent'] as $chunk ) {
+						if ( null === $chunk ) {
+							$skip = in_array( $at, $gone, true );
+							++$at;
+							if ( $skip ) {
+								continue;
+							}
+						} elseif ( $skip && '' === trim( (string) $chunk ) ) {
+							$skip = false;
+							continue;
+						}
+						$skip      = false;
+						$content[] = $chunk;
+					}
+					$rewritten['innerContent'] = $content;
+					$rewritten['innerHTML']    = implode( '', array_filter( $content, 'is_string' ) );
+				}
+			}
+			$kept[] = $rewritten;
 		}
 
-		$problems = array();
-		$changed  = false;
-		$blocks   = self::without_site_addresses( $blocks, $problems, $changed, false );
-		// A menu that links to a file of this site cannot be written into the theme.
-		if ( $problems ) {
-			return null;
-		}
-
-		return $blocks;
+		return $kept;
 	}
 
 	/**
@@ -2097,53 +2498,43 @@ class Pattern_Builder_Save_To_Theme {
 	/**
 	 * One list of blocks, and every list below it, with each link to this site made a path.
 	 *
-	 * Only an address that is an address is touched: the whole of a block attribute, or an
-	 * HTML attribute that holds one. Words someone wrote are theirs, whatever they spell.
-	 * A block that holds a file of the media library or the theme's folder is either marked
-	 * `pbMedia`, for the caller to make a pattern of, or reported; a file anywhere else on
-	 * the site is reported.
+	 * Only an address that is an address is touched: the whole of a block attribute that
+	 * holds one, or an HTML attribute that does. Words someone wrote are theirs, whatever
+	 * they spell. A block that holds a file of the media library or the theme's folder is
+	 * either marked `pbMedia`, for the caller to make a pattern of, or reported; a file
+	 * anywhere else on the site is reported.
 	 *
 	 * @param array[]  $blocks   Parsed blocks.
 	 * @param string[] $problems Collects what cannot be written.
 	 * @param bool     $changed  Set true when anything was rewritten.
 	 * @param bool     $mark     Whether a block holding media is marked rather than reported.
+	 * @param string[] $notes    Collects what a person should know.
 	 * @param string   $pattern  The pattern these blocks were inlined from, when a block
 	 *                           above them is marked with one.
 	 * @return array[] The blocks.
 	 */
-	private static function without_site_addresses( $blocks, &$problems, &$changed, $mark, $pattern = '' ) {
+	private static function without_site_addresses( $blocks, &$problems, &$changed, $mark, &$notes, $pattern = '' ) {
 		foreach ( $blocks as $index => $block ) {
 			if ( 'core/pattern' === $block['blockName'] ) {
 				continue;
 			}
 
-			$name  = empty( $block['blockName'] ) ? 'core/freeform' : (string) $block['blockName'];
-			$attrs = isset( $block['attrs'] ) && is_array( $block['attrs'] ) ? $block['attrs'] : array();
-			$from  = isset( $attrs['metadata']['patternName'] ) && is_string( $attrs['metadata']['patternName'] ) ? $attrs['metadata']['patternName'] : $pattern;
-			$found = array(
-				'media' => array(),
-				'file'  => array(),
-			);
-
-			$rewritten_attrs = self::attributes_as_paths( $attrs, $found );
-			$rewritten_html  = array();
-			foreach ( $block['innerContent'] as $position => $chunk ) {
-				$rewritten_html[ $position ] = is_string( $chunk ) ? self::html_as_paths( $chunk, $found ) : $chunk;
-			}
+			$name      = empty( $block['blockName'] ) ? 'core/freeform' : (string) $block['blockName'];
+			$from      = isset( $block['attrs']['metadata']['patternName'] ) && is_string( $block['attrs']['metadata']['patternName'] ) ? $block['attrs']['metadata']['patternName'] : $pattern;
+			$found     = self::nothing_found();
+			$rewritten = self::block_as_paths( $block, $found );
 
 			foreach ( $found['file'] as $url ) {
-				$problems[] = sprintf(
-					/* translators: 1: block name, 2: a URL on this site. */
-					__( 'A %1$s block points at a file on this site, %2$s, which is in neither the media library nor the theme, so it cannot be moved into the theme.', 'pattern-builder' ),
-					$name,
-					$url
-				);
+				$problems[] = self::file_problem( $name, $url );
 			}
 
 			if ( $found['media'] ) {
 				if ( $mark ) {
-					// The pattern write moves the file and writes the link, from the block as it is.
-					$block['pbMedia'] = $found['media'];
+					// The pattern write moves a file it is given whole, with this site's
+					// own scheme and host, so that is how every file in the block is put.
+					$media            = array();
+					$block            = self::with_media_absolute( $block, $media, $problems );
+					$block['pbMedia'] = $media;
 					$blocks[ $index ] = $block;
 					continue;
 				}
@@ -2153,27 +2544,26 @@ class Pattern_Builder_Save_To_Theme {
 						/* translators: 1: block name, 2: a URL on this site. */
 						__( 'A %1$s block points at a file on this site, %2$s. A template file is plain HTML and has no way to reach the media library or the theme’s own folder; put it in a pattern, which Pattern Builder saves with its images, and place the pattern here.', 'pattern-builder' ),
 						$name,
-						$found['media'][0]
+						reset( $found['media'] )
 					)
 					: sprintf(
 						/* translators: 1: pattern slug, 2: block name, 3: a URL on this site. */
 						__( 'The blocks placed from the pattern %1$s no longer match it, so they would be written as a copy, and a %2$s block in the copy points at a file on this site, %3$s, which plain HTML has no way to reach. Undo the change to those blocks, or make it to the pattern itself in Pattern Builder.', 'pattern-builder' ),
 						$from,
 						$name,
-						$found['media'][0]
+						reset( $found['media'] )
 					);
 				continue;
 			}
 
-			if ( $rewritten_attrs !== $attrs || $rewritten_html !== $block['innerContent'] ) {
-				$block['attrs']        = $rewritten_attrs;
-				$block['innerContent'] = $rewritten_html;
-				$block['innerHTML']    = implode( '', array_filter( $rewritten_html, 'is_string' ) );
-				$changed               = true;
+			$notes = array_merge( $notes, $found['notes'] );
+			if ( $rewritten['attrs'] !== $block['attrs'] || $rewritten['innerContent'] !== $block['innerContent'] ) {
+				$block   = $rewritten;
+				$changed = true;
 			}
 
 			if ( ! empty( $block['innerBlocks'] ) ) {
-				$block['innerBlocks'] = self::without_site_addresses( $block['innerBlocks'], $problems, $changed, $mark, $from );
+				$block['innerBlocks'] = self::without_site_addresses( $block['innerBlocks'], $problems, $changed, $mark, $notes, $from );
 			}
 
 			$blocks[ $index ] = $block;
@@ -2183,16 +2573,103 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
-	 * A block's attributes with each one that is a link to this site made a path.
+	 * What `address_as_path()` collects, with nothing in it yet.
 	 *
-	 * @param mixed $value An attribute value.
-	 * @param array $found Collects the files of this site the attributes point at.
+	 * @param bool $absolute Whether files are to be written with this site's scheme and
+	 *                       host and nothing else changed.
+	 * @return array
+	 */
+	private static function nothing_found( $absolute = false ) {
+		return array(
+			'media'    => array(),
+			'file'     => array(),
+			'notes'    => array(),
+			'absolute' => $absolute,
+		);
+	}
+
+	/**
+	 * What is said of a file that is neither media nor the theme's.
+	 *
+	 * @param string $name A block's name.
+	 * @param string $url  The address.
+	 * @return string
+	 */
+	private static function file_problem( $name, $url ) {
+		return sprintf(
+			/* translators: 1: block name, 2: a URL on this site. */
+			__( 'A %1$s block points at a file on this site, %2$s, which is in neither the media library nor the theme, so it cannot be moved into the theme.', 'pattern-builder' ),
+			$name,
+			$url
+		);
+	}
+
+	/**
+	 * A block and everything inside it with each file of the media library or the theme
+	 * addressed in full, however it was written: without a scheme, from the root, or under
+	 * the other of http and https.
+	 *
+	 * @param array    $block    A parsed block.
+	 * @param array    $media    Collects the files: path from the host's root => as written.
+	 * @param string[] $problems Collects the files that are neither.
+	 * @return array The block.
+	 */
+	private static function with_media_absolute( $block, &$media, &$problems ) {
+		if ( empty( $block['blockName'] ) || 'core/pattern' === $block['blockName'] ) {
+			return $block;
+		}
+
+		$found = self::nothing_found( true );
+		$block = self::block_as_paths( $block, $found );
+		$media = array_merge( $media, $found['media'] );
+		foreach ( $found['file'] as $url ) {
+			$problems[] = self::file_problem( (string) $block['blockName'], $url );
+		}
+
+		foreach ( (array) $block['innerBlocks'] as $index => $inner ) {
+			$block['innerBlocks'][ $index ] = self::with_media_absolute( $inner, $media, $problems );
+		}
+
+		return $block;
+	}
+
+	/**
+	 * One block, not the blocks inside it, with each link to this site made a path.
+	 *
+	 * @param array $block A parsed block.
+	 * @param array $found Collects, as `address_as_path()` describes.
+	 * @return array The block.
+	 */
+	private static function block_as_paths( $block, &$found ) {
+		$block['attrs'] = self::attributes_as_paths( isset( $block['attrs'] ) && is_array( $block['attrs'] ) ? $block['attrs'] : array(), $found );
+
+		foreach ( $block['innerContent'] as $position => $chunk ) {
+			if ( is_string( $chunk ) ) {
+				$block['innerContent'][ $position ] = self::html_as_paths( $chunk, $found );
+			}
+		}
+		$block['innerHTML'] = implode( '', array_filter( $block['innerContent'], 'is_string' ) );
+
+		return $block;
+	}
+
+	/**
+	 * A block's attributes with each one that is a link to this site made a path. An
+	 * attribute that holds words is not read.
+	 *
+	 * @param mixed  $value An attribute value.
+	 * @param array  $found Collects, as `address_as_path()` describes.
+	 * @param string $key   The attribute the value is, or is a part of a list in.
 	 * @return mixed
 	 */
-	private static function attributes_as_paths( $value, &$found ) {
+	private static function attributes_as_paths( $value, &$found, $key = '' ) {
+		if ( in_array( $key, self::TEXT_ATTRIBUTES, true ) ) {
+			return $value;
+		}
+
 		if ( is_array( $value ) ) {
-			foreach ( $value as $key => $item ) {
-				$value[ $key ] = self::attributes_as_paths( $item, $found );
+			foreach ( $value as $inner => $item ) {
+				$value[ $inner ] = self::attributes_as_paths( $item, $found, is_string( $inner ) ? $inner : $key );
 			}
 
 			return $value;
@@ -2206,7 +2683,7 @@ class Pattern_Builder_Save_To_Theme {
 	 * Text is never read: only the attributes that hold an address are.
 	 *
 	 * @param string $html  HTML.
-	 * @param array  $found Collects the files of this site the HTML points at.
+	 * @param array  $found Collects, as `address_as_path()` describes.
 	 * @return string
 	 */
 	private static function html_as_paths( $html, &$found ) {
@@ -2234,10 +2711,20 @@ class Pattern_Builder_Save_To_Theme {
 			// A list of addresses, or a style that names one, is read for files only.
 			foreach ( array( 'srcset', 'style' ) as $name ) {
 				$value = $processor->get_attribute( $name );
-				if ( is_string( $value ) && preg_match_all( '#(?:https?:)?//[^\s,"\')]+|/[^\s,"\')]+#', $value, $addresses ) ) {
-					foreach ( $addresses[0] as $address ) {
-						self::address_as_path( $address, $found );
+				if ( ! is_string( $value ) || ! preg_match_all( '#(?:https?:)?//[^\s,"\')]+|(?<![\w.:/-])/[^\s,"\')]+#', $value, $addresses ) ) {
+					continue;
+				}
+
+				$full = $value;
+				foreach ( $addresses[0] as $address ) {
+					$as = self::address_as_path( $address, $found );
+					if ( $found['absolute'] && $as !== $address ) {
+						$full = str_replace( $address, $as, $full );
 					}
+				}
+				if ( $full !== $value ) {
+					$processor->set_attribute( $name, $full );
+					$changed = true;
 				}
 			}
 		}
@@ -2246,21 +2733,24 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
-	 * What an address on this site is written as: a path from the site's root for a link,
-	 * and itself, reported, for a file.
+	 * Where on this site an address leads, if it is an address on this site at all.
+	 *
+	 * The site is its host, under either of http and https: a link written under the other
+	 * one still leads here.
 	 *
 	 * @param string $address A string that may be an address.
-	 * @param array  $found   Collects files: `media` for the media library and the themes'
-	 *                        folders, `file` for anything else that is a file here.
-	 * @return string
+	 * @return array|null `kind`: "media" for a file of the media library or a theme's
+	 *                    folder, "file" for any other file of the site, "link" for the
+	 *                    rest. `path`, from the host's root. `full`, whether it named the
+	 *                    host. For media, `address`: the file under the scheme and host
+	 *                    WordPress serves it from.
 	 */
-	private static function address_as_path( $address, &$found ) {
+	private static function located( $address ) {
 		$trimmed = trim( $address );
 		if ( '' === $trimmed || preg_match( '/\s/', $trimmed ) ) {
-			return $address;
+			return null;
 		}
 
-		$path = null;
 		if ( preg_match( '#^(?:https?:)?//([^/?\#]+)(.*)$#i', $trimmed, $parts ) ) {
 			$hosts = array();
 			foreach ( array( home_url(), site_url(), content_url(), wp_get_upload_dir()['baseurl'] ) as $base ) {
@@ -2271,16 +2761,18 @@ class Pattern_Builder_Save_To_Theme {
 				}
 			}
 			if ( ! in_array( strtolower( $parts[1] ), $hosts, true ) ) {
-				return $address;
+				return null;
 			}
-			$path     = '' === $parts[2] ? '/' : $parts[2];
-			$absolute = true;
+			$path = '' === $parts[2] ? '/' : $parts[2];
+			$full = true;
 		} elseif ( '/' === $trimmed[0] && ( ! isset( $trimmed[1] ) || '/' !== $trimmed[1] ) ) {
-			$path     = $trimmed;
-			$absolute = false;
+			$path = $trimmed;
+			$full = false;
+		} else {
+			return null;
 		}
-		if ( null === $path ) {
-			return $address;
+		if ( '/' !== $path[0] ) {
+			$path = '/' . $path;
 		}
 
 		$under = static function ( $base ) use ( $path ) {
@@ -2289,26 +2781,88 @@ class Pattern_Builder_Save_To_Theme {
 			return '/' !== $prefix && 0 === strpos( $path, $prefix );
 		};
 
-		if ( $under( wp_get_upload_dir()['baseurl'] ) || $under( get_theme_root_uri() ) || $under( get_stylesheet_directory_uri() ) || $under( get_template_directory_uri() ) ) {
-			$found['media'][] = $trimmed;
+		foreach ( array( wp_get_upload_dir()['baseurl'], get_stylesheet_directory_uri(), get_template_directory_uri(), get_theme_root_uri() ) as $base ) {
+			if ( $under( $base ) ) {
+				$port = wp_parse_url( $base, PHP_URL_PORT );
+
+				return array(
+					'kind'    => 'media',
+					'path'    => $path,
+					'full'    => $full,
+					'address' => wp_parse_url( $base, PHP_URL_SCHEME ) . '://' . wp_parse_url( $base, PHP_URL_HOST ) . ( $port ? ':' . $port : '' ) . $path,
+				);
+			}
+		}
+
+		return array(
+			'kind' => $under( content_url() ) || $under( includes_url() ) || $under( admin_url() ) ? 'file' : 'link',
+			'path' => $path,
+			'full' => $full,
+		);
+	}
+
+	/**
+	 * What an address on this site is written as: a path from the site's root for a link,
+	 * and itself, reported, for a file.
+	 *
+	 * Only a link under the site's own address is the site's: where WordPress is in a
+	 * folder of its host, the rest of the host is somewhere else and is left as written.
+	 *
+	 * @param string $address A string that may be an address.
+	 * @param array  $found   Collects files: `media` for the media library and the themes'
+	 *                        folders, path from the host's root => the address as written,
+	 *                        and `file` for anything else that is a file here; and `notes`,
+	 *                        what a person should know of a link. With `absolute` set, a
+	 *                        media file is written in full and nothing else is changed.
+	 * @return string
+	 */
+	private static function address_as_path( $address, &$found ) {
+		$at = self::located( $address );
+		if ( null === $at ) {
+			return $address;
+		}
+
+		if ( 'media' === $at['kind'] ) {
+			$found['media'][ $at['path'] ] = trim( $address );
+
+			return $found['absolute'] ? $at['address'] : $address;
+		}
+		if ( 'file' === $at['kind'] ) {
+			$found['file'][] = trim( $address );
 
 			return $address;
 		}
-		if ( $under( content_url() ) || $under( includes_url() ) || $under( admin_url() ) ) {
-			$found['file'][] = $trimmed;
-
-			return $address;
-		}
-		if ( ! $absolute ) {
+		if ( $found['absolute'] || ! $at['full'] ) {
 			return $address;
 		}
 
 		// From the root of the site, wherever on its host the site is installed.
+		$path = $at['path'];
 		$home = untrailingslashit( (string) wp_parse_url( home_url(), PHP_URL_PATH ) );
-		if ( '' !== $home && 0 === strpos( $path, $home . '/' ) ) {
+		if ( '' !== $home ) {
+			if ( 0 !== strpos( $path, $home ) || ( strlen( $path ) > strlen( $home ) && ! in_array( $path[ strlen( $home ) ], array( '/', '?', '#' ), true ) ) ) {
+				return $address;
+			}
+
 			$path = substr( $path, strlen( $home ) );
-		} elseif ( '' !== $home && $path === $home ) {
-			$path = '/';
+			$path = '' === $path || '/' !== $path[0] ? '/' . $path : $path;
+
+			$found['notes'][] = sprintf(
+				/* translators: 1: a URL on this site, 2: a path, 3: the folder the site is in. */
+				__( 'The link %1$s was written as %2$s, without the folder this site is in (%3$s), so that it leads to the same page wherever the theme goes.', 'pattern-builder' ),
+				trim( $address ),
+				$path,
+				$home
+			);
+		}
+
+		if ( preg_match( self::NUMBERED_LINK, $path ) ) {
+			$found['notes'][] = sprintf(
+				/* translators: 1: a URL on this site, 2: a path. */
+				__( 'The link %1$s names a page by its number on this site. It was written as %2$s, and on another site that number is another page, or none: give the site a permalink structure and link to the page’s address.', 'pattern-builder' ),
+				trim( $address ),
+				$path
+			);
 		}
 
 		return $path;
