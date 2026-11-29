@@ -46,6 +46,14 @@ class Pattern_Builder_Fonts_To_Theme {
 	private static $made = array();
 
 	/**
+	 * The names the files of one plan have been given, each with the file it was given to:
+	 * a name given is taken, as a file there would be.
+	 *
+	 * @var string[]
+	 */
+	private static $claimed = array();
+
+	/**
 	 * Places a family the saved styles add: into the theme when the styles use it, and left
 	 * in the site's styles when they do not.
 	 *
@@ -111,31 +119,20 @@ class Pattern_Builder_Fonts_To_Theme {
 	 * list to write, which never lacks a family or a face the theme has, and whether the
 	 * list as sent is the site's to keep.
 	 *
-	 * @param array[]       $merged    The list the fold made of the file's and the one sent.
-	 * @param array[]       $sent      The list the editor sent.
-	 * @param array[]       $file      The list the file has.
-	 * @param string[]|null $inherited For a style variation with no list of its own, where
-	 *                                 the list is in theme.json; null otherwise.
-	 * @param array[]       $handed    The theme's list as the editor was handed it.
+	 * @param array[] $merged The list the fold made of the file's and the one sent.
+	 * @param array[] $sent   The list the editor sent.
+	 * @param array[] $file   The list the file has, or for a style variation with none of
+	 *                        its own the one it shows, which is theme.json's.
+	 * @param array[] $handed The theme's list as the editor was handed it.
 	 * @return array { write: array[] the list for the file, off: bool whether the list as
 	 * sent leaves out something the theme has and is kept in the site's styles, as_theme:
 	 * bool whether the list as sent is the theme's own, which is nothing to keep }
 	 */
-	public static function themes_list( $merged, $sent, $file, $inherited, $handed ) {
-		$write = self::never_removed( $merged, $file );
-		$off   = ! Pattern_Builder_Json_Text::same( $write, $merged );
-
-		if ( null !== $inherited ) {
-			// The variation shows theme.json's fonts: a list of its own would stand in place of them.
-			$theme = _wp_array_get( WP_Theme_JSON_Resolver::get_theme_data( array(), array( 'with_supports' => false ) )->get_raw_data(), array_merge( $inherited, array( 'theme' ) ), array() );
-			$theme = is_array( $theme ) ? $theme : array();
-			$whole = self::never_removed( $merged, $theme );
-			$off   = ! Pattern_Builder_Json_Text::same( self::never_removed( $sent, $theme ), $sent );
-			$write = Pattern_Builder_Json_Text::same( $whole, $theme ) ? $file : $whole;
-		}
+	public static function themes_list( $merged, $sent, $file, $handed ) {
+		$off = ! Pattern_Builder_Json_Text::same( self::never_removed( $sent, $file ), $sent );
 
 		return array(
-			'write'    => $write,
+			'write'    => self::never_removed( $merged, $file ),
 			'off'      => $off,
 			'as_theme' => ! $off && Pattern_Builder_Json_Text::same( $sent, $handed ),
 		);
@@ -213,7 +210,8 @@ class Pattern_Builder_Fonts_To_Theme {
 			}
 		}
 
-		self::$made = array();
+		self::$made    = array();
+		self::$claimed = array();
 	}
 
 	/**
@@ -222,7 +220,17 @@ class Pattern_Builder_Fonts_To_Theme {
 	 * @return void
 	 */
 	public static function done() {
-		self::$made = array();
+		self::$made    = array();
+		self::$claimed = array();
+	}
+
+	/**
+	 * Begins a plan, of a save or of a look at one: no file has a name yet.
+	 *
+	 * @return void
+	 */
+	public static function begin() {
+		self::$claimed = array();
 	}
 
 	/**
@@ -257,7 +265,6 @@ class Pattern_Builder_Fonts_To_Theme {
 		$moved   = array();
 		$stays   = array();
 		$created = array();
-		$claimed = array();
 		$notes   = array();
 
 		$directory = get_stylesheet_directory() . Pattern_Builder_Assets::THEME_FONT_DIR;
@@ -290,7 +297,7 @@ class Pattern_Builder_Fonts_To_Theme {
 
 			$written = array();
 			foreach ( $sources[ $index ] as $source ) {
-				$copied = self::copy_into_theme( $source[1], $slug, $face, $directory, $dry, $claimed );
+				$copied = self::copy_into_theme( $source[1], $slug, $face, $directory, $dry );
 				if ( is_wp_error( $copied ) ) {
 					foreach ( $created as $relative ) {
 						Pattern_Builder_Security::safe_file_delete( get_stylesheet_directory() . '/' . $relative, array( get_stylesheet_directory() ) );
@@ -490,12 +497,10 @@ class Pattern_Builder_Fonts_To_Theme {
 	 * @param array  $face      The face the file is of.
 	 * @param string $directory The theme's fonts folder, with its trailing slash.
 	 * @param bool   $dry       Whether the file is only to be named, and not written.
-	 * @param array  $claimed   The names this run has given, each with the file it was given
-	 *                          to; the name this call gives joins them.
 	 * @return array|WP_Error { name: the file's name in the folder, created: whether this
 	 * call wrote it }
 	 */
-	private static function copy_into_theme( $file, $slug, $face, $directory, $dry = false, &$claimed = array() ) {
+	private static function copy_into_theme( $file, $slug, $face, $directory, $dry = false ) {
 		$part = static function ( $value, $otherwise ) {
 			$value = trim( (string) preg_replace( '/[^0-9a-z]+/i', '-', is_scalar( $value ) ? strtolower( (string) $value ) : '' ), '-' );
 
@@ -524,8 +529,8 @@ class Pattern_Builder_Fonts_To_Theme {
 		$name      = $wanted;
 		$number    = 1;
 		while ( true ) {
-			// A name a face of this run was given is taken as a file there would be.
-			$there = isset( $claimed[ $name ] ) ? $claimed[ $name ] : ( file_exists( $directory . $name ) ? $directory . $name : '' );
+			// A save writes each file as it names it; a look at one has only the names it gave.
+			$there = file_exists( $directory . $name ) ? $directory . $name : ( $dry && isset( self::$claimed[ $name ] ) ? self::$claimed[ $name ] : '' );
 			if ( '' !== $there ) {
 				if ( $same( $there ) ) {
 					return array(
@@ -541,7 +546,7 @@ class Pattern_Builder_Fonts_To_Theme {
 			$name = $base . '-' . $number . '.' . $extension;
 		}
 
-		$claimed[ $name ] = $file;
+		self::$claimed[ $name ] = $file;
 		if ( $dry ) {
 			return array(
 				'name'    => $name,

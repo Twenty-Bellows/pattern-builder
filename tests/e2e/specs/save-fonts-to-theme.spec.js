@@ -477,6 +477,93 @@ test.describe( 'A font from the Font Library', () => {
 		expect( await site.debugLog() ).toBe( '' );
 	} );
 
+	test( 'added while a style variation with no fonts of its own is the site’s styles joins the fonts the variation shows', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		// The theme has two fonts and gives a third, not yet installed, to its headings.
+		const theme = JSON.parse( await site.themeFile( 'theme.json' ) );
+		theme.settings.typography.fontFamilies = [
+			{ name: 'Alpha', slug: 'alpha', fontFamily: 'Alpha, sans-serif' },
+			{ name: 'Beta', slug: 'beta', fontFamily: 'Beta, serif' },
+		];
+		theme.styles = {
+			typography: { fontFamily: 'var(--wp--preset--font-family--alpha)' },
+			elements: { h1: { typography: USES_IT.typography } },
+		};
+		const themeText = JSON.stringify( theme, null, '\t' ) + '\n';
+		await site.writeThemeFile( 'theme.json', themeText );
+		const night = {
+			version: 3,
+			title: 'Night',
+			settings: {
+				color: {
+					palette: [
+						{ slug: 'base', color: '#000000', name: 'Base' },
+					],
+				},
+			},
+			styles: {
+				color: { background: 'var(--wp--preset--color--base)' },
+				typography: { lineHeight: '1.7' },
+			},
+		};
+		await site.writeThemeFile(
+			'styles/night.json',
+			JSON.stringify( night, null, '\t' ) + '\n'
+		);
+
+		// Night is the site's styles, from before the switch came on.
+		await admin.visitSiteEditor();
+		const id = await page.evaluate( () =>
+			window.wp.data
+				.resolveSelect( 'core' )
+				.__experimentalGetCurrentGlobalStylesId()
+		);
+		await site.setSaveToTheme( false );
+		await requestUtils.rest( {
+			method: 'PUT',
+			path: `/wp/v2/global-styles/${ id }`,
+			data: {
+				settings: {
+					color: { palette: { theme: night.settings.color.palette } },
+				},
+				styles: night.styles,
+			},
+		} );
+		await site.setSaveToTheme( true );
+
+		const library = await openFontLibrary( { admin, page, site } );
+		await library.getByRole( 'tab', { name: 'Upload' } ).click();
+		await library
+			.locator( 'input[type="file"]' )
+			.setInputFiles( path.join( FONTS, 'pb-test-regular.woff2' ) );
+		await expect(
+			library.getByText( 'Fonts were installed successfully.' )
+		).toBeVisible();
+		await expect.poll( () => site.themeFiles() ).toContain( THEME_FONT );
+
+		// The variation's new list starts from theme.json's, which it stands in place of.
+		const written = JSON.parse(
+			await site.themeFile( 'styles/night.json' )
+		).settings.typography.fontFamilies;
+		expect( written.map( ( family ) => family.slug ) ).toEqual( [
+			'alpha',
+			'beta',
+			'pb-test',
+		] );
+		expect( await site.themeFile( 'theme.json' ) ).toBe( themeText );
+
+		const front = await ( await page.request.get( '/' ) ).text();
+		expect( front ).toContain( '--wp--preset--font-family--alpha:' );
+		expect( front ).toContain( '--wp--preset--font-family--pb-test:' );
+		expect( front ).toContain( themeUrl( THEME_FONT ) );
+
+		expect( await site.debugLog() ).toBe( '' );
+	} );
+
 	test( 'that the styles use moves with WordPress’s own Save, one that they do not stays, and the front end loads the theme’s file', async ( {
 		admin,
 		editor,
@@ -639,6 +726,96 @@ test.describe( 'A font from the Font Library', () => {
 		);
 		await expect( listed.nth( 1 ) ).toContainText(
 			/0( of |\/)2 (variants )?active/
+		);
+
+		expect( await site.debugLog() ).toBe( '' );
+	} );
+} );
+
+test.describe( 'A color added while a style variation is the site’s styles', () => {
+	test( 'joins the palette the variation shows, where the variation has none of its own', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		// The theme's own styles use its palette; the variation says nothing of colors' presets.
+		const theme = JSON.parse( await site.themeFile( 'theme.json' ) );
+		theme.settings.color = {
+			palette: [
+				{ slug: 'base', color: '#ffffff', name: 'Base' },
+				{ slug: 'contrast', color: '#111111', name: 'Contrast' },
+			],
+		};
+		theme.styles = {
+			color: { text: 'var(--wp--preset--color--contrast)' },
+		};
+		const themeText = JSON.stringify( theme, null, '\t' ) + '\n';
+		await site.writeThemeFile( 'theme.json', themeText );
+		const plain = {
+			version: 3,
+			title: 'Plain',
+			styles: {
+				color: { background: '#fafafa' },
+				typography: { lineHeight: '1.5' },
+			},
+		};
+		await site.writeThemeFile(
+			'styles/plain.json',
+			JSON.stringify( plain, null, '\t' ) + '\n'
+		);
+
+		// Plain is the site's styles, from before the switch came on.
+		await admin.visitSiteEditor();
+		const stylesId = await page.evaluate( () =>
+			window.wp.data
+				.resolveSelect( 'core' )
+				.__experimentalGetCurrentGlobalStylesId()
+		);
+		await site.setSaveToTheme( false );
+		await requestUtils.rest( {
+			method: 'PUT',
+			path: `/wp/v2/global-styles/${ stylesId }`,
+			data: { settings: {}, styles: plain.styles },
+		} );
+		await site.setSaveToTheme( true );
+
+		// A color of the person's own, added as the Styles panel adds one, and saved.
+		const id = await openSiteEditor( { admin, page } );
+		expect( id ).toBe( stylesId );
+		await editStyles( page, id, {
+			settings: {
+				color: {
+					palette: {
+						custom: [
+							{ slug: 'mine', color: '#abcdef', name: 'Mine' },
+						],
+					},
+				},
+			},
+		} );
+		await saveInSiteEditor( page );
+		await expect(
+			page.getByTestId( 'snackbar' ).filter( {
+				hasText: 'Saved to theme · styles/plain.json',
+			} )
+		).toBeVisible();
+
+		// The variation's new palette holds theme.json's colors and then the new one.
+		const written = JSON.parse(
+			await site.themeFile( 'styles/plain.json' )
+		).settings.color.palette;
+		expect( written ).toEqual( [
+			...theme.settings.color.palette,
+			{ slug: 'mine', color: '#abcdef', name: 'Mine' },
+		] );
+		expect( await site.themeFile( 'theme.json' ) ).toBe( themeText );
+
+		// So the text is still the color theme.json's styles give it.
+		await page.goto( '/' );
+		await expect( page.locator( 'body' ) ).toHaveCSS(
+			'color',
+			'rgb(17, 17, 17)'
 		);
 
 		expect( await site.debugLog() ).toBe( '' );

@@ -2561,6 +2561,16 @@ show it as chosen. A parent theme's variation saved from a child theme is
 written into the child under the same file name, which WordPress reads in place
 of the parent's.
 
+**A variation's list of presets stands in place of `theme.json`'s**, so a
+variation that has no palette, no font sizes or no fonts of its own shows the
+theme's, and a list written into its file must hold them. Where the variation
+has no list at a path, the list a save changes is `theme.json`'s (the parent's
+and the child's together), which is also what the editor was handed: a color
+the person adds is written after the theme's colors, one they change is written
+with the rest as `theme.json` has them, and a list that came back unchanged is
+not written at all. An empty list in that place says nothing: core hands a
+variation one where it has none.
+
 **What is removed** is what the save shows removed: there before, absent from
 the request. A preset the list no longer has goes from the file's list, and a
 value a variation set and the styles no longer hold goes from the variation's
@@ -2816,13 +2826,14 @@ delete the files from `assets/fonts/`.
 
 The same holds when a style variation is the site's styles. A variation with a
 list of fonts of its own keeps that list as its file has it. A variation with
-none shows the fonts of `theme.json`, and a list written into its file would
-stand in place of them for everyone who uses the variation: so the list as
-sent is compared with `theme.json`'s, and when it only leaves families or faces
-out, the variation's file gets no list at all. What a variation save keeps on
-the site is laid over the variation as the file now reads, and each list among
-it, a list of presets under its origin or any other, is put there whole: laid
-item by item, a shorter list would take its missing items from the file's.
+none shows the fonts of `theme.json`, and the list a save works on is that one,
+as it is for every list of presets ([above](#styles)): a list that only leaves
+families or faces out puts nothing into the variation's file, and a font moved
+into the theme is written after `theme.json`'s fonts, so the variation's new
+list still has them. What a variation save keeps on the site is laid over the
+variation as the file now reads, and each list among it, a list of presets
+under its origin or any other, is put there whole: laid item by item, a shorter
+list would take its missing items from the file's.
 
 When the list that comes back is the theme's own again, with nothing left out
 and as the editor was handed it, nothing of it is kept on the site, so a font
@@ -2832,7 +2843,7 @@ the theme gains later is the site's too.
 customizations that aren't in the theme is decided by planning a save without
 making it (`unsaved()`), and a font is planned the same way: nothing is copied
 and no folder is made. Each file is given the name the save would give it,
-counting the names given earlier in the same family as taken, and a font file
+counting the names given earlier in the same plan as taken, and a font file
 is read only when a file of its size already stands under the name it would
 take. So the notice shows for a font from the library that a style uses, and
 not for one that nothing uses.

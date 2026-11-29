@@ -836,6 +836,10 @@ class Pattern_Builder_Styles_To_Theme {
 			}
 		}
 
+		// Fonts (piece 13): no font file of this plan has a name yet, and theme.json's lists are read when asked for.
+		Pattern_Builder_Fonts_To_Theme::begin();
+		$inherited = null;
+
 		foreach ( $user_presets as $key => $preset ) {
 			$path    = $preset['path'];
 			$origins = $preset['value'];
@@ -847,6 +851,25 @@ class Pattern_Builder_Styles_To_Theme {
 			$own   = _wp_array_get( $file, $path, null );
 			$start = is_array( $own ) && array_is_list( $own ) ? $own : $read;
 			$seen  = isset( $handed[ $key ]['value']['theme'] ) && is_array( $handed[ $key ]['value']['theme'] ) ? $handed[ $key ]['value']['theme'] : array();
+
+			// Fonts (piece 13), from here: a variation with no list of its own shows theme.json's, which
+			// is what the editor was handed and what a list written into the variation stands in place of.
+			if ( $variation && ! ( is_array( $own ) && array_is_list( $own ) ) ) {
+				if ( null === $inherited ) {
+					$inherited = self::settings_and_styles( WP_Theme_JSON_Resolver::get_theme_data( array(), array( 'with_supports' => false ) )->get_raw_data() );
+					$inherited = self::take_presets( $inherited );
+				}
+				if ( isset( $inherited[ $key ]['value']['theme'] ) && is_array( $inherited[ $key ]['value']['theme'] ) ) {
+					$start = $inherited[ $key ]['value']['theme'];
+					$seen  = $start;
+
+					// Core hands a variation an empty list where it has none, which is not a list emptied by someone.
+					if ( isset( $origins['theme'] ) && array() === $origins['theme'] && 'fontFamilies' !== end( $path ) ) {
+						unset( $origins['theme'] );
+					}
+				}
+			}
+			// Fonts (piece 13), to here.
 
 			// The list as it stood before this save is what this save's list is a change to.
 			$stood_list = isset( $stood_sets[ $key ]['value']['theme'] ) && is_array( $stood_sets[ $key ]['value']['theme'] ) ? $stood_sets[ $key ]['value']['theme'] : null;
@@ -898,7 +921,6 @@ class Pattern_Builder_Styles_To_Theme {
 					$presets,
 					$origins['theme'],
 					$start,
-					$variation && ! ( is_array( $own ) && array_is_list( $own ) ) ? $path : null,
 					isset( $handed[ $key ]['value']['theme'] ) && is_array( $handed[ $key ]['value']['theme'] ) ? $handed[ $key ]['value']['theme'] : array()
 				);
 				$presets  = $fonts['write'];
