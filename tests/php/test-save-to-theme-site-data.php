@@ -1242,7 +1242,7 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 		$made = $this->menu( '<!-- wp:navigation-link {"label":"About","url":"https://example.org/about/"} /-->', gmdate( 'Y-m-d H:i:s' ), 'Classic' );
 		$with = array(
 			Pattern_Builder_Save_To_Theme::READ_AT       => $read,
-			Pattern_Builder_Save_To_Theme::FALLBACK_MENU => $made,
+			Pattern_Builder_Save_To_Theme::FALLBACK_MENU => array( $made ),
 		);
 
 		$this->save( '<!-- wp:navigation {"ref":' . $made . '} /-->', $with );

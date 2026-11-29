@@ -1242,3 +1242,533 @@ test.describe( 'A menu built from a Navigation block', () => {
 		);
 	} );
 } );
+
+/**
+ * The markup of every template and part of the theme, by path.
+ *
+ * @param {Object} site The site.
+ * @return {Promise<Object<string, string>>} Path => content.
+ */
+async function templateFiles( site ) {
+	const files = {};
+	for ( const file of await site.themeFiles() ) {
+		if ( /^(parts|templates)\//.test( file ) ) {
+			files[ file ] = await site.themeFile( file );
+		}
+	}
+
+	return files;
+}
+
+test.describe( 'A menu changed where the blocks on screen are no template’s', () => {
+	test( 'in a page in the post editor, saves the menu and writes nothing to the theme', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const menu = await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/navigation',
+			data: {
+				title: 'Main',
+				status: 'publish',
+				content:
+					'<!-- wp:navigation-link {"label":"Home","url":"/","kind":"custom"} /-->',
+			},
+		} );
+		const post = await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/pages',
+			data: {
+				title: 'Contact',
+				status: 'publish',
+				content: `<!-- wp:paragraph -->\n<p>The page’s own words.</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:navigation {"ref":${ menu.id }} /-->`,
+			},
+		} );
+		const before = await templateFiles( site );
+		const templateSaves = [];
+		page.on( 'request', ( request ) => {
+			if (
+				request.method() !== 'GET' &&
+				/wp\/v2\/(templates|template-parts)/.test(
+					decodeURIComponent( request.url() )
+				)
+			) {
+				templateSaves.push( decodeURIComponent( request.url() ) );
+			}
+		} );
+
+		await admin.editPost( post.id );
+		// The page by itself, which is how the post editor opens one.
+		await page.evaluate( () =>
+			window.wp.data
+				.dispatch( 'core/editor' )
+				.setRenderingMode( 'post-only' )
+		);
+		await page.waitForFunction( ( id ) => {
+			const { getBlocksByName, getBlockAttributes, getBlocks } =
+				window.wp.data.select( 'core/block-editor' );
+			const [ navigation ] = getBlocksByName( 'core/navigation' );
+
+			return (
+				navigation &&
+				Number( getBlockAttributes( navigation ).ref ) === id &&
+				getBlocks( navigation ).length > 0
+			);
+		}, menu.id );
+		await addMenuLink( page, 'Shop' );
+
+		await page
+			.getByRole( 'region', { name: 'Editor top bar' } )
+			.getByRole( 'button', { name: 'Save', exact: true } )
+			.click();
+		const panelSave = page
+			.getByRole( 'region', { name: /(Editor publish|Save panel)/ } )
+			.getByRole( 'button', { name: 'Save', exact: true } );
+		await expect(
+			panelSave.or( page.getByTestId( 'snackbar' ) ).first()
+		).toBeVisible();
+		if ( await panelSave.isVisible() ) {
+			await panelSave.click();
+		}
+
+		// The menu is saved, and the editor has had time to send whatever it was going to.
+		await expect
+			.poll(
+				async () =>
+					(
+						await requestUtils.rest( {
+							path: `/wp/v2/navigation/${ menu.id }`,
+							params: { context: 'edit' },
+						} )
+					).content.raw
+			)
+			.toContain( '"label":"Shop"' );
+		await page.waitForFunction(
+			() =>
+				window.wp.data
+					.select( 'core' )
+					.__experimentalGetEntitiesBeingSaved().length === 0
+		);
+		// Nothing is meant to happen next, and that takes waiting for.
+		await page.waitForTimeout( 1500 );
+
+		expect( templateSaves ).toEqual( [] );
+		expect( await templateFiles( site ) ).toEqual( before );
+		expect( await site.posts( 'wp_template' ) ).toEqual( [] );
+	} );
+} );
+
+test.describe( 'A template part someone else saved while it was open here', () => {
+	const theirs =
+		'<!-- wp:navigation /-->\n\n<!-- wp:paragraph -->\n<p>Someone else’s newer work</p>\n<!-- /wp:paragraph -->';
+
+	test( 'is not written over by the save that follows a menu, and that is said', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/navigation',
+			data: {
+				title: 'Main',
+				status: 'publish',
+				content:
+					'<!-- wp:navigation-link {"label":"Home","url":"/","kind":"custom"} /-->',
+			},
+		} );
+		await site.writeThemeFile(
+			HEADER_FILE,
+			'<!-- wp:navigation /-->\n\n<!-- wp:paragraph -->\n<p>As the file was when this editor opened it</p>\n<!-- /wp:paragraph -->\n'
+		);
+
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await page.waitForFunction( () => {
+			const { getBlocksByName, getBlockAttributes, getBlocks } =
+				window.wp.data.select( 'core/block-editor' );
+			const [ navigation ] = getBlocksByName( 'core/navigation' );
+
+			return (
+				navigation &&
+				getBlockAttributes( navigation ).ref &&
+				getBlocks( navigation ).length > 0
+			);
+		} );
+
+		// Someone else saves the part.
+		await requestUtils.rest( {
+			method: 'PUT',
+			path: `/wp/v2/template-parts/${ HEADER }`,
+			data: { content: theirs },
+		} );
+
+		// Here, only the menu is changed, and saved.
+		await addMenuLink( page, 'Shop' );
+		await saveInSiteEditor( page );
+
+		await expect(
+			notice( page, /parts\/header\.html was not updated with it/ )
+		).toBeVisible();
+		expect( await site.themeFile( HEADER_FILE ) ).toBe( theirs + '\n' );
+	} );
+
+	test( 'refuses this editor’s own Save until the person chooses to save anyway', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await site.writeThemeFile(
+			HEADER_FILE,
+			'<!-- wp:paragraph -->\n<p>As the file was</p>\n<!-- /wp:paragraph -->\n'
+		);
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		const paragraph = editor.canvas
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.first();
+
+		// Two saves one after the other, with nobody else about, are two saves.
+		for ( const words of [ 'Saved once', 'Saved twice' ] ) {
+			await paragraph.fill( words );
+			await saveInSiteEditor( page );
+			await expect
+				.poll( () => site.themeFile( HEADER_FILE ) )
+				.toContain( words );
+			await expect(
+				notice( page, /changed after this editor read it/ )
+			).toHaveCount( 0 );
+		}
+
+		await requestUtils.rest( {
+			method: 'PUT',
+			path: `/wp/v2/template-parts/${ HEADER }`,
+			data: { content: theirs },
+		} );
+		await paragraph.fill( 'Saved a third time' );
+		await saveInSiteEditor( page );
+
+		await expect(
+			notice(
+				page,
+				/Nothing was saved, because parts\/header\.html changed after this editor read it/
+			)
+		).toBeVisible();
+		expect( await site.themeFile( HEADER_FILE ) ).toBe( theirs + '\n' );
+
+		await noticeButton( page, 'Save anyway' ).click();
+
+		await expect
+			.poll( () => site.themeFile( HEADER_FILE ) )
+			.toBe(
+				'<!-- wp:paragraph -->\n<p>Saved a third time</p>\n<!-- /wp:paragraph -->\n'
+			);
+	} );
+} );
+
+test.describe( 'A pattern that is one block bound to a source', () => {
+	test( 'keeps its reference, whatever the pattern is titled', async ( {
+		admin,
+		page,
+		site,
+	} ) => {
+		await site.writeThemeFile(
+			'patterns/event-date.php',
+			'<?php\n/**\n * Title: Event date\n * Slug: simple-theme/event-date\n * Description: The event’s date.\n * Inserter: no\n */\n?>\n<!-- wp:paragraph {"metadata":{"bindings":{"content":{"source":"core/post-meta","args":{"key":"event_date"}}}}} -->\n<p></p>\n<!-- /wp:paragraph -->\n'
+		);
+		const reference =
+			'<!-- wp:pattern {"slug":"simple-theme/event-date"} /-->';
+		await site.writeThemeFile( 'parts/bound.html', reference + '\n' );
+
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template_part',
+			'simple-theme//bound'
+		);
+		await page.waitForFunction(
+			() =>
+				window.wp.data
+					.select( 'core/block-editor' )
+					.getBlocksByName( 'core/paragraph' ).length > 0
+		);
+		await page.evaluate( () => {
+			const { dispatch, select } = window.wp.data;
+			dispatch( 'core/block-editor' ).insertBlock(
+				window.wp.blocks.createBlock( 'core/site-tagline' ),
+				select( 'core/block-editor' ).getBlockCount(),
+				'',
+				false
+			);
+		} );
+		await saveInSiteEditor( page );
+
+		await expect(
+			snackbar( page, 'Saved to theme · parts/bound.html' )
+		).toBeVisible();
+		expect( await site.themeFile( 'parts/bound.html' ) ).toBe(
+			reference + '\n\n<!-- wp:site-tagline /-->\n'
+		);
+	} );
+} );
+
+test.describe( 'A site with a classic menu and no block menu', () => {
+	test( 'keeps the reference to a pattern whose Navigation block WordPress made a menu for', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const classic = await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/menus',
+			data: { name: 'Classic' },
+		} );
+		await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/menu-items',
+			data: {
+				title: 'About',
+				url: 'https://example.org/about/',
+				menus: classic.id,
+				status: 'publish',
+			},
+		} );
+		await site.writeThemeFile(
+			'patterns/classic-header.php',
+			'<?php\n/**\n * Title: Classic Header\n * Slug: simple-theme/classic-header\n * Inserter: no\n */\n?>\n<!-- wp:group {"layout":{"type":"flex","justifyContent":"space-between"}} -->\n<div class="wp-block-group"><!-- wp:site-title /-->\n\n<!-- wp:navigation /--></div>\n<!-- /wp:group -->\n'
+		);
+		const reference =
+			'<!-- wp:pattern {"slug":"simple-theme/classic-header"} /-->';
+		await site.writeThemeFile( 'parts/classic.html', reference + '\n' );
+
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template_part',
+			'simple-theme//classic'
+		);
+		// WordPress has made a block menu of the classic one, and the block shows it.
+		await page.waitForFunction( () => {
+			const { getBlocksByName, getBlockAttributes } =
+				window.wp.data.select( 'core/block-editor' );
+			const [ navigation ] = getBlocksByName( 'core/navigation' );
+
+			return navigation && getBlockAttributes( navigation ).ref;
+		} );
+		expect( await site.posts( 'wp_navigation' ) ).toHaveLength( 1 );
+		await page.evaluate( () => {
+			const { dispatch, select } = window.wp.data;
+			dispatch( 'core/block-editor' ).insertBlock(
+				window.wp.blocks.createBlock( 'core/site-tagline' ),
+				select( 'core/block-editor' ).getBlockCount(),
+				'',
+				false
+			);
+		} );
+		await saveInSiteEditor( page );
+
+		await expect(
+			snackbar( page, 'Saved to theme · parts/classic.html' )
+		).toBeVisible();
+		expect( await site.themeFile( 'parts/classic.html' ) ).toBe(
+			reference + '\n\n<!-- wp:site-tagline /-->\n'
+		);
+	} );
+} );
+
+/**
+ * Edits a person makes inside the copy of a pattern, each by what it does in the editor
+ * and by what the file has to show for it.
+ */
+const EDITS = {
+	'the heading’s words, typed': {
+		async edit( page, canvas ) {
+			await canvas
+				.getByRole( 'document', { name: /Block: Heading/ } )
+				.click();
+			await page.keyboard.press( 'ControlOrMeta+a' );
+			await page.keyboard.type( 'Changed heading' );
+		},
+		kept: ( file ) =>
+			file.includes( 'Changed heading' ) &&
+			! file.includes( 'Original heading' ),
+	},
+	'a text colour': {
+		block: [ 'core/paragraph', 'First paragraph' ],
+		attributes: { style: { color: { text: '#ff0000' } } },
+		kept: ( file ) => /#ff0000/i.test( file ),
+	},
+	'a button’s link': {
+		block: [ 'core/button' ],
+		attributes: { url: 'https://example.com/changed' },
+		kept: ( file ) => file.includes( 'example.com/changed' ),
+	},
+	'one block deleted': {
+		async edit( page ) {
+			await page.evaluate( () => {
+				const { select, dispatch } = window.wp.data;
+				const store = select( 'core/block-editor' );
+				dispatch( 'core/block-editor' ).removeBlock(
+					store
+						.getClientIdsWithDescendants()
+						.find( ( id ) =>
+							String(
+								store.getBlockAttributes( id ).content ?? ''
+							).includes( 'Last paragraph' )
+						)
+				);
+			} );
+		},
+		kept: ( file ) =>
+			! file.includes( 'Last paragraph' ) &&
+			file.includes( 'Second paragraph' ),
+	},
+	'a space typed before a paragraph’s words': {
+		async edit( page, canvas ) {
+			await canvas.getByText( 'First paragraph text.' ).click();
+			await page.keyboard.press( 'Home' );
+			await page.keyboard.type( ' ' );
+		},
+		kept: ( file ) => /<p>(\s|&nbsp;)+First paragraph/.test( file ),
+	},
+	'a space typed after a paragraph’s words': {
+		async edit( page, canvas ) {
+			await canvas.getByText( 'First paragraph text.' ).click();
+			await page.keyboard.press( 'End' );
+			await page.keyboard.type( ' ' );
+		},
+		kept: ( file ) =>
+			/First paragraph text\.(\s|&nbsp;)+<\/p>/.test( file ),
+	},
+	'an anchor on the Spacer': {
+		block: [ 'core/spacer' ],
+		attributes: { anchor: 'jump-here' },
+		kept: ( file ) => file.includes( 'id="jump-here"' ),
+	},
+	'a class on the Spacer': {
+		block: [ 'core/spacer' ],
+		attributes: { className: 'is-mine' },
+		kept: ( file ) => file.includes( 'is-mine' ),
+	},
+	'the Spacer’s height': {
+		block: [ 'core/spacer' ],
+		attributes: { height: '64px' },
+		kept: ( file ) => file.includes( '64px' ),
+	},
+	'the heading’s level': {
+		block: [ 'core/heading' ],
+		attributes: { level: 3 },
+		kept: ( file ) => file.includes( '<h3' ),
+	},
+	'an anchor on a paragraph': {
+		block: [ 'core/paragraph', 'Second paragraph' ],
+		attributes: { anchor: 'para-anchor' },
+		kept: ( file ) => file.includes( 'id="para-anchor"' ),
+	},
+	'the group given a name': {
+		block: [ 'core/group' ],
+		attributes: { metadata: { name: 'My group' } },
+		kept: ( file ) => file.includes( 'My group' ),
+	},
+	'the group’s own name taken off': {
+		block: [ 'core/group' ],
+		attributes: { metadata: {} },
+		named: true,
+		kept: ( file ) => ! file.includes( 'Hero' ),
+	},
+};
+
+test.describe( 'An edit made inside the copy of a pattern', () => {
+	test( 'is in the file, as blocks, every time', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		test.slow();
+		const pattern = ( slug, name ) =>
+			`<?php\n/**\n * Title: Edited Here\n * Slug: simple-theme/${ slug }\n * Inserter: no\n */\n?>\n<!-- wp:group {${ name }"layout":{"type":"constrained"}} -->\n<div class="wp-block-group"><!-- wp:heading -->\n<h2 class="wp-block-heading">Original heading</h2>\n<!-- /wp:heading -->\n\n<!-- wp:paragraph -->\n<p>First paragraph text.</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:paragraph -->\n<p>Second paragraph.</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:buttons -->\n<div class="wp-block-buttons"><!-- wp:button -->\n<div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="https://example.com/original">Go</a></div>\n<!-- /wp:button --></div>\n<!-- /wp:buttons -->\n\n<!-- wp:spacer {"height":"40px"} -->\n<div style="height:40px" aria-hidden="true" class="wp-block-spacer"></div>\n<!-- /wp:spacer -->\n\n<!-- wp:paragraph -->\n<p>Last paragraph.</p>\n<!-- /wp:paragraph --></div>\n<!-- /wp:group -->\n`;
+		await site.writeThemeFile(
+			'patterns/edited-here.php',
+			pattern( 'edited-here', '' )
+		);
+		await site.writeThemeFile(
+			'patterns/edited-named.php',
+			pattern( 'edited-named', '"metadata":{"name":"Hero"},' )
+		);
+
+		const lost = [];
+		let part = 0;
+		for ( const [ what, change ] of Object.entries( EDITS ) ) {
+			const name = `edited-${ ++part }`;
+			const slug = change.named ? 'edited-named' : 'edited-here';
+			await site.writeThemeFile(
+				`parts/${ name }.html`,
+				`<!-- wp:pattern {"slug":"simple-theme/${ slug }"} /-->\n`
+			);
+
+			await openInSiteEditor(
+				{ admin, page },
+				'wp_template_part',
+				`simple-theme//${ name }`
+			);
+			await page.waitForFunction(
+				() =>
+					window.wp.data
+						.select( 'core/block-editor' )
+						.getBlocksByName( 'core/spacer' ).length > 0
+			);
+
+			if ( change.edit ) {
+				await change.edit( page, editor.canvas );
+			} else {
+				await page.evaluate(
+					( [ [ blockName, text ], attributes ] ) => {
+						const { select, dispatch } = window.wp.data;
+						const store = select( 'core/block-editor' );
+						const id = store
+							.getBlocksByName( blockName )
+							.find(
+								( candidate ) =>
+									! text ||
+									String(
+										store.getBlockAttributes( candidate )
+											.content ?? ''
+									).includes( text )
+							);
+
+						dispatch( 'core/block-editor' ).updateBlockAttributes(
+							id,
+							attributes
+						);
+					},
+					[ change.block, change.attributes ]
+				);
+			}
+			await page.waitForFunction(
+				( id ) =>
+					window.wp.data
+						.select( 'core' )
+						.hasEditsForEntityRecord(
+							'postType',
+							'wp_template_part',
+							id
+						),
+				`simple-theme//${ name }`
+			);
+			await saveInSiteEditor( page );
+			await expect(
+				snackbar( page, `Saved to theme · parts/${ name }.html` )
+			).toBeVisible();
+
+			const file = await site.themeFile( `parts/${ name }.html` );
+			if ( file.includes( 'wp:pattern' ) || ! change.kept( file ) ) {
+				lost.push( what );
+			}
+		}
+
+		expect( lost ).toEqual( [] );
+	} );
+} );

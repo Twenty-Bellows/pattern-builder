@@ -212,6 +212,35 @@ export const READ_PARAM = 'pattern_builder_read';
 export const MENUS_PARAM = 'pattern_builder_menus';
 
 /**
+ * The request parameters that say which file the editor read, as the server marked it in
+ * `EDITOR_FIELD`, and that the person chose to save over a file that changed since.
+ */
+export const FILE_PARAM = 'pattern_builder_file';
+export const OVERWRITE_PARAM = 'pattern_builder_overwrite';
+
+/**
+ * The request parameter on a save nobody pressed Save for: the one sent after a menu.
+ */
+export const FOLLOWS_MENU_PARAM = 'pattern_builder_follows_menu';
+
+/**
+ * The request parameter that names the menu WordPress gave the editor for Navigation
+ * blocks that name none.
+ */
+export const FALLBACK_PARAM = 'pattern_builder_fallback';
+
+/**
+ * The code of the server's refusal to save over a file that changed under the editor.
+ */
+export const FILE_CHANGED = 'pattern_builder_theme_file_changed';
+
+/**
+ * Blocks whose inner blocks are another document's: a synced pattern's, or the page's
+ * inside its template.
+ */
+const OTHER_DOCUMENTS = [ 'core/block', 'core/post-content' ];
+
+/**
  * The field of a template's REST response that says which patterns its file references
  * and when it was read.
  */
@@ -321,16 +350,33 @@ export function isMenuSaveRequest( options ) {
 }
 
 /**
+ * Which menu a save request is of.
+ *
+ * @param {Object} options The options `apiFetch` was called with.
+ * @return {number} The menu's ID; 0 for a request that makes a new one, or is of
+ *                  something else.
+ */
+export function menuOfRequest( options ) {
+	const match = /\/wp\/v2\/navigation\/(\d+)/.exec(
+		String( options?.path ?? options?.url ?? '' )
+	);
+
+	return match ? Number( match[ 1 ] ) : Number( options?.data?.id ) || 0;
+}
+
+/**
  * The templates and template parts on screen whose blocks show a menu by its ID.
  *
- * A Navigation block belongs to the template part it is inside, and to the template on
- * screen when it is inside none. Only the active theme's are answered: another theme's
- * part is not this theme's to write.
+ * A Navigation block belongs to the template part it is inside, and to the document on
+ * screen when it is inside none and that document is a template or a part. A page's own
+ * blocks are no template's, whichever template shows the page, and neither are the blocks
+ * inside a synced pattern or inside the page's content. Only the active theme's are
+ * answered: another theme's part is not this theme's to write.
  *
  * @param {Object[]} blocks The editor's blocks.
  * @param {number}   menuId A `wp_navigation` post's ID.
- * @param {?Object}  root   The template the blocks are of: `postType` and `id`, or null
- *                          when they are of something else.
+ * @param {?Object}  root   The document the blocks are of: `postType` and `id`. Anything
+ *                          but a template or a part is the owner of nothing.
  * @param {string}   theme  The active theme's stylesheet.
  * @return {{postType: string, id: string, blocks: Object[]}[]} Each with its own blocks.
  */
@@ -359,7 +405,9 @@ export function templatesShowingMenu( blocks, menuId, root, theme ) {
 				found.set( `${ owner.postType }/${ owner.id }`, owner );
 			}
 
-			walk( block?.innerBlocks, inside );
+			if ( ! OTHER_DOCUMENTS.includes( block?.name ) ) {
+				walk( block?.innerBlocks, inside );
+			}
 		}
 	};
 

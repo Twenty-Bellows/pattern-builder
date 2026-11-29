@@ -113,8 +113,10 @@ class Pattern_Builder_Save_To_Theme {
 	const FOLLOWS_MENU = 'pattern_builder_follows_menu';
 
 	/**
-	 * The request parameter that names the menu WordPress gave the editor for Navigation
-	 * blocks that name none, which it makes on the spot for a site that has none.
+	 * The request parameter that lists the menus nobody built: the one WordPress gave the
+	 * editor for Navigation blocks that name none, and each one the editor made in its
+	 * session and has not saved since, which is how a block turns a classic menu into a
+	 * block menu the moment it is shown.
 	 */
 	const FALLBACK_MENU = 'pattern_builder_fallback';
 
@@ -177,11 +179,11 @@ class Pattern_Builder_Save_To_Theme {
 	private static $changed_menus = array();
 
 	/**
-	 * The menu the editor said WordPress gave it for blocks that name none, or 0.
+	 * The menus the editor said were made for it and are nobody's work, by ID.
 	 *
-	 * @var int
+	 * @var int[]
 	 */
-	private static $fallback_menu = 0;
+	private static $fallback_menus = array();
 
 	/**
 	 * The mark of the file as the editor read it, or null when it did not say.
@@ -295,10 +297,11 @@ class Pattern_Builder_Save_To_Theme {
 
 		$menus               = $request[ self::CHANGED_MENUS ];
 		self::$changed_menus = is_array( $menus ) ? array_slice( array_map( 'intval', array_filter( $menus, 'is_numeric' ) ), 0, self::MOST_WITNESSES ) : array();
-		self::$fallback_menu = is_numeric( $request[ self::FALLBACK_MENU ] ) ? (int) $request[ self::FALLBACK_MENU ] : 0;
-		self::$file_read     = is_string( $request[ self::FILE_READ ] ) ? $request[ self::FILE_READ ] : null;
-		self::$overwrite     = true === rest_sanitize_boolean( $request[ self::OVERWRITE ] );
-		self::$follows_menu  = true === rest_sanitize_boolean( $request[ self::FOLLOWS_MENU ] );
+		$made                 = $request[ self::FALLBACK_MENU ];
+		self::$fallback_menus = array_slice( array_map( 'intval', array_filter( is_array( $made ) ? $made : array( $made ), 'is_numeric' ) ), 0, self::MOST_WITNESSES );
+		self::$file_read      = is_string( $request[ self::FILE_READ ] ) ? $request[ self::FILE_READ ] : null;
+		self::$overwrite      = true === rest_sanitize_boolean( $request[ self::OVERWRITE ] );
+		self::$follows_menu   = true === rest_sanitize_boolean( $request[ self::FOLLOWS_MENU ] );
 
 		$sent = $request[ self::WITNESSES ];
 		if ( ! is_array( $sent ) ) {
@@ -341,10 +344,10 @@ class Pattern_Builder_Save_To_Theme {
 		self::$by_witness    = false;
 		self::$read_at       = 0;
 		self::$changed_menus = array();
-		self::$fallback_menu = 0;
-		self::$file_read     = null;
-		self::$overwrite     = false;
-		self::$follows_menu  = false;
+		self::$fallback_menus = array();
+		self::$file_read      = null;
+		self::$overwrite      = false;
+		self::$follows_menu   = false;
 	}
 
 	/**
@@ -1990,10 +1993,10 @@ class Pattern_Builder_Save_To_Theme {
 	 * has happened, so both are read as the size they come to.
 	 *
 	 * @param array       $attrs   The block's attributes.
-	 * @param string|null $default The height its block type declares.
+	 * @param string|null $unsaid  The height its block type declares for a Spacer that says none.
 	 * @return array
 	 */
-	private static function canonical_spacer( $attrs, $default = null ) {
+	private static function canonical_spacer( $attrs, $unsaid = null ) {
 		$layout = isset( $attrs['style']['layout'] ) && is_array( $attrs['style']['layout'] ) ? $attrs['style']['layout'] : array();
 		$size   = null;
 
@@ -2014,7 +2017,7 @@ class Pattern_Builder_Save_To_Theme {
 			}
 			// With no size said, a Spacer is as tall as its block type says.
 			if ( null === $size ) {
-				$size = $default;
+				$size = $unsaid;
 			}
 		}
 
@@ -2603,7 +2606,7 @@ class Pattern_Builder_Save_To_Theme {
 
 		// The menu WordPress made for the editor, of a classic menu or of the site's pages,
 		// is made after the template was read and is still nobody's work.
-		return (int) $id === self::$fallback_menu || ( false !== $modified && $modified <= self::$read_at );
+		return in_array( (int) $id, self::$fallback_menus, true ) || ( false !== $modified && $modified <= self::$read_at );
 	}
 
 	/**
