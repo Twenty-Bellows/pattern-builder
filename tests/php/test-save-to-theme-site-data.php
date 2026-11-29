@@ -703,6 +703,21 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	}
 
 	/**
+	 * A menu made in the second before the editor opened is as untouched as an old one.
+	 */
+	public function test_a_menu_made_in_the_second_the_editor_read_the_template_is_untouched() {
+		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:navigation /-->\n" );
+		$now  = time();
+		$menu = $this->menu( '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->', gmdate( 'Y-m-d H:i:s', $now ) );
+
+		$this->save( '<!-- wp:navigation {"ref":' . $menu . '} /-->', array( Pattern_Builder_Save_To_Theme::READ_AT => $now ) );
+		$this->assertSame( "<!-- wp:navigation /-->\n", $this->file( 'parts/header.html' ) );
+
+		$this->save( '<!-- wp:navigation {"ref":' . $menu . '} /-->', array( Pattern_Builder_Save_To_Theme::READ_AT => $now - 1 ) );
+		$this->assertStringContainsString( '"label":"Shop"', $this->file( 'parts/header.html' ) );
+	}
+
+	/**
 	 * One block carried its links in the file and one named no menu. Each is decided by
 	 * itself: the first is never written bare for the second's sake.
 	 */

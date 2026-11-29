@@ -2362,7 +2362,9 @@ class Pattern_Builder_Save_To_Theme {
 
 		$modified = strtotime( $post->post_modified_gmt . ' UTC' );
 
-		return self::$read_at > 0 && false !== $modified && $modified < self::$read_at;
+		// Times are whole seconds, and nobody changes a menu in the second the editor
+		// read the template in; a menu made just before it opened is in that second.
+		return self::$read_at > 0 && false !== $modified && $modified <= self::$read_at;
 	}
 
 	/**

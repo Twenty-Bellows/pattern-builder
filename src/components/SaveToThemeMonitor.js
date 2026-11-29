@@ -464,7 +464,16 @@ function followMenus() {
 		const root = TEMPLATE_POST_TYPES.includes( postType )
 			? { postType, id: editor.getCurrentPostId() }
 			: { postType: 'wp_template', id: editor?.getCurrentTemplateId?.() };
-		const blocks = select( 'core/block-editor' )?.getBlocks?.() ?? [];
+		// A template part's blocks are a list of the part's own, which the template's
+		// tree does not hold: each block is asked for the blocks inside it.
+		const inside = ( clientId ) =>
+			(
+				select( 'core/block-editor' )?.getBlocks?.( clientId ) ?? []
+			).map( ( block ) => ( {
+				...block,
+				innerBlocks: inside( block.clientId ),
+			} ) );
+		const blocks = inside();
 		const theme = core.getCurrentTheme?.()?.stylesheet ?? '';
 		let saved = false;
 

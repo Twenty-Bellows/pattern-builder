@@ -2270,7 +2270,7 @@ against the Navigation block in its own place in the file with every reference
 followed. A block stays bare when all of this holds: the block in its place in
 the file held no links; it comes back naming the menu that block would show
 anyway; and nobody has built or changed that menu since the editor read the
-template (`menu_is_untouched()`: the menu was last modified before the `read`
+template (`menu_is_untouched()`: the menu was not modified after the `read`
 time the editor sends back, or it is the list of pages WordPress makes for a
 site with no menu). So a theme that means "the site's menu" keeps meaning it,
 and a menu someone built for that block in this session goes into the theme.
