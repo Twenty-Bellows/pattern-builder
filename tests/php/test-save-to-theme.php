@@ -155,6 +155,9 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 	private function save_captured( $capture, $name ) {
 		$save = $capture['saves'][ $name ];
 		$base = 0 === strpos( $save['file'], 'parts/' ) ? 'template-parts' : 'templates';
+		if ( isset( $save['fileContent'] ) ) {
+			file_put_contents( $this->theme_dir . '/' . $save['file'], $save['fileContent'] );
+		}
 		$slug = basename( $save['file'], '.html' );
 
 		return $this->request( 'PUT', '/wp/v2/' . $base . '/' . get_stylesheet() . '//' . $slug, array( 'content' => $save['saved'] ) );
@@ -626,6 +629,55 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 
 		$this->assertStringEndsWith( "<!-- wp:template-part {\"slug\":\"footer\",\"tagName\":\"footer\"} /-->\n\n<!-- wp:pattern {\"slug\":\"simple-theme/theme-unsynced-pattern\"} /-->\n", $file );
 		$this->assertStringNotContainsString( 'patternName', $file );
+	}
+
+	/**
+	 * The editor rewrites a pattern as it loads it: on 7.2 a paragraph's `align` becomes a
+	 * text-align style. That is not a change anyone made, and the pattern holds the theme's
+	 * images, which only a reference can reach.
+	 *
+	 * @dataProvider versions
+	 */
+	public function test_a_pattern_the_editor_rewrote_on_load_is_still_the_pattern( $version ) {
+		$capture = $this->captured( $version );
+		$this->use_the_captured_theme( $capture );
+		$save  = $capture['saves']['headerImage'];
+		$added = "\n\n<!-- wp:paragraph -->\n<p>Added</p>\n<!-- /wp:paragraph -->\n";
+
+		if ( '7.2' === $version ) {
+			$this->assertStringContainsString( '/wp-content/themes/simple-theme/assets/images/', $save['saved'] );
+			$this->assertStringContainsString( '"textAlign":"center"', $save['saved'] );
+		}
+		$response = $this->save_captured( $capture, 'headerImage' );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( rtrim( $save['fileContent'] ) . $added, $this->file( 'parts/header.html' ) );
+	}
+
+	/**
+	 * A copy that was changed is blocks, and blocks in a template cannot reach the theme's
+	 * folder: the refusal names the pattern the copy was.
+	 */
+	public function test_a_changed_copy_that_holds_the_theme_s_images_refuses_the_save_and_names_the_pattern() {
+		$capture = $this->captured( '7.2' );
+		$this->use_the_captured_theme( $capture );
+		$capture['saves']['headerImage']['saved'] = str_replace( 'This is a Media and Text Block', 'Changed here', $capture['saves']['headerImage']['saved'] );
+
+		$response = $this->save_captured( $capture, 'headerImage' );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertStringContainsString( 'placed from the pattern simple-theme/theme-image-test no longer match it', $response->get_data()['message'] );
+		$this->assertSame( $capture['saves']['headerImage']['fileContent'], $this->file( 'parts/header.html' ) );
+	}
+
+	public function test_an_attribute_s_value_changed_in_a_copy_is_a_change() {
+		$this->register_pattern( 'pb-test/row', "<!-- wp:group {\"layout\":{\"type\":\"constrained\"}} -->\n<div class=\"wp-block-group\"></div>\n<!-- /wp:group -->" );
+		$file  = '<!-- wp:pattern {"slug":"pb-test/row"} /-->';
+		$same  = "<!-- wp:group {\"layout\":{\"type\":\"constrained\"}} -->\n<div   class=\"wp-block-group\"></div>\n<!-- /wp:group -->";
+		$other = "<!-- wp:group {\"layout\":{\"type\":\"flex\"}} -->\n<div class=\"wp-block-group\"></div>\n<!-- /wp:group -->";
+
+		$this->assertSame( $file, Pattern_Builder_Save_To_Theme::restore_references( $same, array( $file ) ) );
+		$this->assertSame( $other, Pattern_Builder_Save_To_Theme::restore_references( $other, array( $file ) ) );
 	}
 
 	/**

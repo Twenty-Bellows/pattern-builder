@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Pattern Builder browser test helper
- * Description: Lets the browser tests ask the site its version, read a file of the active theme, read the debug log, and put the theme and the database back. Installed on the test sites only: by tests/e2e/wp-env/*.json and by bin/sqlite-site.sh.
+ * Description: Lets the browser tests ask the site its version, read a file of the active theme, list the posts of a type, read the debug log, and put the theme and the database back. Installed on the test sites only: by tests/e2e/wp-env/*.json and by bin/sqlite-site.sh.
  *
  * The theme the tests run against is a copy of the fixture theme in
  * tests/e2e/fixtures, made here, so a test that saves a theme pattern writes
@@ -275,6 +275,40 @@ add_action(
 					}
 					sort( $files );
 					return $files;
+				},
+			)
+		);
+
+		register_rest_route(
+			REST_NAMESPACE,
+			'/posts',
+			array(
+				'methods'             => 'GET',
+				'permission_callback' => $admin_only,
+				'args'                => array(
+					'type' => array(
+						'type'     => 'string',
+						'required' => true,
+					),
+				),
+				'callback'            => static function ( \WP_REST_Request $request ) {
+					$posts = get_posts(
+						array(
+							'post_type'   => (string) $request['type'],
+							'post_status' => 'any',
+							'numberposts' => -1,
+						)
+					);
+					return array_map(
+						static function ( $post ) {
+							return array(
+								'id'     => $post->ID,
+								'name'   => $post->post_name,
+								'status' => $post->post_status,
+							);
+						},
+						$posts
+					);
 				},
 			)
 		);

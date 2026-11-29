@@ -30,6 +30,8 @@ module.exports = [
 		entry: {
 			'site-editor/pattern-actions':
 				'./src/site-editor/pattern-actions.js',
+			'site-editor/template-actions':
+				'./src/site-editor/template-actions.js',
 		},
 		optimization: {
 			...moduleConfig.optimization,

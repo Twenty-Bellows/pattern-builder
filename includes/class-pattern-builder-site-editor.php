@@ -31,10 +31,16 @@ class Pattern_Builder_Site_Editor {
 	const ACTIONS_MODULE = '@pattern-builder/pattern-actions';
 
 	/**
+	 * The script module holding the JavaScript half of the action on templates and parts.
+	 */
+	const TEMPLATE_ACTIONS_MODULE = '@pattern-builder/template-actions';
+
+	/**
 	 * The plugin's script modules, as id => path below `build/` without its extension.
 	 */
 	const MODULES = array(
-		self::ACTIONS_MODULE => 'site-editor/pattern-actions',
+		self::ACTIONS_MODULE          => 'site-editor/pattern-actions',
+		self::TEMPLATE_ACTIONS_MODULE => 'site-editor/template-actions',
 	);
 
 	/**
@@ -66,6 +72,7 @@ class Pattern_Builder_Site_Editor {
 
 		add_action( 'init', array( $this, 'register_script_modules' ) );
 		add_action( 'wp_entity_actions_api_init', array( $this, 'register_actions' ) );
+		add_action( 'wp_entity_actions_api_init', array( $this, 'register_template_actions' ) );
 		// After Editor_Support has added the entries that insert a synced pattern.
 		add_filter( 'rest_request_after_callbacks', array( $this, 'mark_theme_patterns' ), 20, 3 );
 	}
@@ -145,6 +152,33 @@ class Pattern_Builder_Site_Editor {
 	}
 
 	/**
+	 * Registers Save to theme on the rows of templates and template parts. Which rows it is
+	 * offered on is the module's to say: the ones with something saved on the site.
+	 *
+	 * @return void
+	 */
+	public function register_template_actions(): void {
+		if ( ! self::has_module( self::TEMPLATE_ACTIONS_MODULE ) ) {
+			return;
+		}
+
+		foreach ( Pattern_Builder_Template_Store::POST_TYPES as $post_type ) {
+			wp_register_entity_actions(
+				self::ORIGIN,
+				self::ENTITY_KIND,
+				$post_type,
+				array(
+					array(
+						'id'    => 'pattern-builder-save-to-theme',
+						'label' => __( 'Save to theme', 'pattern-builder' ),
+					),
+				),
+				self::TEMPLATE_ACTIONS_MODULE
+			);
+		}
+	}
+
+	/**
 	 * What the plugin's script modules are told about this site.
 	 *
 	 * @param array|mixed $data Data already gathered for the module.
@@ -157,6 +191,8 @@ class Pattern_Builder_Site_Editor {
 				'adminEditorUrl' => admin_url( 'themes.php?page=pattern-builder' ),
 				'restNamespace'  => 'pattern-builder/v1',
 				'stylesheet'     => get_stylesheet(),
+				'saveToTheme'    => Pattern_Builder_Save_To_Theme::client_state(),
+				'themeWrite'     => Pattern_Builder_Security::theme_write_status(),
 			)
 		);
 	}

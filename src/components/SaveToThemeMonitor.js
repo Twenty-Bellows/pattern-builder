@@ -1,0 +1,446 @@
+/**
+ * Says where a template's save went, why one was refused, and that a template has
+ * something saved on the site that the theme's file doesn't.
+ */
+
+import apiFetch from '@wordpress/api-fetch';
+import { parse } from '@wordpress/blocks';
+import { store as coreStore } from '@wordpress/core-data';
+import { dispatch, select, subscribe, useSelect } from '@wordpress/data';
+import { useEffect, useState } from '@wordpress/element';
+import { __, sprintf } from '@wordpress/i18n';
+import { store as noticesStore } from '@wordpress/notices';
+import { addQueryArgs } from '@wordpress/url';
+
+import {
+	TEMPLATE_POST_TYPES,
+	canResetTemplate,
+	canSaveToTheme,
+	customizedMessage,
+	isCustomizedTemplate,
+	isTemplateSaveRequest,
+	refusalMessage,
+	savedToThemeMessage,
+	themeSaveOf,
+} from '../utils/saveToTheme';
+
+/**
+ * The ids core gives the snackbar of a finished save: the Site Editor's panel, and the
+ * editor's own Save.
+ */
+const CORE_SUCCESS_NOTICES = [ 'site-editor-save-success', 'editor-save' ];
+
+const SAVED_NOTICE = 'pattern-builder/saved-to-theme';
+const NOTES_NOTICE = 'pattern-builder/saved-to-theme-notes';
+const REFUSED_NOTICE = 'pattern-builder/save-to-theme-refused';
+const CUSTOMIZED_NOTICE = 'pattern-builder/template-customized';
+
+/**
+ * The event that says `window.patternBuilderSettings` changed after the page was printed.
+ */
+export const SETTINGS_CHANGED = 'pattern-builder-settings-changed';
+
+/**
+ * The saves to the theme no notice has named yet.
+ *
+ * @type {{path: string, notes: string[]}[]}
+ */
+let unannounced = [];
+
+/**
+ * The entities of the save in progress, or of the last one, as `kind/name/key`: a save
+ * begins when something starts saving while nothing was.
+ *
+ * @type {Map<string, {kind: string, name: string, key: string}>}
+ */
+const saving = new Map();
+
+let wasSaving = false;
+
+/**
+ * Whether the editor's own notice of a failed save is still to come, and is to be taken
+ * down because the reason is already on screen.
+ */
+let coreFailureExpected = false;
+
+/**
+ * The save errors already shown, so each is shown once.
+ *
+ * @type {WeakSet<Object>}
+ */
+const reported = new WeakSet();
+
+let installed = false;
+
+/**
+ * The lists of templates and parts the Site Editor's page carries as it is printed.
+ * `apiFetch` answers the first request for each from the page, however long after.
+ */
+const PRELOADED_LISTS = [
+	'/wp/v2/templates?context=edit&per_page=-1',
+	'/wp/v2/template-parts?context=edit&per_page=-1',
+];
+
+let preloadsDropped = false;
+
+/**
+ * Uses up the lists printed with the page, once a template has been saved.
+ *
+ * The editor reads its lists again after every save, and the first read of each is
+ * answered from the page: with the template as it was before the save, still stored on
+ * the site. Asking first leaves the editor's own request to reach the server.
+ */
+function dropPreloadedLists() {
+	if (
+		preloadsDropped ||
+		! window.location.pathname.endsWith( '/site-editor.php' )
+	) {
+		return;
+	}
+	preloadsDropped = true;
+
+	for ( const path of PRELOADED_LISTS ) {
+		apiFetch( { path } ).catch( () => {} );
+	}
+}
+
+/**
+ * Shows the notes of the saves just announced, or clears the last ones.
+ *
+ * @param {{path: string, notes: string[]}[]} saves The saves a notice just named.
+ */
+function showNotes( saves ) {
+	const notes = [ ...new Set( saves.flatMap( ( save ) => save.notes ) ) ];
+
+	if ( notes.length ) {
+		dispatch( noticesStore ).createWarningNotice( notes.join( ' ' ), {
+			id: NOTES_NOTICE,
+		} );
+	} else {
+		dispatch( noticesStore ).removeNotice( NOTES_NOTICE );
+	}
+}
+
+/**
+ * Names the saves to the theme in a snackbar of the plugin's own, for a save WordPress
+ * raises no notice for.
+ */
+export function announceSaves() {
+	const saves = unannounced;
+	unannounced = [];
+
+	const message = savedToThemeMessage( saves.map( ( save ) => save.path ) );
+	if ( message ) {
+		dispatch( noticesStore ).createSuccessNotice( message, {
+			id: SAVED_NOTICE,
+			type: 'snackbar',
+		} );
+		showNotes( saves );
+	}
+}
+
+/**
+ * Puts the file names into WordPress's own snackbar once it appears, so a save ends in
+ * one message. When everything saved went to the theme the message is the plugin's;
+ * otherwise WordPress's stays, with the files after it.
+ */
+function replaceCoreNotice() {
+	if ( unannounced.length === 0 ) {
+		return;
+	}
+
+	const notice = select( noticesStore )
+		.getNotices()
+		.find(
+			( candidate ) =>
+				CORE_SUCCESS_NOTICES.includes( candidate.id ) &&
+				candidate.status === 'success'
+		);
+	if ( ! notice ) {
+		return;
+	}
+
+	const saves = unannounced;
+	const onlyTemplates = [ ...saving.values() ].every( ( { name } ) =>
+		TEMPLATE_POST_TYPES.includes( name )
+	);
+	unannounced = [];
+
+	dispatch( noticesStore ).createSuccessNotice(
+		savedToThemeMessage(
+			saves.map( ( save ) => save.path ),
+			onlyTemplates ? '' : notice.content
+		),
+		{
+			id: notice.id,
+			type: 'snackbar',
+			actions: onlyTemplates ? [] : notice.actions,
+		}
+	);
+	showNotes( saves );
+}
+
+/**
+ * Shows the server's reason when a template's save was refused, and takes down the
+ * editor's notice that says only that saving failed.
+ */
+function reportRefusals() {
+	const { getLastEntitySaveError, isSavingEntityRecord } =
+		select( coreStore );
+
+	for ( const { kind, name, key } of saving.values() ) {
+		if (
+			! TEMPLATE_POST_TYPES.includes( name ) ||
+			isSavingEntityRecord( kind, name, key )
+		) {
+			continue;
+		}
+
+		const error = getLastEntitySaveError( kind, name, key );
+		if ( ! error || reported.has( error ) ) {
+			continue;
+		}
+		reported.add( error );
+
+		const message = refusalMessage( error );
+		if ( message ) {
+			coreFailureExpected = true;
+			dispatch( noticesStore ).createErrorNotice( message, {
+				id: REFUSED_NOTICE,
+			} );
+		}
+	}
+
+	if ( ! coreFailureExpected ) {
+		return;
+	}
+
+	// WordPress's own words, in its own text domain, to find its notice by.
+	const savingFailed = __( 'Saving failed.' );
+	const coreFailure = select( noticesStore )
+		.getNotices()
+		.find(
+			( notice ) =>
+				notice.status === 'error' &&
+				( notice.id === 'editor-save' ||
+					notice.content === savingFailed )
+		);
+
+	if ( coreFailure ) {
+		coreFailureExpected = false;
+		dispatch( noticesStore ).removeNotice( coreFailure.id );
+	}
+}
+
+/**
+ * Starts listening for saves, once per page.
+ */
+export function installSaveToThemeMonitor() {
+	if ( installed ) {
+		return;
+	}
+	installed = true;
+
+	apiFetch.use( ( options, next ) => {
+		const response = next( options );
+
+		if ( ! isTemplateSaveRequest( options ) ) {
+			return response;
+		}
+
+		return response.then( ( body ) => {
+			if ( canSaveToTheme( window.patternBuilderSettings ) ) {
+				dropPreloadedLists();
+			}
+
+			const save = themeSaveOf( body );
+			if ( save ) {
+				unannounced.push( save );
+			}
+
+			return body;
+		} );
+	} );
+
+	subscribe( () => {
+		const beingSaved =
+			select( coreStore ).__experimentalGetEntitiesBeingSaved?.() ?? [];
+
+		if ( beingSaved.length && ! wasSaving ) {
+			// A new save: what the last one was refused for no longer stands.
+			saving.clear();
+			coreFailureExpected = false;
+			if (
+				select( noticesStore )
+					.getNotices()
+					.some( ( notice ) => notice.id === REFUSED_NOTICE )
+			) {
+				dispatch( noticesStore ).removeNotice( REFUSED_NOTICE );
+			}
+		}
+		wasSaving = beingSaved.length > 0;
+
+		for ( const { kind, name, key } of beingSaved ) {
+			saving.set( `${ kind }/${ name }/${ key }`, { kind, name, key } );
+		}
+
+		reportRefusals();
+		replaceCoreNotice();
+	} );
+}
+
+/**
+ * Saves a template to the theme as it stands: with the edits on screen when there are
+ * any, and as it is saved on the site when there are none.
+ *
+ * @param {string} postType `wp_template` or `wp_template_part`.
+ * @param {string} id       The template's id.
+ * @return {Promise<boolean>} Whether it was saved.
+ */
+export async function saveTemplateToTheme( postType, id ) {
+	const { hasEditsForEntityRecord } = select( coreStore );
+	const { saveEditedEntityRecord, saveEntityRecord } = dispatch( coreStore );
+
+	const saved = hasEditsForEntityRecord( 'postType', postType, id )
+		? await saveEditedEntityRecord( 'postType', postType, id )
+		: await saveEntityRecord( 'postType', postType, { id } );
+
+	announceSaves();
+
+	return Boolean( saved );
+}
+
+/**
+ * Resets a template to the theme's file the way WordPress's own Reset does: the file's
+ * blocks become the template's, marked as coming from the theme, and saving that removes
+ * what was stored on the site.
+ *
+ * @param {Object} record The template or template part.
+ * @return {Promise<void>}
+ */
+export async function resetTemplate( record ) {
+	const { createErrorNotice, createSuccessNotice } = dispatch( noticesStore );
+
+	try {
+		const config = select( coreStore ).getEntityConfig(
+			'postType',
+			record.type
+		);
+		const file = await apiFetch( {
+			path: addQueryArgs( `${ config.baseURL }/${ record.id }`, {
+				context: 'edit',
+				source: record.origin ?? 'theme',
+			} ),
+		} );
+
+		dispatch( coreStore ).editEntityRecord(
+			'postType',
+			record.type,
+			record.id,
+			{
+				content: file.content.raw,
+				blocks: parse( file.content.raw ),
+				source: 'theme',
+			},
+			{ undoIgnore: true }
+		);
+		await dispatch( coreStore ).saveEditedEntityRecord(
+			'postType',
+			record.type,
+			record.id,
+			{ throwOnError: true }
+		);
+
+		createSuccessNotice(
+			sprintf(
+				/* translators: %s: the template or template part's name. */
+				__( '“%s” reset.', 'pattern-builder' ),
+				record.title?.raw || record.slug
+			),
+			{ type: 'snackbar', id: SAVED_NOTICE }
+		);
+	} catch ( error ) {
+		createErrorNotice(
+			error?.message && error.code !== 'unknown_error'
+				? error.message
+				: __(
+						'The template could not be reset. Reload and try again.',
+						'pattern-builder'
+				  ),
+			{ type: 'snackbar' }
+		);
+	}
+}
+
+/**
+ * Raises one notice on a template or part that has something saved on the site the
+ * theme's file doesn't, with the two ways out of that: Save to theme, and Reset.
+ */
+export const SaveToThemeMonitor = () => {
+	const [ , refresh ] = useState( 0 );
+	useEffect( () => {
+		installSaveToThemeMonitor();
+
+		const changed = () => refresh( ( count ) => count + 1 );
+		window.addEventListener( SETTINGS_CHANGED, changed );
+
+		return () => window.removeEventListener( SETTINGS_CHANGED, changed );
+	}, [] );
+
+	const record = useSelect( ( registry ) => {
+		const editor = registry( 'core/editor' );
+		const postType = editor?.getCurrentPostType?.();
+		const id = editor?.getCurrentPostId?.();
+
+		if ( ! TEMPLATE_POST_TYPES.includes( postType ) || ! id ) {
+			return undefined;
+		}
+
+		return registry( coreStore ).getEntityRecord(
+			'postType',
+			postType,
+			id
+		);
+	}, [] );
+
+	const active = canSaveToTheme( window.patternBuilderSettings );
+	const customized = active && isCustomizedTemplate( record );
+	const resettable = customized && canResetTemplate( record );
+	const postType = record?.type;
+	const id = record?.id;
+
+	useEffect( () => {
+		if ( ! customized ) {
+			return undefined;
+		}
+
+		const actions = [
+			{
+				label: __( 'Save to theme', 'pattern-builder' ),
+				onClick: () => saveTemplateToTheme( postType, id ),
+			},
+		];
+		if ( resettable ) {
+			actions.push( {
+				label: __( 'Reset', 'pattern-builder' ),
+				onClick: () =>
+					resetTemplate(
+						select( coreStore ).getEntityRecord(
+							'postType',
+							postType,
+							id
+						)
+					),
+			} );
+		}
+
+		dispatch( noticesStore ).createInfoNotice(
+			customizedMessage( postType ),
+			{ id: CUSTOMIZED_NOTICE, isDismissible: false, actions }
+		);
+
+		return () => dispatch( noticesStore ).removeNotice( CUSTOMIZED_NOTICE );
+	}, [ customized, resettable, postType, id ] );
+
+	return null;
+};

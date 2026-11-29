@@ -11,6 +11,7 @@ namespace TwentyBellows\PatternBuilder;
 use WP_Block_Patterns_Registry;
 use WP_Block_Type_Registry;
 use WP_Error;
+use WP_HTML_Tag_Processor;
 use WP_REST_Request;
 use WP_REST_Response;
 use WP_REST_Templates_Controller;
@@ -402,11 +403,13 @@ class Pattern_Builder_Save_To_Theme {
 		$file      = null === $record ? '' : self::file_content( $record );
 		$baselines = array_filter( array( $file, null === $record ? '' : (string) $record['content'] ) );
 
-		$restored = self::restore_references( (string) $content, $baselines );
+		// The marks stay until the check has read them: they say which pattern a copy was.
+		$restored = self::restore_references( (string) $content, $baselines, false );
 		$portable = self::without_site_data( $restored );
 		if ( is_wp_error( $portable ) ) {
 			return $portable;
 		}
+		$portable['content'] = self::unmarked( $portable['content'] );
 
 		$saved = $store->save( $type, $slug, $portable['content'], $meta );
 		if ( is_wp_error( $saved ) ) {
@@ -543,9 +546,11 @@ class Pattern_Builder_Save_To_Theme {
 	 * @param string   $content   The markup the editor saved.
 	 * @param string[] $baselines Markup whose references are looked for: the file as it was,
 	 *                            and the customization when there is one.
+	 * @param bool     $unmark    Whether the blocks left as blocks lose the mark of the
+	 *                            pattern they were inlined from.
 	 * @return string The markup to write.
 	 */
-	public static function restore_references( $content, $baselines = array() ) {
+	public static function restore_references( $content, $baselines = array(), $unmark = true ) {
 		$blocks     = parse_blocks( (string) $content );
 		$candidates = self::candidates( $blocks, (array) $baselines );
 		$changed    = false;
@@ -553,7 +558,26 @@ class Pattern_Builder_Save_To_Theme {
 		if ( $candidates ) {
 			$blocks = self::restore_in( $blocks, $candidates, $changed );
 		}
-		$blocks = self::without_pattern_marks( $blocks, $changed );
+		if ( $unmark ) {
+			$blocks = self::without_pattern_marks( $blocks, $changed );
+		}
+
+		return $changed ? serialize_blocks( $blocks ) : (string) $content;
+	}
+
+	/**
+	 * Markup whose blocks no longer say which pattern they were inlined from.
+	 *
+	 * @param string $content Block markup.
+	 * @return string
+	 */
+	public static function unmarked( $content ) {
+		if ( false === strpos( (string) $content, 'patternName' ) ) {
+			return (string) $content;
+		}
+
+		$changed = false;
+		$blocks  = self::without_pattern_marks( parse_blocks( (string) $content ), $changed );
 
 		return $changed ? serialize_blocks( $blocks ) : (string) $content;
 	}
@@ -823,9 +847,13 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
-	 * What a block is, in a form two serializations of the same block share: its name, its
-	 * attributes without the ones at their defaults or the marks an inlined pattern is
-	 * given, its HTML without the whitespace between tags, and the same of its inner blocks.
+	 * What a block is, in a form the pattern's file and the editor's writing of it share.
+	 *
+	 * The editor rewrites what it loads: it drops an attribute at its default, moves a value
+	 * to the attribute that replaced an older one, orders a tag's attributes its own way,
+	 * and marks an inlined pattern with its name. None of that is a change someone made. So
+	 * a block is its name, the values its attributes hold wherever they are held, its HTML
+	 * tag by tag, and the same of its inner blocks.
 	 *
 	 * @param array $block A parsed block whose references were followed.
 	 * @return string
@@ -850,21 +878,26 @@ class Pattern_Builder_Save_To_Theme {
 					unset( $attrs['metadata'][ $key ] );
 				}
 			}
-			if ( ! $attrs['metadata'] ) {
-				unset( $attrs['metadata'] );
-			}
 		}
 		if ( 'core/template-part' === $block['blockName'] && isset( $attrs['theme'] ) && get_stylesheet() === $attrs['theme'] ) {
 			unset( $attrs['theme'] );
 		}
 
+		$values = array();
+		array_walk_recursive(
+			$attrs,
+			static function ( $value ) use ( &$values ) {
+				if ( null !== $value && false !== $value && '' !== $value ) {
+					$values[] = is_numeric( $value ) ? (string) ( $value + 0 ) : wp_json_encode( $value );
+				}
+			}
+		);
+		sort( $values );
+
 		$html = array();
 		foreach ( (array) $block['innerContent'] as $chunk ) {
 			if ( is_string( $chunk ) ) {
-				$chunk = trim( (string) preg_replace( array( '/\s+/', '/>\s+/', '/\s+</' ), array( ' ', '>', '<' ), $chunk ) );
-				if ( '' !== $chunk ) {
-					$html[] = $chunk;
-				}
+				$html = array_merge( $html, self::html_tokens( $chunk ) );
 			}
 		}
 
@@ -873,25 +906,57 @@ class Pattern_Builder_Save_To_Theme {
 			$inner[] = self::signature( $inner_block );
 		}
 
-		return md5( (string) wp_json_encode( array( $block['blockName'], self::sorted( $attrs ), $html, $inner ) ) );
+		return md5( (string) wp_json_encode( array( $block['blockName'], $values, $html, $inner ) ) );
 	}
 
 	/**
-	 * An array with its keys in order at every depth, lists left as they are.
+	 * A piece of HTML as its tags and text, with what does not change its meaning evened
+	 * out: whitespace, the order of a tag's attributes, of its classes and of its styles.
 	 *
-	 * @param mixed $value A value.
-	 * @return mixed
+	 * @param string $html HTML.
+	 * @return array
 	 */
-	private static function sorted( $value ) {
-		if ( ! is_array( $value ) ) {
-			return $value;
+	private static function html_tokens( $html ) {
+		if ( '' === trim( $html ) ) {
+			return array();
 		}
 
-		if ( ! wp_is_numeric_array( $value ) ) {
-			ksort( $value );
+		$tokens    = array();
+		$processor = new WP_HTML_Tag_Processor( $html );
+
+		while ( $processor->next_token() ) {
+			if ( '#text' === $processor->get_token_type() ) {
+				$text = trim( (string) preg_replace( '/\s+/', ' ', $processor->get_modifiable_text() ) );
+				if ( '' !== $text ) {
+					$tokens[] = $text;
+				}
+				continue;
+			}
+			if ( '#tag' !== $processor->get_token_type() ) {
+				continue;
+			}
+			if ( $processor->is_tag_closer() ) {
+				$tokens[] = '/' . $processor->get_tag();
+				continue;
+			}
+
+			$attributes = array();
+			foreach ( (array) $processor->get_attribute_names_with_prefix( '' ) as $name ) {
+				$value = $processor->get_attribute( $name );
+				if ( is_string( $value ) && in_array( $name, array( 'class', 'style' ), true ) ) {
+					$parts = 'class' === $name ? preg_split( '/\s+/', $value ) : explode( ';', $value );
+					$parts = array_filter( array_map( 'trim', (array) $parts ), 'strlen' );
+					$parts = preg_replace( '/\s*:\s*/', ':', $parts );
+					sort( $parts );
+					$value = implode( ';', $parts );
+				}
+				$attributes[ $name ] = $value;
+			}
+			ksort( $attributes );
+			$tokens[] = array( $processor->get_tag(), $attributes );
 		}
 
-		return array_map( array( self::class, 'sorted' ), $value );
+		return $tokens;
 	}
 
 	/**
@@ -1033,12 +1098,16 @@ class Pattern_Builder_Save_To_Theme {
 	 * @param string[] $problems Collects what could not be taken out.
 	 * @param string[] $notes    Collects what a person should know was taken out.
 	 * @param bool     $changed  Set true when anything was.
+	 * @param string   $pattern  The pattern these blocks were inlined from, when a block
+	 *                           above them is marked with one.
 	 * @return array[] The blocks.
 	 */
-	private static function portable_blocks( $blocks, &$problems, &$notes, &$changed ) {
+	private static function portable_blocks( $blocks, &$problems, &$notes, &$changed, $pattern = '' ) {
 		foreach ( $blocks as $index => $block ) {
 			$name  = empty( $block['blockName'] ) ? 'core/freeform' : (string) $block['blockName'];
 			$attrs = isset( $block['attrs'] ) && is_array( $block['attrs'] ) ? $block['attrs'] : array();
+			$from  = isset( $attrs['metadata']['patternName'] ) && is_string( $attrs['metadata']['patternName'] ) ? $attrs['metadata']['patternName'] : $pattern;
+			$where = array( $name, $from );
 
 			if ( 'core/block' === $name && ! empty( $attrs['ref'] ) ) {
 				$post       = get_post( (int) $attrs['ref'] );
@@ -1098,17 +1167,17 @@ class Pattern_Builder_Save_To_Theme {
 				}
 			}
 
-			$attrs = self::portable_value( $attrs, $name, $problems, $changed );
+			$attrs = self::portable_value( $attrs, $where, $problems, $changed );
 			foreach ( $block['innerContent'] as $position => $chunk ) {
 				if ( is_string( $chunk ) ) {
-					$block['innerContent'][ $position ] = self::portable_html( $chunk, $name, $problems, $changed );
+					$block['innerContent'][ $position ] = self::portable_html( $chunk, $where, $problems, $changed );
 				}
 			}
 			$block['innerHTML'] = implode( '', array_filter( $block['innerContent'], 'is_string' ) );
 			$block['attrs']     = $attrs;
 
 			if ( ! empty( $block['innerBlocks'] ) ) {
-				$block['innerBlocks'] = self::portable_blocks( $block['innerBlocks'], $problems, $notes, $changed );
+				$block['innerBlocks'] = self::portable_blocks( $block['innerBlocks'], $problems, $notes, $changed, $from );
 			}
 
 			$blocks[ $index ] = $block;
@@ -1142,21 +1211,22 @@ class Pattern_Builder_Save_To_Theme {
 	 * A block's attributes with this site's address taken out of every string in them.
 	 *
 	 * @param mixed    $value    An attribute value.
-	 * @param string   $block    The block's name, for a refusal.
+	 * @param array    $where    The block's name and the pattern it was inlined from, for a
+	 *                           refusal.
 	 * @param string[] $problems Collects what could not be taken out.
 	 * @param bool     $changed  Set true when anything was.
 	 * @return mixed
 	 */
-	private static function portable_value( $value, $block, &$problems, &$changed ) {
+	private static function portable_value( $value, $where, &$problems, &$changed ) {
 		if ( is_array( $value ) ) {
 			foreach ( $value as $key => $item ) {
-				$value[ $key ] = self::portable_value( $item, $block, $problems, $changed );
+				$value[ $key ] = self::portable_value( $item, $where, $problems, $changed );
 			}
 
 			return $value;
 		}
 
-		return is_string( $value ) ? self::portable_text( $value, $block, $problems, $changed ) : $value;
+		return is_string( $value ) ? self::portable_text( $value, $where, $problems, $changed ) : $value;
 	}
 
 	/**
@@ -1164,30 +1234,32 @@ class Pattern_Builder_Save_To_Theme {
 	 * name an attachment by its ID.
 	 *
 	 * @param string   $html     A piece of a block's HTML.
-	 * @param string   $block    The block's name, for a refusal.
+	 * @param array    $where    The block's name and the pattern it was inlined from, for a
+	 *                           refusal.
 	 * @param string[] $problems Collects what could not be taken out.
 	 * @param bool     $changed  Set true when anything was.
 	 * @return string
 	 */
-	private static function portable_html( $html, $block, &$problems, &$changed ) {
+	private static function portable_html( $html, $where, &$problems, &$changed ) {
 		$clean = (string) preg_replace( array( '/\s*\bwp-image-\d+\b/', '/\s+class="\s*"/', '/\s+data-id="\d+"/' ), '', $html );
 		if ( $clean !== $html ) {
 			$changed = true;
 		}
 
-		return self::portable_text( $clean, $block, $problems, $changed );
+		return self::portable_text( $clean, $where, $problems, $changed );
 	}
 
 	/**
 	 * Text with each address on this site made a path, or reported when it is a file here.
 	 *
 	 * @param string   $text     A string from a block.
-	 * @param string   $block    The block's name, for a refusal.
+	 * @param array    $where    The block's name and the pattern it was inlined from, for a
+	 *                           refusal.
 	 * @param string[] $problems Collects what could not be taken out.
 	 * @param bool     $changed  Set true when anything was.
 	 * @return string
 	 */
-	private static function portable_text( $text, $block, &$problems, &$changed ) {
+	private static function portable_text( $text, $where, &$problems, &$changed ) {
 		if ( false === strpos( $text, '://' ) ) {
 			return $text;
 		}
@@ -1212,20 +1284,30 @@ class Pattern_Builder_Save_To_Theme {
 
 		return (string) preg_replace_callback(
 			$pattern,
-			static function ( $found ) use ( $files, $block, &$problems, &$changed ) {
+			static function ( $found ) use ( $files, $where, &$problems, &$changed ) {
 				$path = '' === $found[1] ? '/' : $found[1];
 
 				foreach ( $files as $prefix ) {
-					if ( 0 === strpos( $path, $prefix ) ) {
-						$problems[] = sprintf(
+					if ( 0 !== strpos( $path, $prefix ) ) {
+						continue;
+					}
+
+					$problems[] = '' === $where[1]
+						? sprintf(
 							/* translators: 1: block name, 2: a URL on this site. */
 							__( 'A %1$s block points at a file on this site, %2$s. A template file is plain HTML and has no way to reach the media library or the theme’s own folder; put it in a pattern, which Pattern Builder saves with its images, and place the pattern here.', 'pattern-builder' ),
-							$block,
+							$where[0],
+							$found[0]
+						)
+						: sprintf(
+							/* translators: 1: pattern slug, 2: block name, 3: a URL on this site. */
+							__( 'The blocks placed from the pattern %1$s no longer match it, so they would be written as a copy, and a %2$s block in the copy points at a file on this site, %3$s, which plain HTML has no way to reach. Undo the change to those blocks, or make it to the pattern itself in Pattern Builder.', 'pattern-builder' ),
+							$where[1],
+							$where[0],
 							$found[0]
 						);
 
-						return $found[0];
-					}
+					return $found[0];
 				}
 
 				$changed = true;

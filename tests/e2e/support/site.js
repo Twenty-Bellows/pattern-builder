@@ -144,6 +144,33 @@ class Site {
 	}
 
 	/**
+	 * Lists the posts of one type the database holds, whatever their status: the rows a
+	 * template or a template part saved on the site is kept as, for one.
+	 *
+	 * @param {string} type A post type, such as `wp_template_part`.
+	 * @return {Promise<{id: number, name: string, status: string}[]>} The posts.
+	 */
+	async posts( type ) {
+		return this.requestUtils.rest( {
+			path: `${ HELPER }/posts`,
+			params: { type },
+		} );
+	}
+
+	/**
+	 * Turns Save goes to the theme on or off, as its toggle does.
+	 *
+	 * @param {boolean} enabled Whether saving a template writes the theme's file.
+	 */
+	async setSaveToTheme( enabled ) {
+		await this.requestUtils.rest( {
+			method: 'POST',
+			path: '/pattern-builder/v1/save-to-theme',
+			data: { enabled },
+		} );
+	}
+
+	/**
 	 * Reads what PHP has logged since the test began.
 	 *
 	 * @return {Promise<string>} The debug log; empty when nothing was logged.
