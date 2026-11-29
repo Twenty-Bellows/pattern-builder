@@ -383,6 +383,110 @@ class Pattern_Builder_Security {
 	}
 
 	/**
+	 * Replace a file's contents so that a reader sees the old file or the new one and never
+	 * part of either: a file beside it is written and renamed over it. For a file PHP runs on
+	 * every request, where half a file takes the site down.
+	 *
+	 * Where the rename cannot be done (the folder cannot be written, or the file belongs to
+	 * another user, whose ownership a rename would take) the file is written in place, read
+	 * back, and put back as it was if what is there is not what was written.
+	 *
+	 * @param string $path The file path.
+	 * @param string $content The content to write.
+	 * @param array  $allowed_dirs Optional.
+	 * @return true|WP_Error
+	 */
+	public static function safe_file_replace( $path, $content, $allowed_dirs = array() ) {
+		$validation = self::validate_file_path( $path, $allowed_dirs );
+		if ( is_wp_error( $validation ) ) {
+			return $validation;
+		}
+		$guard = self::guard_theme_write( $path );
+		if ( is_wp_error( $guard ) ) {
+			return $guard;
+		}
+
+		$dir = dirname( $path );
+		if ( ! is_dir( $dir ) && ! wp_mkdir_p( $dir ) ) {
+			return new WP_Error(
+				'directory_creation_failed',
+				__( 'Failed to create directory.', 'pattern-builder' ),
+				array( 'status' => 500 )
+			);
+		}
+
+		// Through FTP or SSH the files are another user's, and only WordPress's own writer reaches them.
+		global $wp_filesystem;
+		$direct = $wp_filesystem instanceof \WP_Filesystem_Direct;
+
+		clearstatcache( true, $path );
+		$exists   = file_exists( $path );
+		$original = $exists ? file_get_contents( $path ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file.
+		$mode     = $exists ? ( fileperms( $path ) & 0777 ) : ( defined( 'FS_CHMOD_FILE' ) ? FS_CHMOD_FILE : 0644 );
+		$ours     = ! $exists || ! function_exists( 'posix_geteuid' ) || fileowner( $path ) === posix_geteuid();
+		$failed   = new WP_Error(
+			'file_write_failed',
+			__( 'Failed to write file.', 'pattern-builder' ),
+			array( 'status' => 500 )
+		);
+
+		if ( false === $original && $exists ) {
+			return $failed;
+		}
+
+		// phpcs:disable WordPress.WP.AlternativeFunctions, WordPress.PHP.NoSilencedErrors.Discouraged -- A rename is the point, and WP_Filesystem has no write that is atomic.
+		if ( ! $direct ) {
+			$wp_filesystem->put_contents( $path, $content, $mode );
+
+			if ( $wp_filesystem->get_contents( $path ) === $content ) {
+				return true;
+			}
+			if ( null !== $original ) {
+				$wp_filesystem->put_contents( $path, $original, $mode );
+			}
+
+			return $failed;
+		}
+
+		if ( $ours && wp_is_writable( $dir ) ) {
+			$temporary = $dir . '/.' . basename( $path ) . '.' . wp_generate_password( 12, false ) . '.tmp';
+
+			if ( strlen( $content ) === @file_put_contents( $temporary, $content, LOCK_EX ) ) {
+				@chmod( $temporary, $mode );
+
+				if ( @rename( $temporary, $path ) ) {
+					clearstatcache( true, $path );
+
+					return file_get_contents( $path ) === $content ? true : $failed;
+				}
+			}
+
+			@unlink( $temporary );
+		}
+
+		$written = @file_put_contents( $path, $content, LOCK_EX );
+		clearstatcache( true, $path );
+
+		if ( strlen( $content ) === $written && file_get_contents( $path ) === $content ) {
+			if ( ! $exists ) {
+				@chmod( $path, $mode );
+			}
+
+			return true;
+		}
+
+		// What is there is neither file: put back the one that worked.
+		if ( null !== $original ) {
+			@file_put_contents( $path, $original, LOCK_EX );
+		} elseif ( false !== $written ) {
+			@unlink( $path );
+		}
+		// phpcs:enable
+
+		return $failed;
+	}
+
+	/**
 	 * Safely delete a file using WordPress Filesystem API.
 	 *
 	 * @param string $path The file path to delete.

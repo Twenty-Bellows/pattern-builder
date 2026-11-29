@@ -419,13 +419,21 @@ class Pattern_Builder_Cloud_Porter {
 		$cloud  = self::cloud_name_of_package( $pbp );
 
 		if ( 'theme' === $destination ) {
-			// A theme pattern's category has to be one the theme declares, or it goes when this plugin does.
-			$declared = $labels ? Pattern_Builder_Theme_Categories::add( $labels ) : true;
-			if ( is_wp_error( $declared ) ) {
-				return $declared;
+			// A theme pattern's category has to be one the theme declares, or it goes when this
+			// plugin does. Asked before the pattern is written and declared after, so a pattern
+			// that could not be written leaves no category behind.
+			$declarable = $labels ? Pattern_Builder_Theme_Categories::plan( $labels ) : true;
+			if ( is_wp_error( $declarable ) ) {
+				return $declarable;
 			}
 
-			return $this->import_as_theme_pattern( $pbp, $title, $this->install_name( $pbp, $slug ), $description, $categories, $synced, $content, $origin, $cloud );
+			$imported = $this->import_as_theme_pattern( $pbp, $title, $this->install_name( $pbp, $slug ), $description, $categories, $synced, $content, $origin, $cloud );
+
+			if ( $labels && ! is_wp_error( $imported ) ) {
+				Pattern_Builder_Theme_Categories::add( $labels );
+			}
+
+			return $imported;
 		}
 		$content = $this->attach_media_library_ids( $content, $attachments );
 

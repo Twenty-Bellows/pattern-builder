@@ -52,12 +52,8 @@ class Pattern_Builder_Migration {
 			if ( version_compare( $stored, PATTERN_BUILDER_VERSION, '<' ) ) {
 				delete_option( 'pattern_builder_cloud_links' );
 
-				if ( version_compare( $stored, self::CATEGORIES_IN_THEME, '<' ) ) {
-					// It writes to the theme, so it waits for someone who may.
-					if ( ! current_user_can( 'edit_theme_options' ) ) {
-						return;
-					}
-					Pattern_Builder_Cloud::move_collection_categories_into_theme();
+				if ( version_compare( $stored, self::CATEGORIES_IN_THEME, '<' ) && ! $this->move_collection_categories() ) {
+					return;
 				}
 
 				update_option( self::VERSION_OPTION, PATTERN_BUILDER_VERSION );
@@ -94,6 +90,82 @@ class Pattern_Builder_Migration {
 
 		update_option( self::REPORT_OPTION, $report, false );
 		update_option( self::VERSION_OPTION, PATTERN_BUILDER_VERSION );
+	}
+
+	/**
+	 * Option holding why the collection categories could not be declared in the theme, and
+	 * which they are: { reason: string, categories: slug => title }.
+	 */
+	const CATEGORIES_OPTION = 'pattern_builder_categories_report';
+
+	/**
+	 * The 2.4 step: declares in the active theme the collection categories earlier versions
+	 * registered themselves. It writes to the theme, so it runs under the same terms as the
+	 * 1.x upgrade: on a screen someone who may edit the theme opened, and held back, with a
+	 * notice, for as long as the theme cannot take it.
+	 *
+	 * @return bool Whether the step is done, and the stored version may move on.
+	 */
+	private function move_collection_categories() {
+		if ( wp_doing_ajax() || wp_doing_cron() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
+			return false;
+		}
+
+		if ( ! current_user_can( 'edit_theme_options' ) || get_transient( self::RETRY_TRANSIENT ) ) {
+			return false;
+		}
+
+		$moved = Pattern_Builder_Cloud::move_collection_categories_into_theme();
+
+		if ( ! is_wp_error( $moved ) ) {
+			delete_option( self::CATEGORIES_OPTION );
+
+			return true;
+		}
+
+		set_transient( self::RETRY_TRANSIENT, 1, 5 * MINUTE_IN_SECONDS );
+
+		$report = array(
+			'reason'     => $moved->get_error_message(),
+			'categories' => (array) $moved->get_error_data( 'pattern_builder_categories_pending' ),
+		);
+
+		if ( get_option( self::CATEGORIES_OPTION ) !== $report ) {
+			update_option( self::CATEGORIES_OPTION, $report, false );
+		}
+
+		return false;
+	}
+
+	/**
+	 * Says that the theme's collection categories still depend on this plugin, and why.
+	 *
+	 * @return void
+	 */
+	private function render_categories_notice() {
+		$report = get_option( self::CATEGORIES_OPTION );
+
+		if ( ! is_array( $report ) || empty( $report['reason'] ) ) {
+			return;
+		}
+
+		$named = array();
+		foreach ( isset( $report['categories'] ) ? (array) $report['categories'] : array() as $slug => $title ) {
+			$named[] = sprintf( '%s (%s)', $title, $slug );
+		}
+
+		printf(
+			'<div class="notice notice-warning"><p><strong>%s</strong> %s</p></div>',
+			esc_html__( 'Pattern Builder:', 'pattern-builder' ),
+			esc_html(
+				sprintf(
+					/* translators: 1: pattern categories, each as "Label (slug)", 2: why they could not be written into the theme. */
+					__( 'These pattern categories, which came with collections installed into the theme, are still registered by Pattern Builder and not by the theme, so they would go if the plugin were deactivated: %1$s. Pattern Builder could not declare them in the theme: %2$s It will try again when an administrator opens the dashboard. To do it by hand, register each in the theme’s functions.php with register_block_pattern_category().', 'pattern-builder' ),
+					implode( ', ', $named ),
+					$report['reason']
+				)
+			)
+		);
 	}
 
 	/**
@@ -440,6 +512,8 @@ class Pattern_Builder_Migration {
 		if ( ! current_user_can( 'edit_theme_options' ) ) {
 			return;
 		}
+
+		$this->render_categories_notice();
 
 		$report = get_option( self::REPORT_OPTION );
 

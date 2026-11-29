@@ -960,16 +960,34 @@ class Pattern_Builder_Abilities {
 	}
 
 	/**
-	 * Add the categories a write names as new to the active theme, and file the pattern
-	 * under them.
+	 * The shape of a write's addedCategories.
+	 *
+	 * @return array
+	 */
+	private function added_categories_schema() {
+		return array(
+			'type'        => 'array',
+			'description' => 'The categories newCategories added to the theme: each a name and a label. Absent when the write named none; a name already registered is not listed.',
+			'items'       => array(
+				'type'       => 'object',
+				'properties' => array(
+					'name'  => array( 'type' => 'string' ),
+					'label' => array( 'type' => 'string' ),
+				),
+			),
+		);
+	}
+
+	/**
+	 * Work out which of the categories a write names as new the theme has to gain, check
+	 * that it can, and file the pattern under all of them. Nothing is written yet.
 	 *
 	 * @param array                 $input Ability input; its categories gain the new ones.
 	 * @param string                $source Where the pattern is stored: "theme" or "user".
 	 * @param Abstract_Pattern|null $existing The pattern being replaced, on an update.
-	 * @return array|\WP_Error What to add to the write's answer: addedCategories, and a note
-	 * when the theme's functions.php was left for a person to change.
+	 * @return array|\WP_Error Slug => label, the categories to add once the pattern is stored.
 	 */
-	private function add_new_categories( &$input, $source, $existing = null ) {
+	private function plan_new_categories( &$input, $source, $existing = null ) {
 		if ( empty( $input['newCategories'] ) || ! is_array( $input['newCategories'] ) ) {
 			return array();
 		}
@@ -983,23 +1001,20 @@ class Pattern_Builder_Abilities {
 		}
 
 		$wanted = Pattern_Builder_Theme_Categories::clean( $input['newCategories'] );
-		$new    = array_intersect_key( $wanted, array_flip( Pattern_Builder_Theme_Categories::lacking( array_keys( $wanted ) ) ) );
-		$answer = array();
+		if ( count( $wanted ) !== count( $input['newCategories'] ) ) {
+			return new \WP_Error(
+				'pb_category_unusable',
+				__( 'Each of newCategories needs a name that is a slug of its own (lowercase letters, digits and hyphens, and not 0) and a label. Nothing was stored.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$new = array_intersect_key( $wanted, array_flip( Pattern_Builder_Theme_Categories::lacking( array_keys( $wanted ) ) ) );
 
 		if ( $new ) {
-			$added = Pattern_Builder_Theme_Categories::add( $new );
-			if ( is_wp_error( $added ) ) {
-				return $added;
-			}
-
-			foreach ( $added['added'] as $name => $label ) {
-				$answer['addedCategories'][] = array(
-					'name'  => (string) $name,
-					'label' => $label,
-				);
-			}
-			if ( '' !== $added['notice'] ) {
-				$answer['note'] = $added['notice'];
+			$planned = Pattern_Builder_Theme_Categories::plan( $new );
+			if ( is_wp_error( $planned ) ) {
+				return $planned;
 			}
 		}
 
@@ -1009,6 +1024,37 @@ class Pattern_Builder_Abilities {
 			$filed = $existing && is_array( $existing->categories ) ? $existing->categories : array();
 		}
 		$input['categories'] = array_values( array_unique( array_merge( $filed, array_map( 'strval', array_keys( $wanted ) ) ) ) );
+
+		return $new;
+	}
+
+	/**
+	 * Add to the theme the categories a stored pattern was planned to bring.
+	 *
+	 * @param array $categories Slug => label, from plan_new_categories().
+	 * @return array What to add to the write's answer: addedCategories, and a note when the
+	 * theme was left for a person to change.
+	 */
+	private function add_new_categories( $categories ) {
+		if ( ! $categories ) {
+			return array();
+		}
+
+		$added = Pattern_Builder_Theme_Categories::add( $categories );
+		if ( is_wp_error( $added ) ) {
+			return array( 'note' => $added->get_error_message() );
+		}
+
+		$answer = array( 'addedCategories' => array() );
+		foreach ( $added['added'] as $name => $label ) {
+			$answer['addedCategories'][] = array(
+				'name'  => (string) $name,
+				'label' => $label,
+			);
+		}
+		if ( '' !== $added['notice'] ) {
+			$answer['note'] = $added['notice'];
+		}
 
 		return $answer;
 	}
@@ -2331,8 +2377,9 @@ class Pattern_Builder_Abilities {
 				'output_schema'       => array(
 					'type'       => 'object',
 					'properties' => array(
-						'pattern'  => array( 'type' => 'object' ),
-						'warnings' => $this->warnings_schema(),
+						'pattern'         => array( 'type' => 'object' ),
+						'addedCategories' => $this->added_categories_schema(),
+						'warnings'        => $this->warnings_schema(),
 					),
 				),
 				'execute_callback'    => array( $this, 'execute_create_pattern' ),
@@ -2365,12 +2412,13 @@ class Pattern_Builder_Abilities {
 				'output_schema'       => array(
 					'type'       => 'object',
 					'properties' => array(
-						'pattern'  => array( 'type' => 'object' ),
-						'changed'  => array(
+						'pattern'         => array( 'type' => 'object' ),
+						'changed'         => array(
 							'type'        => 'boolean',
 							'description' => 'False when the stored pattern is exactly what it was before this write, which usually means the change you meant did not happen.',
 						),
-						'warnings' => $this->warnings_schema(),
+						'addedCategories' => $this->added_categories_schema(),
+						'warnings'        => $this->warnings_schema(),
 					),
 				),
 				'execute_callback'    => array( $this, 'execute_update_pattern' ),
@@ -2417,17 +2465,22 @@ class Pattern_Builder_Abilities {
 				'output_schema'       => array(
 					'type'       => 'object',
 					'properties' => array(
-						'pattern'    => array( 'type' => 'object' ),
-						'created'    => array(
+						'pattern'        => array( 'type' => 'object' ),
+						'created'        => array(
 							'type'        => 'boolean',
 							'description' => 'False when the theme already carried a copy, which is the one returned.',
 						),
-						'copied'     => array(
+						'copied'         => array(
 							'type'        => 'array',
 							'description' => 'The patterns written, leaves first: the copy and any it places that were not already here.',
 							'items'       => array( 'type' => 'string' ),
 						),
-						'unresolved' => array(
+						'categoriesLeft' => array(
+							'type'        => 'array',
+							'description' => 'Categories of the copied pattern that are still only the plugin\'s, because their names are not ones a theme file can carry.',
+							'items'       => array( 'type' => 'string' ),
+						),
+						'unresolved'     => array(
 							'type'        => 'array',
 							'description' => 'References nothing on this site answers to, left as they are. The plugin\'s own pattern renders them no better.',
 							'items'       => array( 'type' => 'string' ),
@@ -2488,10 +2541,11 @@ class Pattern_Builder_Abilities {
 
 		return $this->with_category_note(
 			array(
-				'pattern'    => $summary,
-				'created'    => $copied['created'],
-				'copied'     => $copied['copied'],
-				'unresolved' => $copied['unresolved'],
+				'pattern'        => $summary,
+				'created'        => $copied['created'],
+				'copied'         => $copied['copied'],
+				'unresolved'     => $copied['unresolved'],
+				'categoriesLeft' => $copied['categoriesLeft'],
 			),
 			$summary
 		);
@@ -2662,9 +2716,9 @@ class Pattern_Builder_Abilities {
 			return $checked;
 		}
 
-		$categorized = $this->add_new_categories( $input, $source );
-		if ( is_wp_error( $categorized ) ) {
-			return $categorized;
+		$new_categories = $this->plan_new_categories( $input, $source );
+		if ( is_wp_error( $new_categories ) ) {
+			return $new_categories;
 		}
 
 		if ( 'user' === $source ) {
@@ -2703,6 +2757,7 @@ class Pattern_Builder_Abilities {
 			return $result;
 		}
 
+		$categorized     = $this->add_new_categories( $new_categories );
 		$summary         = $this->summarize( $result );
 		$summary['hash'] = $this->pattern_hash( $result );
 
@@ -2764,9 +2819,9 @@ class Pattern_Builder_Abilities {
 			return $reverted;
 		}
 
-		$categorized = $this->add_new_categories( $input, (string) $existing->source, $existing );
-		if ( is_wp_error( $categorized ) ) {
-			return $categorized;
+		$new_categories = $this->plan_new_categories( $input, (string) $existing->source, $existing );
+		if ( is_wp_error( $new_categories ) ) {
+			return $new_categories;
 		}
 
 		if ( 'user' === $existing->source ) {
@@ -2803,7 +2858,7 @@ class Pattern_Builder_Abilities {
 			return $result;
 		}
 
-		return $this->updated( $result, $existing, $input, $before, $reverted, $categorized );
+		return $this->updated( $result, $existing, $input, $before, $reverted, $this->add_new_categories( $new_categories ) );
 	}
 
 	/**

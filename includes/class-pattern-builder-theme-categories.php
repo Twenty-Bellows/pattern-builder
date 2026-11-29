@@ -32,7 +32,13 @@ class Pattern_Builder_Theme_Categories {
 	/**
 	 * A single-quoted PHP string's contents, as the generator writes one.
 	 */
-	const QUOTED = "((?:[^'\\\\]|\\\\[\\\\'])*)";
+	const QUOTED = "((?:[^'\\\\]|\\\\[\\\\'])*+)";
+
+	/**
+	 * The most characters a label or a text domain is kept to. A label can come from another
+	 * site, and one line of the file has to stay something a pattern can be matched against.
+	 */
+	const MAX_LENGTH = 200;
 
 	/**
 	 * Where the active theme's generated file is.
@@ -54,13 +60,14 @@ class Pattern_Builder_Theme_Categories {
 	 * @return string
 	 */
 	public static function generate( array $categories, $text_domain = '' ) {
-		$lines = '';
+		$lines       = '';
+		$text_domain = self::one_line( $text_domain );
 
 		foreach ( self::clean( $categories ) as $name => $label ) {
 			$lines .= "\t\t\t" . self::quote( $name ) . ' => ' . (
-				'' === (string) $text_domain
+				'' === $text_domain
 					? self::quote( $label )
-					: '__( ' . self::quote( $label ) . ', ' . self::quote( self::one_line( $text_domain ) ) . ' )'
+					: '__( ' . self::quote( $label ) . ', ' . self::quote( $text_domain ) . ' )'
 			) . ",\n";
 		}
 
@@ -132,7 +139,8 @@ PHP;
 	}
 
 	/**
-	 * A value with its line breaks and control characters turned into spaces.
+	 * A value with its line breaks and control characters turned into spaces, and kept to
+	 * MAX_LENGTH characters. Cleaning what this returns returns it unchanged.
 	 *
 	 * @param string $value Any text.
 	 * @return string
@@ -145,7 +153,13 @@ PHP;
 			$value = function_exists( 'mb_scrub' ) ? mb_scrub( $value, 'UTF-8' ) : (string) preg_replace( '/[\x80-\xFF]/', '', $value );
 		}
 
-		return trim( (string) preg_replace( '/[\x00-\x20\x7F]+/', ' ', $value ) );
+		$value = trim( (string) preg_replace( '/[\x00-\x20\x7F]+/', ' ', $value ) );
+
+		if ( preg_match( '/^.{0,' . self::MAX_LENGTH . '}/us', $value, $kept ) ) {
+			$value = rtrim( $kept[0] );
+		}
+
+		return $value;
 	}
 
 	/**
@@ -156,21 +170,33 @@ PHP;
 	 * @return array Slug => label.
 	 */
 	public static function clean( array $categories ) {
-		$clean = array();
+		$clean   = array();
+		$is_list = array_keys( $categories ) === range( 0, count( $categories ) - 1 );
 
 		foreach ( $categories as $name => $label ) {
 			if ( is_array( $label ) ) {
 				$name  = isset( $label['name'] ) ? $label['name'] : '';
 				$label = isset( $label['label'] ) ? $label['label'] : '';
-			}
-
-			$name = sanitize_title( (string) $name );
-			if ( '' === $name || isset( $clean[ $name ] ) ) {
+			} elseif ( $is_list ) {
+				// A list of bare strings names nothing: its keys are positions, not slugs.
 				continue;
 			}
 
-			$label          = self::one_line( $label );
-			$clean[ $name ] = '' === $label ? self::label_from_slug( $name ) : $label;
+			if ( ! is_scalar( $name ) || ! is_scalar( $label ) ) {
+				continue;
+			}
+
+			$name = sanitize_title( (string) $name );
+
+			// A name that cleaning would change again could not be read back as what was written.
+			if ( '' === $name || '0' === $name || isset( $clean[ $name ] ) || sanitize_title( $name ) !== $name ) {
+				continue;
+			}
+
+			$label = self::one_line( $label );
+			$label = '' === $label ? self::label_from_slug( $name ) : $label;
+
+			$clean[ $name ] = '' === $label ? $name : $label;
 		}
 
 		return $clean;
@@ -183,7 +209,7 @@ PHP;
 	 * @return string
 	 */
 	public static function label_from_slug( $slug ) {
-		return ucwords( trim( str_replace( array( '-', '_' ), ' ', (string) $slug ) ) );
+		return self::one_line( ucwords( str_replace( array( '-', '_' ), ' ', (string) $slug ) ) );
 	}
 
 	/**
@@ -220,7 +246,11 @@ PHP;
 		}
 
 		$source = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file.
-		$read   = false === $source ? null : self::read( $source );
+		$read   = false === $source ? self::unreadable() : self::read( $source );
+
+		if ( is_wp_error( $read ) ) {
+			return $read;
+		}
 
 		if ( null === $read ) {
 			return new WP_Error(
@@ -238,11 +268,30 @@ PHP;
 	}
 
 	/**
+	 * The error for a generated file that could not be read at all, which says nothing about
+	 * whether anyone changed it.
+	 *
+	 * @return WP_Error
+	 */
+	private static function unreadable() {
+		return new WP_Error(
+			'pattern_builder_categories_file_unreadable',
+			sprintf(
+				/* translators: %s: a file's path within the theme. */
+				__( 'Pattern Builder could not read %s in the active theme, so nothing was added to it. Try again; if it keeps happening, check that the web server can read the file.', 'pattern-builder' ),
+				self::FILE
+			),
+			array( 'status' => 500 )
+		);
+	}
+
+	/**
 	 * The list and the text domain in a generated file's source.
 	 *
 	 * @param string $source The file's contents.
-	 * @return array|null { categories: array, text_domain: string }, or null when the source
-	 * is not exactly what generate() writes for them.
+	 * @return array|null|WP_Error { categories: array, text_domain: string }; null when the
+	 * source is not exactly what generate() writes for them; an error when a line could not
+	 * be matched at all, which is the matcher failing and not the file being different.
 	 */
 	public static function read( $source ) {
 		$head = self::head();
@@ -260,7 +309,12 @@ PHP;
 		};
 
 		foreach ( '' === $body ? array() : explode( "\n", substr( $body, 0, -1 ) ) as $line ) {
-			if ( ! preg_match( "/^\t\t\t'" . self::QUOTED . "' => (?:__\( '" . self::QUOTED . "', '" . self::QUOTED . "' \)|'" . self::QUOTED . "'),$/D", $line, $matches ) ) {
+			$matched = preg_match( "/^\t\t\t'" . self::QUOTED . "' => (?:__\( '" . self::QUOTED . "', '" . self::QUOTED . "' \)|'" . self::QUOTED . "'),$/D", $line, $matches );
+
+			if ( false === $matched ) {
+				return self::unreadable();
+			}
+			if ( ! $matched ) {
 				return null;
 			}
 
@@ -290,7 +344,8 @@ PHP;
 
 	/**
 	 * The categories among these that the theme would lose with Pattern Builder gone:
-	 * registered by nothing, or only by this plugin on a collection's behalf.
+	 * registered by nothing, or only by this plugin on a collection's behalf. A name the
+	 * file cannot carry is left out; not_carried() names those.
 	 *
 	 * @param string[] $slugs Category slugs.
 	 * @return string[]
@@ -303,7 +358,7 @@ PHP;
 
 		foreach ( array_unique( array_map( 'strval', (array) $slugs ) ) as $slug ) {
 			// A name the file could not carry as it stands would be declared as another.
-			if ( '' === $slug || sanitize_title( $slug ) !== $slug || isset( $declared[ $slug ] ) ) {
+			if ( '' === $slug || '0' === $slug || sanitize_title( $slug ) !== $slug || isset( $declared[ $slug ] ) ) {
 				continue;
 			}
 			if ( ! $registry->is_registered( $slug ) || Pattern_Builder_Cloud::registered_for_a_collection( $slug ) ) {
@@ -313,6 +368,72 @@ PHP;
 
 		return $lacking;
 	}
+
+	/**
+	 * The names among these that the file cannot carry: sanitize_title() would change them,
+	 * and a category declared under another name is not the one a pattern names.
+	 *
+	 * @param string[] $slugs Category slugs.
+	 * @return string[]
+	 */
+	public static function not_carried( $slugs ) {
+		return array_values(
+			array_filter(
+				array_unique( array_map( 'strval', (array) $slugs ) ),
+				static function ( $slug ) {
+					return '' !== $slug && ( '0' === $slug || sanitize_title( $slug ) !== $slug );
+				}
+			)
+		);
+	}
+
+	/**
+	 * The category names the active theme and its parent register in their own PHP, read
+	 * from the files: every literal first argument of register_block_pattern_category().
+	 *
+	 * @return string[]
+	 */
+	public static function registered_by_the_theme() {
+		$names = array();
+
+		foreach ( array_unique( array( get_stylesheet_directory(), get_template_directory() ) ) as $theme ) {
+			if ( ! is_dir( $theme ) ) {
+				continue;
+			}
+
+			$files = new \RecursiveIteratorIterator(
+				new \RecursiveCallbackFilterIterator(
+					new \RecursiveDirectoryIterator( $theme, \FilesystemIterator::SKIP_DOTS ),
+					static function ( $file ) {
+						return ! in_array( $file->getFilename(), array( 'node_modules', 'vendor', '.git' ), true );
+					}
+				)
+			);
+			$read  = 0;
+
+			foreach ( $files as $file ) {
+				// Bounded: a theme's own PHP, not a build tree someone left inside it.
+				if ( 'php' !== strtolower( $file->getExtension() ) || $file->getSize() > 524288 || ++$read > 500 ) {
+					continue;
+				}
+
+				$source = (string) file_get_contents( $file->getPathname() ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file.
+
+				if ( false !== strpos( $source, 'register_block_pattern_category' ) && preg_match_all( '/register_block_pattern_category\s*\(\s*([\'"])([^\'"\\\\]+)\1/', $source, $matches ) ) {
+					$names = array_merge( $names, $matches[2] );
+				}
+			}
+		}
+
+		return array_values( array_unique( $names ) );
+	}
+
+	/**
+	 * Files this class wrote in this request, which nothing can have loaded before it did.
+	 *
+	 * @var string[]
+	 */
+	private static $written = array();
 
 	/**
 	 * What adding categories would write, without writing it. Every reason the add could be
@@ -359,6 +480,13 @@ PHP;
 			$existing  = file_exists( $functions ) ? file_get_contents( $functions ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file.
 			$loading   = Pattern_Builder_Functions_File::with_require( false === $existing ? null : $existing, get_stylesheet_directory() !== get_template_directory() );
 
+			// It has the line, it ran in this request, and a file that was there all along
+			// still was not loaded: the line is not one that runs.
+			if ( ! is_wp_error( $loading ) && 'present' === $loading['status'] && file_exists( $path ) && ! in_array( $path, self::$written, true )
+				&& in_array( wp_normalize_path( (string) realpath( $functions ) ), array_map( 'wp_normalize_path', get_included_files() ), true ) ) {
+				$loading = Pattern_Builder_Functions_File::refusal( __( 'it names the file in a line that did not load it', 'pattern-builder' ) );
+			}
+
 			if ( is_wp_error( $loading ) ) {
 				$plan['functions'] = 'manual';
 				$plan['notice']    = $loading->get_error_message();
@@ -398,6 +526,44 @@ PHP;
 			);
 		}
 
+		// Two adds at once would each read the list before the other wrote it, and one would be lost.
+		$lock = @fopen( get_temp_dir() . 'pattern-builder-categories-' . md5( self::path() ) . '.lock', 'c' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- A lock outside the theme; without one the add goes ahead unlocked.
+		if ( $lock ) {
+			flock( $lock, LOCK_EX );
+		}
+
+		try {
+			$plan = self::write( $categories );
+		} finally {
+			if ( $lock ) {
+				flock( $lock, LOCK_UN );
+				fclose( $lock ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			}
+		}
+
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+
+		$registry = \WP_Block_Pattern_Categories_Registry::get_instance();
+
+		foreach ( $plan['categories'] as $name => $label ) {
+			$name = (string) $name;
+			if ( ! $registry->is_registered( $name ) || Pattern_Builder_Cloud::registered_for_a_collection( $name ) ) {
+				register_block_pattern_category( $name, array( 'label' => $label ) );
+			}
+		}
+
+		return $plan;
+	}
+
+	/**
+	 * Plans an add and writes its files.
+	 *
+	 * @param array $categories Slug => label, or a list of { name, label }.
+	 * @return array|WP_Error The plan, as written.
+	 */
+	private static function write( array $categories ) {
 		$plan = self::plan( $categories );
 		if ( is_wp_error( $plan ) ) {
 			return $plan;
@@ -412,22 +578,15 @@ PHP;
 				continue;
 			}
 
-			$written = Pattern_Builder_Security::safe_file_write( $file, $source, array( get_stylesheet_directory() ) );
+			$written = Pattern_Builder_Security::safe_file_replace( $file, $source, array( get_stylesheet_directory() ) );
 			if ( is_wp_error( $written ) ) {
 				return $written;
 			}
 
+			self::$written[] = $file;
+
 			if ( function_exists( 'wp_opcache_invalidate' ) ) {
 				wp_opcache_invalidate( $file, true );
-			}
-		}
-
-		$registry = \WP_Block_Pattern_Categories_Registry::get_instance();
-
-		foreach ( $plan['categories'] as $name => $label ) {
-			$name = (string) $name;
-			if ( ! $registry->is_registered( $name ) || Pattern_Builder_Cloud::registered_for_a_collection( $name ) ) {
-				register_block_pattern_category( $name, array( 'label' => $label ) );
 			}
 		}
 

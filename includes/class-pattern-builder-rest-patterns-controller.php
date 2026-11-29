@@ -496,10 +496,11 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 			return $this->as_rest_error( $copied );
 		}
 
-		$data               = $this->prepare_pattern_for_response( $copied['pattern'], $request );
-		$data['created']    = $copied['created'];
-		$data['copied']     = $copied['copied'];
-		$data['unresolved'] = $copied['unresolved'];
+		$data                   = $this->prepare_pattern_for_response( $copied['pattern'], $request );
+		$data['created']        = $copied['created'];
+		$data['copied']         = $copied['copied'];
+		$data['unresolved']     = $copied['unresolved'];
+		$data['categoriesLeft'] = $copied['categoriesLeft'];
 
 		$response = rest_ensure_response( $data );
 		$response->set_status( $copied['created'] ? 201 : 200 );

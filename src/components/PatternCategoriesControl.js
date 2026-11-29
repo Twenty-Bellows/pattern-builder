@@ -12,6 +12,7 @@ import {
 	categorySuggestions,
 	findCategory,
 	resolveTokens,
+	withCategory,
 } from '../utils/themeCategories';
 
 /**
@@ -36,6 +37,11 @@ export const PatternCategoriesControl = ( { value, onChange } ) => {
 	const [ input, setInput ] = useState( '' );
 	const offers = useRef( {} );
 
+	// The request takes a moment, and the categories as they are when it answers are the
+	// ones to add to, not the ones there were when it was sent.
+	const latest = useRef( value );
+	latest.current = value;
+
 	const registered = useMemo( () => {
 		const known = fetched || [];
 
@@ -50,11 +56,12 @@ export const PatternCategoriesControl = ( { value, onChange } ) => {
 
 	const offer = addOffer( input, registered );
 
+	// Only the offer on screen, and the last one once the field has been cleared by choosing it.
 	if ( offer ) {
-		offers.current[ offer ] = input.trim();
+		offers.current = { [ offer ]: input.trim() };
 	}
 
-	const add = async ( label, categories ) => {
+	const add = async ( label ) => {
 		try {
 			const result = await addThemeCategory( label );
 
@@ -65,12 +72,7 @@ export const PatternCategoriesControl = ( { value, onChange } ) => {
 				createWarningNotice( result.notice );
 			}
 
-			onChange( [
-				...categories.filter(
-					( slug ) => slug !== result.category.name
-				),
-				result.category.name,
-			] );
+			onChange( withCategory( latest.current, result.category.name ) );
 		} catch ( error ) {
 			createErrorNotice(
 				error?.message ||
@@ -107,10 +109,11 @@ export const PatternCategoriesControl = ( { value, onChange } ) => {
 					offers.current
 				);
 
+				latest.current = resolved.categories;
 				onChange( resolved.categories );
 
 				if ( resolved.add ) {
-					add( resolved.add, resolved.categories );
+					add( resolved.add );
 				}
 			} }
 		/>

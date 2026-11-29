@@ -108,6 +108,20 @@ export function resolveTokens( tokens, previous, registered, offers = {} ) {
 }
 
 /**
+ * A pattern's categories with one more, once.
+ *
+ * @param {string[]} categories The slugs the pattern carries now.
+ * @param {string}   slug       The category to file it under as well.
+ * @return {string[]} The slugs, the new one last.
+ */
+export function withCategory( categories, slug ) {
+	return [
+		...( categories || [] ).filter( ( other ) => other !== slug ),
+		slug,
+	];
+}
+
+/**
  * Adds a pattern category to the active theme.
  *
  * @param {string} label The category's label.

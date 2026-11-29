@@ -111,14 +111,18 @@ class Pattern_Builder_Cloud {
 			}
 		}
 
-		$declared = Pattern_Builder_Theme_Categories::declared();
-		if ( is_wp_error( $declared ) ) {
-			return $declared;
+		// Those nothing but this plugin registers: one the theme registers by hand is its own.
+		$missing = array_intersect_key( $used, array_flip( Pattern_Builder_Theme_Categories::lacking( array_keys( $used ) ) ) );
+		if ( ! $missing ) {
+			return null;
 		}
 
-		$missing = array_diff_key( $used, $declared );
+		$added = Pattern_Builder_Theme_Categories::add( $missing );
+		if ( is_wp_error( $added ) ) {
+			$added->add_data( $missing, 'pattern_builder_categories_pending' );
+		}
 
-		return $missing ? Pattern_Builder_Theme_Categories::add( $missing ) : null;
+		return $added;
 	}
 
 	/**

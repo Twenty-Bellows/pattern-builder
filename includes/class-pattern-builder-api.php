@@ -546,7 +546,16 @@ class Pattern_Builder_API {
 		$name  = (string) $request['name'];
 		$name  = '' !== $name ? $name : sanitize_title( $label );
 
-		if ( '' === $name || '' === $label ) {
+		$usable = Pattern_Builder_Theme_Categories::clean(
+			array(
+				array(
+					'name'  => $name,
+					'label' => $label,
+				),
+			)
+		);
+
+		if ( '' === $label || ! $usable ) {
 			return new WP_Error(
 				'pattern_builder_category_unnamed',
 				__( 'A pattern category needs a name.', 'pattern-builder' ),
@@ -555,9 +564,10 @@ class Pattern_Builder_API {
 		}
 
 		$notice = '';
+		$name   = (string) key( $usable );
 
 		if ( Pattern_Builder_Theme_Categories::lacking( array( $name ) ) ) {
-			$added = Pattern_Builder_Theme_Categories::add( array( $name => $label ) );
+			$added = Pattern_Builder_Theme_Categories::add( $usable );
 
 			if ( is_wp_error( $added ) ) {
 				$data = $added->get_error_data();

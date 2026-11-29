@@ -13,6 +13,7 @@ import {
 	findCategory,
 	resolveTokens,
 	unloadedCategoriesNotice,
+	withCategory,
 } from '../utils/themeCategories';
 
 jest.mock( '@wordpress/api-fetch' );
@@ -159,6 +160,23 @@ describe( 'resolveTokens', () => {
 			categories: [],
 			add: '',
 		} );
+	} );
+} );
+
+describe( 'withCategory', () => {
+	it( 'adds to the categories there are now, not to an earlier list', () => {
+		// "featured" was removed while the request was out: it does not come back.
+		expect( withCategory( [ 'pricing' ], 'case-studies' ) ).toEqual( [
+			'pricing',
+			'case-studies',
+		] );
+	} );
+
+	it( 'files a pattern under a category once', () => {
+		expect(
+			withCategory( [ 'case-studies', 'pricing' ], 'case-studies' )
+		).toEqual( [ 'pricing', 'case-studies' ] );
+		expect( withCategory( undefined, 'pricing' ) ).toEqual( [ 'pricing' ] );
 	} );
 } );
 
