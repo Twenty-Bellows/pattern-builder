@@ -752,14 +752,9 @@ test.describe( 'Saving styles in the Site Editor', () => {
 		} );
 		await saveInSiteEditor( page );
 
-		// The save says where it stayed, once.
-		const content = page.getByRole( 'region', { name: 'Editor content' } );
-		await expect(
-			content.getByText( /“Uploaded” is in this site’s uploads/ )
-		).toBeVisible();
-		await expect(
-			snackbar( page, /“Uploaded” is in this site’s uploads/ )
-		).toHaveCount( 0 );
+		// No style uses the font, so it stays the site's and nothing is said of it (piece 13).
+		await expect( page.getByTestId( 'snackbar' ).first() ).toBeVisible();
+		await expect( page.getByText( /“Uploaded”/ ) ).toHaveCount( 0 );
 		expect( await site.themeFile( 'theme.json' ) ).toBe( themeJson );
 
 		// And the next session is offered nothing for it: Save to theme would write nothing.
