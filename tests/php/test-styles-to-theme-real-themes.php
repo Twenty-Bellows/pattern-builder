@@ -276,6 +276,44 @@ class Test_Styles_To_Theme_Real_Themes extends Pattern_Test_Case {
 	}
 
 	/**
+	 * Where a file sets a value, lists apart: every path that ends in something other than an
+	 * object.
+	 *
+	 * @param array  $tree A file's data.
+	 * @param string $path The path so far.
+	 * @return string[]
+	 */
+	private function paths( $tree, $path = '' ) {
+		$paths = array();
+		foreach ( $tree as $key => $value ) {
+			if ( is_array( $value ) && $value && ! array_is_list( $value ) ) {
+				$paths = array_merge( $paths, $this->paths( $value, $path . '/' . $key ) );
+			} else {
+				$paths[] = $path . '/' . $key;
+			}
+		}
+
+		return $paths;
+	}
+
+	/**
+	 * What the editor is told Save to theme would write, with the site's styles.
+	 *
+	 * @return array|null
+	 */
+	private function unsaved() {
+		Pattern_Builder_Theme_Json::forget();
+		$request = new WP_REST_Request( 'GET', '/wp/v2/global-styles/' . $this->post_id() );
+		$request->set_param( 'context', 'edit' );
+		$data = rest_get_server()->dispatch( $request )->get_data();
+
+		$this->assertArrayHasKey( Pattern_Builder_Styles_To_Theme::STATE_FIELD, $data );
+		$this->assertSame( $data[ Pattern_Builder_Styles_To_Theme::STATE_FIELD ]['unsaved'], Pattern_Builder_Save_To_Theme::client_state()['stylesToSave'] );
+
+		return $data[ Pattern_Builder_Styles_To_Theme::STATE_FIELD ]['unsaved'];
+	}
+
+	/**
 	 * @dataProvider themes
 	 *
 	 * @param string $theme A real theme.
@@ -330,6 +368,7 @@ class Test_Styles_To_Theme_Real_Themes extends Pattern_Test_Case {
 		$this->assertSame( array(), $saved['notes'] );
 		$this->assertSame( array( 'theme.json' ), $this->changed( $before ) );
 		$this->assertSame( array(), array_diff( $this->presets( $before['theme.json'] ), $this->presets( $this->files()['theme.json'] ) ), 'A preset of the theme’s was removed.' );
+		$this->assertSame( array(), array_diff( $this->paths( json_decode( $before['theme.json'], true ) ), $this->paths( json_decode( $this->files()['theme.json'], true ) ) ), 'Something the file set is gone from it.' );
 		$this->assertSame(
 			array(
 				'isGlobalStylesUserThemeJSON' => true,
@@ -536,5 +575,150 @@ class Test_Styles_To_Theme_Real_Themes extends Pattern_Test_Case {
 			),
 			$this->kept()
 		);
+	}
+
+	public function test_nothing_is_said_of_a_font_from_the_library_on_the_themes_own_styles() {
+		$this->become( 'twentytwentyfive' );
+		$before = $this->files();
+		$font   = array(
+			'slug'       => 'uploaded',
+			'name'       => 'Uploaded',
+			'fontFamily' => 'Uploaded, serif',
+			'fontFace'   => array(
+				array(
+					'fontFamily' => 'Uploaded',
+					'src'        => wp_get_upload_dir()['baseurl'] . '/fonts/uploaded.woff2',
+				),
+			),
+		);
+
+		$saved = $this->save( array( 'settings' => array( 'typography' => array( 'fontFamilies' => array( 'custom' => array( $font ) ) ) ) ) );
+
+		// The save that left it says so once, and Save to theme has nothing to write of it.
+		$this->assertCount( 1, $saved['notes'] );
+		$this->assertSame( array( $font ), $this->kept()['settings']['typography']['fontFamilies']['custom'] );
+		$this->assertNull( $this->unsaved() );
+		$this->assertSame( array(), $this->changed( $before ) );
+	}
+
+	public function test_nothing_is_said_of_the_list_a_preset_of_typography_leaves_on_the_site() {
+		$this->become( 'twentytwentyfive' );
+		$preset = $this->variation( 'Beiruti & Literata' );
+
+		$saved = $this->save( $preset, '' );
+		$files = $this->files();
+
+		$this->assertCount( 1, $saved['notes'] );
+		$this->assertArrayHasKey( 'theme', $this->kept()['settings']['typography']['fontFamilies'] );
+		$this->assertNull( $this->unsaved() );
+		$this->assertSame( array(), $this->changed( $files ) );
+	}
+
+	public function test_nothing_is_said_of_a_preset_of_the_themes_deleted_before_saves_went_to_the_theme() {
+		$this->become( 'twentytwentyfive' );
+		$before  = $this->files();
+		$palette = $this->handed()['settings']['color']['palette']['theme'];
+		array_pop( $palette );
+
+		Pattern_Builder_Save_To_Theme::set_enabled( false );
+		$this->save( array( 'settings' => array( 'color' => array( 'palette' => array( 'theme' => $palette ) ) ) ) );
+		Pattern_Builder_Save_To_Theme::set_enabled( true );
+
+		$this->assertNull( $this->unsaved() );
+		$this->assertSame( array(), $this->changed( $before ) );
+	}
+
+	public function test_what_save_to_theme_would_write_is_said_with_its_file_until_it_is_written() {
+		$this->become( 'twentytwentyfive' );
+		$before = $this->files();
+		$this->assertNull( $this->unsaved() );
+
+		$tweak = array( 'styles' => array( 'color' => array( 'text' => '#123456' ) ) );
+		Pattern_Builder_Save_To_Theme::set_enabled( false );
+		$this->save( $tweak );
+		$request = new WP_REST_Request( 'GET', '/wp/v2/global-styles/' . $this->post_id() );
+		$this->assertArrayNotHasKey( Pattern_Builder_Styles_To_Theme::STATE_FIELD, rest_get_server()->dispatch( $request )->get_data(), 'With the switch off nothing is said.' );
+		Pattern_Builder_Save_To_Theme::set_enabled( true );
+
+		$this->assertSame(
+			array(
+				'path'     => 'theme.json',
+				'buildsOn' => '',
+			),
+			$this->unsaved()
+		);
+		$this->assertSame( array(), $this->changed( $before ), 'Asking wrote a file.' );
+
+		$this->save( $tweak, null, array( 'X-Pattern-Builder-Save-To-Theme' => '1' ) );
+		$this->assertSame( array( 'theme.json' ), $this->changed( $before ) );
+		$this->assertNull( $this->unsaved() );
+	}
+
+	public function test_styles_that_hold_a_variations_lists_are_said_to_build_on_it() {
+		$this->evening_from_before();
+		$before = $this->files();
+
+		$this->assertSame(
+			array(
+				'path'     => 'theme.json',
+				'buildsOn' => 'Evening',
+			),
+			$this->unsaved()
+		);
+
+		// Choosing the variation again is the other way: its file takes the change, and nothing is left to say.
+		$evening                            = $this->variation( 'Evening', 'styles/01-evening.json' );
+		$evening['styles']['color']['text'] = '#dddddd';
+		$saved                              = $this->save( $evening, 'Evening' );
+
+		$this->assertSame( 'styles/01-evening.json', $saved['path'] );
+		$this->assertSame( array( 'styles/01-evening.json' ), $this->changed( $before ) );
+		$this->assertNull( $this->unsaved() );
+	}
+
+	public function test_a_variation_chosen_whole_before_is_nothing_to_save() {
+		$this->become( 'twentytwentyfive' );
+
+		Pattern_Builder_Save_To_Theme::set_enabled( false );
+		$this->save( $this->variation( 'Evening', 'styles/01-evening.json' ) );
+		Pattern_Builder_Save_To_Theme::set_enabled( true );
+
+		$this->assertNull( $this->unsaved() );
+	}
+
+	public function test_asking_what_would_be_written_copies_no_background_image() {
+		$this->become( 'twentytwentyfive' );
+		$uploads = wp_get_upload_dir();
+		wp_mkdir_p( $uploads['basedir'] . '/pb-styles' );
+		copy( dirname( __DIR__ ) . '/e2e/fixtures/create-theme-pattern-photo.png', $uploads['basedir'] . '/pb-styles/backdrop.png' );
+
+		Pattern_Builder_Save_To_Theme::set_enabled( false );
+		$this->save( array( 'styles' => array( 'background' => array( 'backgroundImage' => array( 'url' => $uploads['baseurl'] . '/pb-styles/backdrop.png' ) ) ) ) );
+		Pattern_Builder_Save_To_Theme::set_enabled( true );
+
+		$unsaved = $this->unsaved();
+		unlink( $uploads['basedir'] . '/pb-styles/backdrop.png' );
+
+		$this->assertSame( 'theme.json', $unsaved['path'] );
+		$this->assertFileDoesNotExist( $this->theme_dir . '/assets/images/backdrop.png' );
+	}
+
+	public function test_a_preset_of_colors_chosen_over_a_variation_goes_into_its_file_and_the_save_says_so() {
+		$this->become( 'twentytwentyfive' );
+		$before  = $this->files();
+		$evening = $this->variation( 'Evening', 'styles/01-evening.json' );
+		$this->assertSame( '', $this->save( $evening, 'Evening' )['path'] );
+
+		$noon                                          = $this->variation( 'Noon' );
+		$picked                                        = array_replace_recursive( $evening, $noon );
+		$picked['settings']['color']['palette']['theme'] = $noon['settings']['color']['palette']['theme'];
+
+		$core  = $this->core_would( $picked );
+		$saved = $this->save( $picked, 'Evening' );
+
+		$this->assertSame( 'styles/01-evening.json', $saved['path'] );
+		$this->assertSame( array( 'styles/01-evening.json' ), $this->changed( $before ) );
+		$this->assertContains( 'The colors of “Noon” were saved into “Evening” · styles/01-evening.json.', $saved['notes'] );
+		$this->assertSame( $core, $this->front_end() );
 	}
 }

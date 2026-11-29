@@ -140,7 +140,8 @@ export function isStylesSaveRequest( options ) {
 }
 
 /**
- * The request header that names the style variation chosen since styles were last saved.
+ * The request header that names the style variation a save of styles is of: what
+ * `nextStyleClaim()` last returned.
  */
 export const VARIATION_HEADER = 'X-Pattern-Builder-Style-Variation';
 
@@ -172,30 +173,59 @@ export function announceThemeStylesChanged() {
 }
 
 /**
- * What the notice on styles that hold something the theme's files don't says.
- *
- * @return {string} The sentence.
+ * The field of a Global Styles response that says what Save to theme would write of the
+ * site's styles as they are stored.
  */
-export function customizedStylesMessage() {
-	return __(
-		'These styles have customizations that aren’t in the theme.',
-		'pattern-builder'
-	);
+export const STYLES_FIELD = 'pattern_builder_styles';
+
+/**
+ * What Save to theme would write of the site's styles, as the server last said: with the
+ * styles themselves once they are read, and with the page until then.
+ *
+ * @param {Object|undefined} record   The site's styles as saved.
+ * @param {Object|undefined} settings `window.patternBuilderSettings`.
+ * @return {?{path: string, buildsOn: string}} The file it would write and the style
+ *                                             variation the styles build on, or null when
+ *                                             it would change no file.
+ */
+export function stylesToSave( record, settings ) {
+	const said =
+		record && STYLES_FIELD in record
+			? record[ STYLES_FIELD ]?.unsaved
+			: settings?.saveToTheme?.stylesToSave;
+
+	return said?.path
+		? { path: String( said.path ), buildsOn: String( said.buildsOn ?? '' ) }
+		: null;
 }
 
 /**
- * Whether the site's styles, as they are saved, hold something that is neither the theme's
- * own styles nor a style variation of the theme's chosen whole.
+ * What the notice on styles that hold something Save to theme would write says: the file
+ * it writes, and, of styles that build on a style variation, the other way to save them.
  *
- * @param {Object|undefined} record     The site's styles as saved.
- * @param {Object[]}         variations The theme's style variations.
- * @return {boolean} Whether there is something the theme's files don't have.
+ * @param {{path: string, buildsOn: string}} unsaved What `stylesToSave()` returned.
+ * @return {string} The sentences.
  */
-export function hasCustomizedStyles( record, variations ) {
-	return (
-		Boolean( record ) &&
-		Array.isArray( variations ) &&
-		chosenStyleVariation( record, variations ) === undefined
+export function customizedStylesMessage( unsaved ) {
+	if ( unsaved?.buildsOn ) {
+		return sprintf(
+			/* translators: 1: a style variation's title, 2: a file in the theme, e.g. theme.json. */
+			__(
+				'These styles build on “%1$s”. Save them as the theme’s default styles (%2$s), or choose “%1$s” again to save changes to that variation.',
+				'pattern-builder'
+			),
+			unsaved.buildsOn,
+			unsaved.path
+		);
+	}
+
+	return sprintf(
+		/* translators: %s: a file in the theme, e.g. theme.json. */
+		__(
+			'These styles have customizations that aren’t in the theme. Save to theme writes them to %s.',
+			'pattern-builder'
+		),
+		unsaved?.path ?? 'theme.json'
 	);
 }
 
@@ -324,6 +354,46 @@ export function chosenStyleVariation( user, variations ) {
 	);
 
 	return chosen ? String( chosen.title ?? '' ) : undefined;
+}
+
+/**
+ * The style variation a save of styles is said to be of: the one the styles equalled after
+ * the last save or pick in this page.
+ *
+ * A pick makes the styles a variation exactly, or empties them for the theme's own; an
+ * edit after it leaves them equal to nothing, and the pick stands. A save leaves the site's
+ * styles equal to the variation it wrote, or empty, and where it left something beside
+ * them, what that save was said to be of stands. Before any save or edit in the page
+ * nothing is said, and the server goes by what the site's styles hold.
+ *
+ * @param {Object}           state
+ * @param {boolean}          state.hasEdits   Whether the styles have unsaved edits.
+ * @param {boolean}          state.saved      Whether styles were saved in this page.
+ * @param {string|undefined} state.atSave     What the last save in this page was said to be of.
+ * @param {string|undefined} state.current    What was said until now.
+ * @param {Object|undefined} state.styles     The styles as they are being edited.
+ * @param {Object[]}         state.variations The theme's style variations.
+ * @return {string|undefined} A variation's title, '' for the theme's own styles, undefined
+ *                            for nothing to say.
+ */
+export function nextStyleClaim( {
+	hasEdits,
+	saved,
+	atSave,
+	current,
+	styles,
+	variations,
+} ) {
+	const equalled = chosenStyleVariation( styles, variations );
+
+	if ( hasEdits ) {
+		return equalled !== undefined ? equalled : current;
+	}
+	if ( ! saved ) {
+		return undefined;
+	}
+
+	return equalled !== undefined ? equalled : atSave;
 }
 
 /**

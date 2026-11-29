@@ -76,7 +76,10 @@ WordPress on SQLite with this checkout as its plugin, and prints where it put
 it. That directory's `run-phpunit.sh` runs the PHP suite host-native, and
 `serve.sh` serves the site for the browser tests. The directory is deleted and
 rebuilt each time, so the script takes only a new one, an empty one, or one it
-built before.
+built before. Run one WordPress's suite at a time from a checkout: two runs
+share the fixture themes of the WordPress test library and, in the same
+temporary directory, the themes the tests build, and each fails on what the
+other wrote.
 
 Everything passes there except, on a host without a media pipeline,
 `test_convert_theme_image_pattern_exports_assets`. `Test_Mcp` skips unless the

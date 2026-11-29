@@ -9,7 +9,9 @@ import {
 	chosenStyleVariation,
 	customizedMessage,
 	candidatePatterns,
-	hasCustomizedStyles,
+	customizedStylesMessage,
+	nextStyleClaim,
+	stylesToSave,
 	isCustomizedTemplate,
 	isMenuSaveRequest,
 	isPartialVariation,
@@ -300,38 +302,175 @@ describe( 'chosenStyleVariation', () => {
 	} );
 } );
 
-describe( 'hasCustomizedStyles', () => {
-	const dark = {
-		title: 'Dark',
-		styles: { color: { background: '#000' }, border: { radius: '2px' } },
-	};
+describe( 'stylesToSave', () => {
+	const unsaved = { path: 'theme.json', buildsOn: '' };
 
-	it( 'is true of styles that are neither the theme’s own nor a variation whole', () => {
+	it( 'is what the server said with the styles, whatever the page was printed with', () => {
 		expect(
-			hasCustomizedStyles(
-				{ styles: { color: { text: '#123' } }, settings: {} },
-				[ dark ]
+			stylesToSave(
+				{ pattern_builder_styles: { unsaved } },
+				{ saveToTheme: { stylesToSave: null } }
 			)
-		).toBe( true );
+		).toEqual( unsaved );
 		expect(
-			hasCustomizedStyles(
-				{ styles: { ...dark.styles, color: { background: '#111' } } },
-				[ dark ]
+			stylesToSave(
+				{ pattern_builder_styles: { unsaved: null } },
+				{ saveToTheme: { stylesToSave: unsaved } }
 			)
-		).toBe( true );
+		).toBeNull();
 	} );
 
-	it( 'is false of the theme’s own styles, of a variation chosen whole, and before either is known', () => {
-		expect( hasCustomizedStyles( { styles: {}, settings: {} }, [] ) ).toBe(
-			false
-		);
-		expect( hasCustomizedStyles( { styles: dark.styles }, [ dark ] ) ).toBe(
-			false
-		);
-		expect( hasCustomizedStyles( undefined, [ dark ] ) ).toBe( false );
+	it( 'is what the page was printed with until the styles are read', () => {
 		expect(
-			hasCustomizedStyles( { styles: { color: { text: '#123' } } } )
-		).toBe( false );
+			stylesToSave( undefined, {
+				saveToTheme: { stylesToSave: unsaved },
+			} )
+		).toEqual( unsaved );
+		expect( stylesToSave( { id: 4 }, { saveToTheme: {} } ) ).toBeNull();
+		expect( stylesToSave( undefined, undefined ) ).toBeNull();
+	} );
+
+	it( 'names the file, and the variation the styles build on with the other way to save them', () => {
+		expect( customizedStylesMessage( unsaved ) ).toBe(
+			'These styles have customizations that aren’t in the theme. Save to theme writes them to theme.json.'
+		);
+		expect(
+			customizedStylesMessage( {
+				path: 'theme.json',
+				buildsOn: 'Evening',
+			} )
+		).toBe(
+			'These styles build on “Evening”. Save them as the theme’s default styles (theme.json), or choose “Evening” again to save changes to that variation.'
+		);
+	} );
+} );
+
+describe( 'nextStyleClaim', () => {
+	const evening = {
+		title: 'Evening',
+		styles: { color: { background: '#000' }, border: { radius: '2px' } },
+	};
+	const variations = [ evening ];
+	const tweaked = {
+		styles: { ...evening.styles, color: { background: '#111' } },
+	};
+	const loose = { styles: { color: { text: '#123' } } };
+
+	it( 'says nothing before a save or an edit in the page', () => {
+		expect(
+			nextStyleClaim( {
+				hasEdits: false,
+				saved: false,
+				current: 'Evening',
+				styles: evening,
+				variations,
+			} )
+		).toBeUndefined();
+	} );
+
+	it( 'is the variation picked, and stays it while the pick is edited', () => {
+		const picked = nextStyleClaim( {
+			hasEdits: true,
+			saved: false,
+			styles: evening,
+			variations,
+		} );
+		expect( picked ).toBe( 'Evening' );
+		expect(
+			nextStyleClaim( {
+				hasEdits: true,
+				saved: false,
+				current: picked,
+				styles: tweaked,
+				variations,
+			} )
+		).toBe( 'Evening' );
+	} );
+
+	it( 'is the theme’s own styles once they are picked, and once a save left the site’s styles empty', () => {
+		expect(
+			nextStyleClaim( {
+				hasEdits: true,
+				saved: false,
+				current: 'Evening',
+				styles: {},
+				variations,
+			} )
+		).toBe( '' );
+		// A first save on the theme's own styles said nothing, and the second says ''.
+		const afterSave = nextStyleClaim( {
+			hasEdits: false,
+			saved: true,
+			atSave: undefined,
+			styles: { settings: {}, styles: {} },
+			variations,
+		} );
+		expect( afterSave ).toBe( '' );
+		expect(
+			nextStyleClaim( {
+				hasEdits: true,
+				saved: true,
+				current: afterSave,
+				styles: loose,
+				variations,
+			} )
+		).toBe( '' );
+	} );
+
+	it( 'is the variation a save was written into, for the save after it', () => {
+		// The site's styles are left equal to the variation as its file now reads.
+		const now = { ...evening, styles: tweaked.styles };
+		const afterSave = nextStyleClaim( {
+			hasEdits: false,
+			saved: true,
+			atSave: 'Evening',
+			styles: tweaked,
+			variations: [ now ],
+		} );
+		expect( afterSave ).toBe( 'Evening' );
+		expect(
+			nextStyleClaim( {
+				hasEdits: true,
+				saved: true,
+				current: afterSave,
+				styles: { styles: { ...tweaked.styles, spacing: { gap: 0 } } },
+				variations: [ now ],
+			} )
+		).toBe( 'Evening' );
+	} );
+
+	it( 'stands as the last save had it where that save left something on the site', () => {
+		expect(
+			nextStyleClaim( {
+				hasEdits: false,
+				saved: true,
+				atSave: 'Evening',
+				styles: loose,
+				variations,
+			} )
+		).toBe( 'Evening' );
+		expect(
+			nextStyleClaim( {
+				hasEdits: false,
+				saved: true,
+				atSave: undefined,
+				styles: loose,
+				variations,
+			} )
+		).toBeUndefined();
+	} );
+
+	it( 'goes back to what the last save had when a pick is undone', () => {
+		expect(
+			nextStyleClaim( {
+				hasEdits: false,
+				saved: true,
+				atSave: undefined,
+				current: 'Evening',
+				styles: loose,
+				variations,
+			} )
+		).toBeUndefined();
 	} );
 } );
 

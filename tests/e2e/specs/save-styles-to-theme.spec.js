@@ -545,6 +545,14 @@ test.describe( 'Saving styles in the Site Editor', () => {
 				)
 		).toBeVisible();
 		expect( await site.themeFile( 'theme.json' ) ).toBe( afterFirst );
+		// Said once: the notice stands for WordPress's own, and no snackbar repeats it.
+		await expect(
+			snackbar(
+				second,
+				/The theme’s files changed since this was loaded/
+			)
+		).toHaveCount( 0 );
+		await expect( second.getByText( 'Saving failed.' ) ).toHaveCount( 0 );
 
 		// Reloaded, with the notice's own button, it has the theme as it is, and its save adds to it.
 		await second
@@ -609,6 +617,13 @@ test.describe( 'Saving styles in the Site Editor', () => {
 				'These styles have customizations that aren’t in the theme.'
 			);
 		await expect( customized ).toBeVisible();
+		await expect( customized ).toContainText(
+			'Save to theme writes them to theme.json.'
+		);
+		// Once, where this screen shows it.
+		await expect(
+			snackbar( page, 'These styles have customizations' )
+		).toHaveCount( 0 );
 
 		// A new change is written, and what was there before it stays where it was.
 		await editStyles( page, id, {
@@ -623,6 +638,7 @@ test.describe( 'Saving styles in the Site Editor', () => {
 		).toBeVisible();
 		let file = JSON.parse( await site.themeFile( 'theme.json' ) );
 		expect( file.styles ).toEqual( { typography: { lineHeight: '1.9' } } );
+		const fileAfterFirst = await site.themeFile( 'theme.json' );
 		let stored = await requestUtils.rest( {
 			path: `/wp/v2/global-styles/${ id }`,
 			params: { context: 'edit' },
@@ -635,9 +651,11 @@ test.describe( 'Saving styles in the Site Editor', () => {
 			.getByRole( 'region', { name: 'Editor content' } )
 			.getByRole( 'button', { name: 'Save to theme', exact: true } )
 			.click();
-		await expect(
-			snackbar( page, 'Saved to theme · theme.json' )
-		).toBeVisible();
+		// The snackbar of the save before may still be up: the file says when this one is done.
+		await expect
+			.poll( () => site.themeFile( 'theme.json' ) )
+			.not.toBe( fileAfterFirst );
+		await expect( customized ).toHaveCount( 0 );
 		file = JSON.parse( await site.themeFile( 'theme.json' ) );
 		expect( file.styles.color.background ).toBe( '#c0ffee' );
 		stored = await requestUtils.rest( {
@@ -698,6 +716,209 @@ test.describe( 'Saving styles in the Site Editor', () => {
 				'These styles have customizations that aren’t in the theme.'
 			)
 		).toHaveCount( 0 );
+	} );
+
+	test( 'says nothing of a font from the library, which no file can take', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const themeJson = await site.themeFile( 'theme.json' );
+		const id = await openSiteEditor( { admin, page } );
+		const uploads = new URL( '/wp-content/uploads', page.url() ).href;
+
+		// Installed from the Font Library, on the theme's own styles.
+		await editStyles( page, id, {
+			settings: {
+				typography: {
+					fontFamilies: {
+						custom: [
+							{
+								slug: 'uploaded',
+								name: 'Uploaded',
+								fontFamily: 'Uploaded, serif',
+								fontFace: [
+									{
+										fontFamily: 'Uploaded',
+										src: `${ uploads }/fonts/uploaded.woff2`,
+									},
+								],
+							},
+						],
+					},
+				},
+			},
+		} );
+		await saveInSiteEditor( page );
+
+		// The save says where it stayed, once.
+		const content = page.getByRole( 'region', { name: 'Editor content' } );
+		await expect(
+			content.getByText( /“Uploaded” is in this site’s uploads/ )
+		).toBeVisible();
+		await expect(
+			snackbar( page, /“Uploaded” is in this site’s uploads/ )
+		).toHaveCount( 0 );
+		expect( await site.themeFile( 'theme.json' ) ).toBe( themeJson );
+
+		// And the next session is offered nothing for it: Save to theme would write nothing.
+		await openSiteEditor( { admin, page } );
+		const stored = await requestUtils.rest( {
+			path: `/wp/v2/global-styles/${ id }`,
+			params: { context: 'edit' },
+		} );
+		expect( stored.settings.typography.fontFamilies.custom[ 0 ].slug ).toBe(
+			'uploaded'
+		);
+		expect( stored.pattern_builder_styles ).toEqual( { unsaved: null } );
+		await expect(
+			page.getByText( /These styles (have customizations|build on)/ )
+		).toHaveCount( 0 );
+		await expect(
+			page.getByRole( 'button', { name: 'Save to theme' } )
+		).toHaveCount( 0 );
+	} );
+
+	test( 'says which variation styles from before build on, and Save to theme writes theme.json as it says', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await site.writeThemeFile( 'styles/dark.json', DARK );
+		const id = await openSiteEditor( { admin, page } );
+		const dark = await page.evaluate( () => {
+			const variation = window.wp.data
+				.select( 'core' )
+				.__experimentalGetCurrentThemeGlobalStylesVariations()
+				.find( ( { title } ) => title === 'Dark' );
+
+			return { settings: variation.settings, styles: variation.styles };
+		} );
+
+		// The variation and a change to it, saved while saves of styles stayed on the site.
+		await site.setSaveToTheme( false );
+		await requestUtils.rest( {
+			method: 'POST',
+			path: `/wp/v2/global-styles/${ id }`,
+			data: {
+				settings: dark.settings,
+				styles: {
+					...dark.styles,
+					typography: { lineHeight: '1.9' },
+				},
+			},
+		} );
+		await site.setSaveToTheme( true );
+
+		await openSiteEditor( { admin, page } );
+		const content = page.getByRole( 'region', { name: 'Editor content' } );
+		await expect(
+			content.getByText(
+				'These styles build on “Dark”. Save them as the theme’s default styles (theme.json), or choose “Dark” again to save changes to that variation.'
+			)
+		).toBeVisible();
+
+		const before = await site.themeFile( 'theme.json' );
+		await content
+			.getByRole( 'button', { name: 'Save to theme', exact: true } )
+			.click();
+		await expect
+			.poll( () => site.themeFile( 'theme.json' ) )
+			.not.toBe( before );
+		expect( await site.themeFile( 'styles/dark.json' ) ).toBe( DARK );
+		expect(
+			JSON.parse( await site.themeFile( 'theme.json' ) ).styles.typography
+				.lineHeight
+		).toBe( '1.9' );
+		await expect(
+			content.getByText( /These styles build on/ )
+		).toHaveCount( 0 );
+	} );
+
+	test( 'says each save is of the variation the styles equalled after the last save or pick', async ( {
+		admin,
+		page,
+		site,
+	} ) => {
+		await site.writeThemeFile( 'styles/dark.json', DARK );
+		const id = await openSiteEditor( { admin, page } );
+
+		// What each save of styles said it was of: null for nothing said.
+		const said = [];
+		page.on( 'request', ( request ) => {
+			if (
+				request.method() !== 'GET' &&
+				/global-styles(\/|%2F)\d+/.test( request.url() )
+			) {
+				const claim =
+					request.headers()[ 'x-pattern-builder-style-variation' ];
+				said.push( claim === undefined ? null : claim );
+			}
+		} );
+		const saveAndWait = async ( path ) => {
+			const count = said.length;
+			await saveInSiteEditor( page );
+			await expect.poll( () => said.length ).toBe( count + 1 );
+			await expect(
+				snackbar( page, `Saved to theme · ${ path }` )
+			).toBeVisible();
+			await expect
+				.poll( async () => ( await editorStyles( page, id ) ).dirty )
+				.toBe( false );
+		};
+
+		// On the theme's own styles: the first save has nothing to go by, the second has the first.
+		await editStyles( page, id, {
+			styles: { typography: { lineHeight: '1.9' } },
+		} );
+		await saveAndWait( 'theme.json' );
+		await editStyles( page, id, {
+			styles: { typography: { letterSpacing: '1px' } },
+		} );
+		await saveAndWait( 'theme.json' );
+		expect( said ).toEqual( [ null, '' ] );
+
+		// A variation is picked and changed: that save is of it, and so is the one after.
+		const dark = await page.evaluate( () => {
+			const variation = window.wp.data
+				.select( 'core' )
+				.__experimentalGetCurrentThemeGlobalStylesVariations()
+				.find( ( { title } ) => title === 'Dark' );
+
+			return { settings: variation.settings, styles: variation.styles };
+		} );
+		await editStyles( page, id, dark );
+		await editStyles( page, id, {
+			styles: {
+				...dark.styles,
+				color: { ...dark.styles.color, background: '#1a2b3c' },
+			},
+		} );
+		await saveAndWait( 'styles/dark.json' );
+		const now = await page.evaluate(
+			( recordId ) =>
+				window.wp.data
+					.select( 'core' )
+					.getEntityRecord( 'root', 'globalStyles', recordId ).styles,
+			id
+		);
+		await editStyles( page, id, {
+			styles: { ...now, color: { ...now.color, text: '#fafafa' } },
+		} );
+		await saveAndWait( 'styles/dark.json' );
+		expect( said.slice( 2 ) ).toEqual( [ 'Dark', 'Dark' ] );
+
+		const file = JSON.parse( await site.themeFile( 'styles/dark.json' ) );
+		expect( file.styles.color ).toEqual( {
+			background: '#1a2b3c',
+			text: '#fafafa',
+		} );
+		// The theme's own styles took the first two saves and nothing of the variation's.
+		expect(
+			JSON.parse( await site.themeFile( 'theme.json' ) ).styles.color
+		).toBeUndefined();
 	} );
 
 	test( 'is WordPress’s own save with the switch off', async ( {
@@ -1225,15 +1446,24 @@ test.describe( 'A preset of colors or of typography, chosen in the Styles screen
 		await navigation
 			.getByRole( 'button', { name: 'Styles', exact: true } )
 			.click();
-		// And this screen says the site holds something the theme doesn't, with the way out.
-		const customized = page.getByTestId( 'snackbar' ).filter( {
-			hasText:
-				'These styles have customizations that aren’t in the theme.',
+		// The list left on the site is one no file can take, so Save to theme is not offered
+		// for it: the save that left it said so, once.
+		await page.evaluate( async () => {
+			const { resolveSelect } = window.wp.data;
+			const id =
+				await resolveSelect(
+					'core'
+				).__experimentalGetCurrentGlobalStylesId();
+			await resolveSelect( 'core' ).getEntityRecord(
+				'root',
+				'globalStyles',
+				id
+			);
 		} );
-		await expect( customized ).toBeVisible();
+		await expect( styles ).toBeVisible();
 		await expect(
-			customized.getByRole( 'button', { name: 'Save to theme' } )
-		).toBeVisible();
+			page.getByText( /These styles (have customizations|build on)/ )
+		).toHaveCount( 0 );
 
 		await styles.getByRole( 'button', { name: 'More' } ).click();
 		await page.getByRole( 'menuitem', { name: 'Additional CSS' } ).click();

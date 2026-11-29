@@ -25,15 +25,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class Pattern_Builder_Styles_To_Theme {
 	/**
-	 * How much of a style variation the saved styles still have to set, as a share of the
-	 * places it sets a value, to be that variation with changes when the editor or the
-	 * site's own copy says they are.
-	 */
-	const VARIATION_SHARE = 0.5;
-
-	/**
-	 * The request header the editor names the style variation in that was chosen since the
-	 * styles were last saved: its title, or nothing for the theme's own styles.
+	 * The request header the editor names the style variation in that a save is of, the one
+	 * the styles equalled after the last save or pick in its page: its title, or nothing for
+	 * the theme's own styles.
 	 */
 	const VARIATION_HEADER = 'X-Pattern-Builder-Style-Variation';
 
@@ -68,6 +62,19 @@ class Pattern_Builder_Styles_To_Theme {
 		array( 'background', 'backgroundImage' ),
 		array( 'spacing', 'units' ),
 	);
+
+	/**
+	 * The field of a Global Styles response that says what Save to theme would write: what
+	 * `unsaved()` returns, under `unsaved`.
+	 */
+	const STATE_FIELD = 'pattern_builder_styles';
+
+	/**
+	 * Whether a plan is being made only to be looked at: nothing is brought into the theme.
+	 *
+	 * @var bool
+	 */
+	private static $dry = false;
 
 	/**
 	 * The files a save has brought into the theme, to take out again if the save fails.
@@ -297,6 +304,127 @@ class Pattern_Builder_Styles_To_Theme {
 	}
 
 	/**
+	 * What Save to theme would write of the site's styles as they are stored: asked of the
+	 * same plan that button's save follows, with nothing written and nothing copied.
+	 *
+	 * @return array|null { path: the file it would write, as the theme names it; buildsOn: the
+	 * title of the style variation whose lists of presets the site's styles hold whole, or ''
+	 * }, or null when it would change no file.
+	 */
+	public static function unsaved() {
+		if ( ! current_user_can( 'edit_theme_options' ) ) {
+			return null;
+		}
+
+		// Read without making the post, as core makes it for whoever asks for its ID.
+		$post   = WP_Theme_JSON_Resolver::get_user_data_from_wp_global_styles( wp_get_theme(), false );
+		$stored = isset( $post['post_content'] ) ? json_decode( (string) $post['post_content'], true ) : null;
+		if ( ! is_array( $stored ) || empty( $stored['isGlobalStylesUserThemeJSON'] ) ) {
+			return null;
+		}
+
+		$user = self::settings_and_styles( ( new WP_Theme_JSON( $stored, 'custom' ) )->get_raw_data() );
+		if ( ! array_filter( $user ) ) {
+			return null;
+		}
+
+		Pattern_Builder_Theme_Json::forget();
+		self::$dry = true;
+		try {
+			$plan = self::plan(
+				$user,
+				array(
+					'editor' => true,
+					'all'    => true,
+				)
+			);
+		} finally {
+			self::$dry = false;
+		}
+
+		if ( is_wp_error( $plan ) || null === $plan['data'] ) {
+			return null;
+		}
+
+		return array(
+			'path'     => $plan['path'],
+			'buildsOn' => 'theme.json' === $plan['path'] ? self::built_on( $user ) : '',
+		);
+	}
+
+	/**
+	 * The style variation a set of styles holds every list of presets of, each list whole and
+	 * as the variation has it. Nothing is weighed: of two such variations the one with more
+	 * lists is named, and neither when they have as many.
+	 *
+	 * @param array $user { settings, styles } as core returns them.
+	 * @return string The variation's title, or '' for none.
+	 */
+	private static function built_on( $user ) {
+		$held  = self::take_presets( $user );
+		$found = '';
+		$size  = 0;
+
+		foreach ( self::variation_files() as $variation ) {
+			if ( self::is_partial( $variation['normal'] ) ) {
+				continue;
+			}
+
+			$normal = self::settings_and_styles( $variation['normal'] );
+			$count  = 0;
+			foreach ( self::take_presets( $normal ) as $key => $preset ) {
+				if ( empty( $preset['value']['theme'] ) || ! is_array( $preset['value']['theme'] ) ) {
+					continue;
+				}
+				if ( ! isset( $held[ $key ]['value']['theme'] ) || ! Pattern_Builder_Json_Text::same( $held[ $key ]['value']['theme'], $preset['value']['theme'] ) ) {
+					continue 2;
+				}
+				++$count;
+			}
+
+			if ( $count > $size ) {
+				$found = (string) $variation['normal']['title'];
+				$size  = $count;
+			} elseif ( $count && $count === $size ) {
+				$found = '';
+			}
+		}
+
+		return $found;
+	}
+
+	/**
+	 * Says, with the site's Global Styles as the REST API gives them, what Save to theme would
+	 * write of them. Hooked to `rest_request_after_callbacks`, which the copy printed with the
+	 * Site Editor's page passes through as well.
+	 *
+	 * @param \WP_HTTP_Response|WP_Error|mixed $response The response.
+	 * @param array|mixed                      $handler  The route's handler.
+	 * @param WP_REST_Request|mixed            $request  The request.
+	 * @return mixed The response.
+	 */
+	public static function name_what_is_unsaved( $response, $handler, $request ) {
+		$callback = is_array( $handler ) && isset( $handler['callback'] ) ? $handler['callback'] : null;
+		if ( ! $response instanceof WP_REST_Response || $response->is_error() || ! $request instanceof WP_REST_Request || ! is_array( $callback ) || 2 !== count( $callback ) ) {
+			return $response;
+		}
+		if ( ! $callback[0] instanceof WP_REST_Global_Styles_Controller || ! in_array( $callback[1], array( 'get_item', 'update_item' ), true ) || ! Pattern_Builder_Save_To_Theme::is_enabled() || ! wp_is_block_theme() ) {
+			return $response;
+		}
+
+		$post = WP_Theme_JSON_Resolver::get_user_data_from_wp_global_styles( wp_get_theme(), false );
+		$data = $response->get_data();
+		if ( ! is_array( $data ) || ! isset( $post['ID'] ) || (int) $post['ID'] !== (int) $request['id'] ) {
+			return $response;
+		}
+
+		$data[ self::STATE_FIELD ] = array( 'unsaved' => self::unsaved() );
+		$response->set_data( $data );
+
+		return $response;
+	}
+
+	/**
 	 * Takes back what a save that failed did to the theme.
 	 *
 	 * @param array|null $original { path, text or false } for the file the save wrote, to put
@@ -474,6 +602,10 @@ class Pattern_Builder_Styles_To_Theme {
 				'before'   => $stood,
 				'all'      => $all,
 				'lists'    => self::variation_lists(),
+				'into'     => null === $variation ? array() : array(
+					'title' => (string) $variation['normal']['title'],
+					'path'  => $relative,
+				),
 			)
 		);
 		if ( is_wp_error( $folded ) ) {
@@ -572,6 +704,7 @@ class Pattern_Builder_Styles_To_Theme {
 		$stood      = self::settings_and_styles( isset( $options['before'] ) && is_array( $options['before'] ) ? $options['before'] : array() );
 		$stood_sets = self::take_presets( $stood );
 		$lists      = isset( $options['lists'] ) && is_array( $options['lists'] ) ? $options['lists'] : array();
+		$into       = isset( $options['into']['title'], $options['into']['path'] ) ? $options['into'] : array();
 		$in_the_way = array();
 		$version_2  = ! $variation && isset( $file['version'] ) && 2 === (int) $file['version'];
 
@@ -708,6 +841,13 @@ class Pattern_Builder_Styles_To_Theme {
 			foreach ( isset( $lists[ $key ] ) ? $lists[ $key ] : array() as $title => $theirs ) {
 				if ( isset( $origins['theme'] ) && ! $variation && Pattern_Builder_Json_Text::same( $theirs, $origins['theme'] ) && ! Pattern_Builder_Json_Text::same( $theirs, $seen ) ) {
 					$picked = (string) $title;
+				}
+			}
+			if ( $variation && $into && isset( $origins['theme'] ) ) {
+				foreach ( isset( $lists[ $key ] ) ? $lists[ $key ] : array() as $title => $theirs ) {
+					if ( (string) $title !== $into['title'] && Pattern_Builder_Json_Text::same( $theirs, $origins['theme'] ) && ! Pattern_Builder_Json_Text::same( $theirs, $seen ) ) {
+						$notes[] = self::saved_into( $path, (string) $title, $into );
+					}
 				}
 			}
 			$declined_before = count( $declined );
@@ -882,6 +1022,30 @@ class Pattern_Builder_Styles_To_Theme {
 			'kept'  => $kept,
 			'notes' => $notes,
 		);
+	}
+
+	/**
+	 * What to say of a save that put one style variation's list of presets into another's
+	 * file: the person chose colors or typography over a variation, and its file took them.
+	 *
+	 * @param string[] $path  Where the list is, from `settings` down.
+	 * @param string   $title The variation the list is of.
+	 * @param array    $into  { title, path } of the variation whose file was written.
+	 * @return string
+	 */
+	private static function saved_into( $path, $title, $into ) {
+		if ( in_array( 'color', $path, true ) ) {
+			/* translators: 1: the style variation chosen, 2: the style variation written, 3: its file. */
+			$words = __( 'The colors of “%1$s” were saved into “%2$s” · %3$s.', 'pattern-builder' );
+		} elseif ( in_array( 'typography', $path, true ) ) {
+			/* translators: 1: the style variation chosen, 2: the style variation written, 3: its file. */
+			$words = __( 'The typography of “%1$s” was saved into “%2$s” · %3$s.', 'pattern-builder' );
+		} else {
+			/* translators: 1: the style variation chosen, 2: the style variation written, 3: its file. */
+			$words = __( 'The presets of “%1$s” were saved into “%2$s” · %3$s.', 'pattern-builder' );
+		}
+
+		return sprintf( $words, $title, $into['title'], $into['path'] );
 	}
 
 	/**
@@ -1323,6 +1487,14 @@ class Pattern_Builder_Styles_To_Theme {
 			return null;
 		}
 
+		if ( self::$dry ) {
+			// Where it would go matters to nobody: that it would go is what is asked.
+			$image['url'] = 'file:./' . basename( $file );
+			unset( $image['id'] );
+
+			return in_array( strtolower( (string) pathinfo( $file, PATHINFO_EXTENSION ) ), Pattern_Builder_Assets::IMAGE_TYPES, true ) ? $image : null;
+		}
+
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file in the uploads folder.
 		$stored = Pattern_Builder_Assets::store( basename( $file ), (string) file_get_contents( $file ), 'theme' );
 		if ( is_wp_error( $stored ) ) {
@@ -1341,7 +1513,7 @@ class Pattern_Builder_Styles_To_Theme {
 	 * The style variation whose file a save belongs in, when something says it is one.
 	 * Nothing is read into a likeness, and nothing is weighed.
 	 *
-	 * - `claimed`: the editor says the variation was chosen since the styles were last saved.
+	 * - `claimed`: the editor says the save is of the variation.
 	 *   Its word for the theme's own styles ends the matter.
 	 * - `contained`: with no word from the editor, the site's styles as they stood before
 	 *   this save held every value the variation sets, whatever else they held, and the save
