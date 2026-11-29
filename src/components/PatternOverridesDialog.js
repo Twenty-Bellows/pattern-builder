@@ -1,12 +1,20 @@
 import { __, sprintf } from '@wordpress/i18n';
 import { Button, Flex, FlexItem, Modal } from '@wordpress/components';
-import { useEffect, useState } from '@wordpress/element';
+import { store as coreStore } from '@wordpress/core-data';
+import { useDispatch, useSelect } from '@wordpress/data';
+import { store as editorStore } from '@wordpress/editor';
+import { useEffect, useRef, useState } from '@wordpress/element';
 
 import { describePost } from './PatternConversionDialog';
 import {
+	OVERRIDES_IN_USE,
 	answerOverrideQuestion,
+	askAboutOverrides,
 	onOverrideQuestion,
+	withoutFailureNotice,
 } from '../utils/overrideChangeGuard';
+import { confirmOverridesOnce } from '../utils/overrideConfirmation';
+import { THEME_PATTERN } from '../utils/patternSettings';
 
 /**
  * One line for a place that fills a pattern's overrides.
@@ -34,12 +42,62 @@ export function describePlace( place ) {
 }
 
 /**
+ * Turns the server's refusal of a theme pattern's save into the question it stands for.
+ *
+ * The server will not store a change that takes a name away from places that fill it
+ * unless it is told the person was shown them, and that holds for every way a save is
+ * made. So the editor does not guess beforehand: it saves, and when the answer is that
+ * refusal it asks, with the places the refusal carries, and saves again with the person's
+ * word if they give it.
+ */
+function useRefusedSave() {
+	const refusal = useSelect( ( select ) => {
+		const { getCurrentPostType, getCurrentPostId } = select( editorStore );
+
+		if ( getCurrentPostType() !== THEME_PATTERN ) {
+			return null;
+		}
+
+		const error = select( coreStore ).getLastEntitySaveError(
+			'postType',
+			THEME_PATTERN,
+			getCurrentPostId()
+		);
+
+		return error?.code === OVERRIDES_IN_USE ? error : null;
+	}, [] );
+	const { savePost } = useDispatch( editorStore );
+	const asked = useRef( null );
+
+	useEffect( () => {
+		if ( ! refusal || asked.current === refusal ) {
+			return;
+		}
+
+		asked.current = refusal;
+		// The question says what the editor's notice of a failed save would.
+		withoutFailureNotice();
+		askAboutOverrides( {
+			removed: refusal.data?.removed || [],
+			added: refusal.data?.added || [],
+			places: refusal.data?.places || [],
+		} ).then( ( goAhead ) => {
+			if ( goAhead ) {
+				confirmOverridesOnce();
+				savePost();
+			}
+		} );
+	}, [ refusal, savePost ] );
+}
+
+/**
  * Asks before a save that turns off or renames overrides some place already fills.
  */
 export function PatternOverridesDialog() {
 	const [ question, setQuestion ] = useState( null );
 
 	useEffect( () => onOverrideQuestion( setQuestion ), [] );
+	useRefusedSave();
 
 	if ( ! question ) {
 		return null;

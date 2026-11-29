@@ -36,13 +36,16 @@ const record = {
 describe( 'the fields module', () => {
 	it( 'adds to fields the server registered, and to no other', () => {
 		expect( Object.keys( fields ).sort() ).toEqual( [
+			'additionalMetadata',
 			'blockTypes',
 			'categories',
+			'description',
 			'inserter',
 			'pattern-slug',
 			'postTypes',
 			'synced',
 			'templateTypes',
+			'viewportWidth',
 		] );
 	} );
 
@@ -63,26 +66,36 @@ describe( 'the fields module', () => {
 		expect( fields.synced.getValue( { item: record } ) ).toBe( true );
 	} );
 
-	it( 'shows the post types a pattern is a starter for by their labels', () => {
-		const field = { elements: [ { value: 'page', label: 'Page' } ] };
-
-		expect( fields.postTypes.render( { item: record, field } ) ).toBe(
-			'Page, event'
+	it( 'writes an emptied field as something a save takes away', () => {
+		expect( fields.viewportWidth.setValue( { value: undefined } ) ).toEqual(
+			{ viewportWidth: null }
 		);
-		expect( fields.postTypes.render( { item: {}, field } ) ).toBe( '' );
+		expect( fields.viewportWidth.setValue( { value: '' } ) ).toEqual( {
+			viewportWidth: null,
+		} );
+		expect( fields.viewportWidth.setValue( { value: 1200 } ) ).toEqual( {
+			viewportWidth: 1200,
+		} );
+		expect( fields.description.setValue( { value: undefined } ) ).toEqual( {
+			description: '',
+		} );
+		expect(
+			fields.additionalMetadata.setValue( { value: undefined } )
+		).toEqual( { additionalMetadata: '' } );
+	} );
+
+	it( 'edits the lists with controls that take anything typed', () => {
+		for ( const id of [ 'postTypes', 'blockTypes', 'templateTypes' ] ) {
+			expect( typeof fields[ id ].Edit ).toBe( 'function' );
+			// A list of elements would have the form refuse whatever is not on it.
+			expect( fields[ id ].elements ).toBeUndefined();
+			expect( fields[ id ].getElements ).toBeUndefined();
+		}
 	} );
 
 	it( 'gives the categories a control and a way to show them', () => {
 		expect( typeof fields.categories.Edit ).toBe( 'function' );
 		expect( typeof fields.categories.render ).toBe( 'function' );
-	} );
-
-	it( 'suggests the template types WordPress has', () => {
-		expect(
-			fields.templateTypes.elements.map( ( element ) => element.value )
-		).toEqual(
-			expect.arrayContaining( [ 'front-page', 'single', '404' ] )
-		);
 	} );
 } );
 

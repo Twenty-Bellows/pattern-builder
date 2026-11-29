@@ -18,6 +18,29 @@ const OLD_PANELS = [
 ];
 
 /**
+ * A block type no site registers under that name: a template part of one area.
+ */
+const FOOTER_PART = 'core/template-part/footer';
+
+/**
+ * Waits for the pattern file to have lost what the settings tests put in its header.
+ *
+ * @param {Object} site The site under test.
+ */
+async function expectEmptied( site ) {
+	await expect
+		.poll( () => site.themeFile( SYNCED_FILE ) )
+		.not.toContain( 'Described in a browser test.' );
+
+	const file = await site.themeFile( SYNCED_FILE );
+	expect( file ).not.toContain( 'Viewport Width' );
+	expect( file ).not.toContain( 'browser' );
+	expect( file ).not.toContain( FOOTER_PART );
+	expect( file ).not.toContain( 'archive-product' );
+	expect( file ).toContain( ' * Title: Theme Synced Pattern' );
+}
+
+/**
  * Shows a pattern's settings: the plugin's panel, or on a WordPress that lists a theme
  * pattern's settings itself, the pattern's tab of the settings sidebar.
  *
@@ -104,6 +127,11 @@ test.describe( 'A theme pattern’s settings, before WordPress 7.2', () => {
 		await panel.getByLabel( 'Keywords' ).fill( 'browser' );
 		await panel.getByLabel( 'Keywords' ).press( 'Enter' );
 		await panel.getByLabel( 'Viewport Width' ).fill( '1200' );
+		// Neither is on the list this site offers: a file may name what a site lacks.
+		await panel.getByLabel( 'Block Types' ).fill( FOOTER_PART );
+		await panel.getByLabel( 'Block Types' ).press( 'Enter' );
+		await panel.getByLabel( 'Template Types' ).fill( 'archive-product' );
+		await panel.getByLabel( 'Template Types' ).press( 'Enter' );
 
 		await patternBuilder.save();
 
@@ -116,6 +144,8 @@ test.describe( 'A theme pattern’s settings, before WordPress 7.2', () => {
 		expect( file ).toContain( ' * Post Types: page' );
 		expect( file ).toContain( ' * Keywords: browser' );
 		expect( file ).toContain( ' * Viewport Width: 1200' );
+		expect( file ).toContain( ` * Block Types: ${ FOOTER_PART }` );
+		expect( file ).toContain( ' * Template Types: archive-product' );
 		expect( file ).toContain( ' * Categories: text' );
 		expect( file ).toContain( ' * Synced: yes' );
 
@@ -138,6 +168,16 @@ test.describe( 'A theme pattern’s settings, before WordPress 7.2', () => {
 		await expect( reloaded.getByLabel( 'Viewport Width' ) ).toHaveValue(
 			'1200'
 		);
+
+		// And every one of them can be emptied again.
+		await reloaded.getByLabel( 'Description' ).fill( '' );
+		await reloaded.getByLabel( 'Viewport Width' ).fill( '' );
+		for ( const label of [ 'Keywords', 'Block Types', 'Template Types' ] ) {
+			await reloaded.getByLabel( label ).press( 'Backspace' );
+		}
+
+		await patternBuilder.save();
+		await expectEmptied( site );
 
 		expect( await site.debugLog() ).toBe( '' );
 		expect( browserErrors ).toEqual( [] );
@@ -220,7 +260,16 @@ test.describe( 'A theme pattern’s settings, on WordPress 7.2', () => {
 		await summary
 			.getByRole( 'button', { name: 'Edit Starter pattern for' } )
 			.click();
+		// The post types a person writes in are offered, and any other can be typed.
+		await expect(
+			page.getByRole( 'option', { name: 'Media', exact: true } )
+		).toHaveCount( 0 );
 		await page.getByRole( 'option', { name: 'Page', exact: true } ).click();
+		const starter = page.getByRole( 'combobox', {
+			name: 'Starter pattern for',
+		} );
+		await starter.fill( 'product' );
+		await starter.press( 'Enter' );
 		await page.keyboard.press( 'Escape' );
 		await page.keyboard.press( 'Escape' );
 
@@ -237,6 +286,11 @@ test.describe( 'A theme pattern’s settings, on WordPress 7.2', () => {
 		await summary.getByLabel( 'Keywords' ).fill( 'browser' );
 		await summary.getByLabel( 'Keywords' ).press( 'Enter' );
 		await summary.getByLabel( 'Viewport Width' ).fill( '1200' );
+		// Neither is on the list this site offers: a file may name what a site lacks.
+		await summary.getByLabel( 'Block Types' ).fill( FOOTER_PART );
+		await summary.getByLabel( 'Block Types' ).press( 'Enter' );
+		await summary.getByLabel( 'Template Types' ).fill( 'archive-product' );
+		await summary.getByLabel( 'Template Types' ).press( 'Enter' );
 
 		await patternBuilder.save();
 
@@ -246,9 +300,11 @@ test.describe( 'A theme pattern’s settings, on WordPress 7.2', () => {
 		const file = await site.themeFile( SYNCED_FILE );
 		expect( file ).toContain( ' * Title: Theme Synced Pattern' );
 		expect( file ).toContain( ' * Inserter: no' );
-		expect( file ).toContain( ' * Post Types: page' );
+		expect( file ).toContain( ' * Post Types: page, product' );
 		expect( file ).toContain( ' * Keywords: browser' );
 		expect( file ).toContain( ' * Viewport Width: 1200' );
+		expect( file ).toContain( ` * Block Types: ${ FOOTER_PART }` );
+		expect( file ).toContain( ' * Template Types: archive-product' );
 		expect( file ).toContain( ' * Categories: text' );
 		expect( file ).toContain( ' * Synced: yes' );
 
@@ -264,8 +320,23 @@ test.describe( 'A theme pattern’s settings, on WordPress 7.2', () => {
 		).not.toBeChecked();
 		await expect( summary.getByLabel( 'Synced' ) ).toBeChecked();
 		await expect(
-			summary.getByText( 'Page', { exact: true } )
+			summary.getByText( 'Page, product', { exact: true } )
 		).toBeVisible();
+
+		// And every one of them can be emptied again.
+		await summary
+			.getByRole( 'button', { name: 'Edit Description' } )
+			.click();
+		await page.getByRole( 'textbox', { name: 'Description' } ).fill( '' );
+		await page.keyboard.press( 'Escape' );
+		await summary.getByText( 'Advanced', { exact: true } ).click();
+		await summary.getByLabel( 'Viewport Width' ).fill( '' );
+		for ( const label of [ 'Keywords', 'Block Types', 'Template Types' ] ) {
+			await summary.getByLabel( label ).press( 'Backspace' );
+		}
+
+		await patternBuilder.save();
+		await expectEmptied( site );
 
 		expect( await site.debugLog() ).toBe( '' );
 		expect( browserErrors ).toEqual( [] );
@@ -297,13 +368,23 @@ test.describe( 'A theme pattern', () => {
 		await actions.click();
 
 		const menu = page.getByRole( 'menu', { name: 'Actions' } );
-		await expect( menu.getByRole( 'menuitem' ) ).toHaveText( [
-			'Duplicate',
-			'Export JSON',
-			'Export markup',
-			'Convert to User Pattern',
-			'Delete',
-		] );
+		await expect( menu.getByRole( 'menuitem' ) ).toHaveText(
+			site.isWordPress( '>= 7.2' )
+				? [
+						'Duplicate…',
+						'Export JSON',
+						'Export markup',
+						'Move to site',
+						'Delete',
+				  ]
+				: [
+						'Duplicate',
+						'Export JSON',
+						'Export markup',
+						'Convert to User Pattern',
+						'Delete',
+				  ]
+		);
 
 		// A pattern in use is still asked about before it is deleted.
 		await menu.getByRole( 'menuitem', { name: 'Delete' } ).click();
@@ -422,6 +503,11 @@ test.describe( 'A block in a theme pattern', () => {
 
 		// Renaming the block now would strand what the page holds, so Save asks.
 		await patternBuilder.edit( SYNCED );
+		// A save that asks nothing first, so that its notice is up when the next is cancelled.
+		const panel = await showSettings( patternBuilder, site );
+		await panel.getByLabel( 'Show in inserter' ).uncheck();
+		await patternBuilder.save();
+
 		await patternBuilder.selectBlock( 'Block: Heading' );
 		await settings.getByLabel( 'Name', { exact: true } ).fill( 'Headline' );
 		await patternBuilder.pressSave();
@@ -568,6 +654,13 @@ test.describe( 'A site pattern’s settings', () => {
 		await expect(
 			patternBuilder.settings.getByLabel( 'Allow overrides' )
 		).toBeVisible();
+		// From 7.2 the block's panel is on the Content tab, and Advanced on the next.
+		const otherTab = patternBuilder.settings.getByRole( 'tab', {
+			name: 'Settings',
+		} );
+		if ( await otherTab.count() ) {
+			await otherTab.click();
+		}
 		await patternBuilder.settings
 			.getByRole( 'button', { name: 'Advanced', exact: true } )
 			.click();
@@ -578,5 +671,217 @@ test.describe( 'A site pattern’s settings', () => {
 		).toBeHidden();
 
 		expect( browserErrors ).toEqual( [] );
+	} );
+} );
+
+test.describe( 'A save that would strand what a page holds', () => {
+	const SAMPLE = 'simple-theme/binding-sample';
+	const SAMPLE_FILE = 'patterns/binding_sample.php';
+
+	test( 'is asked about when it is made with other changes at once, and nothing is written first', async ( {
+		page,
+		patternBuilder,
+		requestUtils,
+		site,
+	} ) => {
+		await requestUtils.createPage( {
+			title: 'Fills the header',
+			status: 'publish',
+			content: `<!-- wp:pattern {"slug":"${ SAMPLE }","content":{"Header":{"content":"Mine"}}} /-->`,
+		} );
+		const { title } = await requestUtils.rest( {
+			path: '/wp/v2/settings',
+		} );
+
+		await patternBuilder.edit( SAMPLE );
+		await patternBuilder.selectBlock( 'Block: Heading' );
+		await patternBuilder.settings
+			.getByLabel( 'Name', { exact: true } )
+			.fill( 'Headline' );
+
+		// Something else to save, which has the editor list what it is about to save and
+		// save each on its own, without asking anything first.
+		await page.evaluate( () =>
+			window.wp.data
+				.dispatch( 'core' )
+				.editEntityRecord( 'root', 'site', undefined, {
+					title: 'Changed in a browser test',
+				} )
+		);
+
+		try {
+			await page
+				.getByRole( 'region', { name: 'Editor top bar' } )
+				.getByRole( 'button', { name: /^Save/ } )
+				.click();
+			await page
+				.getByRole( 'region', { name: /publish|save/i } )
+				.getByRole( 'button', { name: 'Save', exact: true } )
+				.first()
+				.click();
+
+			// The file was not written, and the editor asks what the server refused.
+			const dialog = page.getByRole( 'dialog', {
+				name: 'Save this pattern?',
+			} );
+			await expect( dialog.getByRole( 'listitem' ) ).toHaveText( [
+				/Fills the header \(page\)/,
+			] );
+			expect( await site.themeFile( SAMPLE_FILE ) ).toContain(
+				'"name":"Header"'
+			);
+
+			await dialog.getByRole( 'button', { name: 'Cancel' } ).click();
+			await expect( dialog ).toBeHidden();
+			expect( await site.themeFile( SAMPLE_FILE ) ).not.toContain(
+				'Headline'
+			);
+
+			// Saved again, it asks again, and a yes is sent with the save.
+			await patternBuilder.pressSave();
+			await dialog.getByRole( 'button', { name: 'Save' } ).click();
+			await expect
+				.poll( () => site.themeFile( SAMPLE_FILE ) )
+				.toContain( '"name":"Headline"' );
+		} finally {
+			await requestUtils.rest( {
+				method: 'POST',
+				path: '/wp/v2/settings',
+				data: { title },
+			} );
+		}
+	} );
+} );
+
+test.describe( 'A block’s name', () => {
+	test( 'cannot be another block’s, and is not asked for where nothing is left to override', async ( {
+		editor,
+		patternBuilder,
+	} ) => {
+		await patternBuilder.edit( 'simple-theme/binding-sample' );
+		await editor.insertBlock( {
+			name: 'core/heading',
+			attributes: {
+				content: 'Connected already',
+				metadata: {
+					bindings: {
+						content: {
+							source: 'core/post-meta',
+							args: { key: 'pattern_builder_e2e_subtitle' },
+						},
+					},
+				},
+			},
+		} );
+
+		const settings = patternBuilder.settings;
+
+		// Its one attribute is connected to a field: there is nothing to allow.
+		await expect( settings.getByLabel( 'Allow overrides' ) ).toHaveCount(
+			0
+		);
+		await expect(
+			settings.getByText( 'Attributes', { exact: true } ).filter( {
+				visible: true,
+			} )
+		).toHaveCount( 1 );
+
+		await patternBuilder.selectBlock( 'Block: Paragraph' );
+		const name = settings.getByLabel( 'Name', { exact: true } );
+		await expect( name ).toHaveValue( 'Body' );
+
+		await name.fill( ' Header ' );
+		await expect(
+			settings.getByText(
+				'Another block of this pattern has this name. Two blocks can’t share one.'
+			)
+		).toBeVisible();
+
+		// The block kept the name it had, and takes one that is free, without the spaces.
+		await name.blur();
+		await expect( name ).toHaveValue( 'Body' );
+		await name.fill( ' Summary ' );
+		await name.blur();
+		await expect( name ).toHaveValue( 'Summary' );
+	} );
+} );
+
+test.describe( 'What WordPress offers for any post', () => {
+	test( 'does not strand someone on a list of theme patterns that does not exist', async ( {
+		page,
+		patternBuilder,
+	} ) => {
+		await page.goto( '/wp-admin/edit.php?post_type=pb_pattern' );
+
+		await expect( page ).toHaveURL( /themes\.php\?page=pattern-builder$/ );
+
+		// The editing screen says a theme pattern is being edited before any script runs.
+		const response = await page.request.get(
+			'/wp-admin/themes.php?page=pattern-builder&pattern=simple-theme%2Ftheme-synced-pattern'
+		);
+		expect( await response.text() ).toMatch(
+			/<body class="[^"]*pattern-builder-is-editing-theme-pattern/
+		);
+
+		await patternBuilder.edit( 'simple-theme/theme-synced-pattern' );
+		await patternBuilder.settings.getByRole( 'tab' ).first().click();
+		await expect(
+			patternBuilder.settings.getByRole( 'button', {
+				name: /Move to trash|Delete permanently/,
+			} )
+		).toBeHidden();
+	} );
+} );
+
+test.describe( 'A theme pattern opened from a page, before WordPress 7.2', () => {
+	skipUnlessWordPress( '< 7.2' );
+
+	test( 'shows the plugin’s panel and none of WordPress’s summary of a post', async ( {
+		admin,
+		editor,
+		page,
+		patternBuilder,
+		requestUtils,
+	} ) => {
+		const created = await requestUtils.createPage( {
+			title: 'Uses the pattern',
+			status: 'publish',
+			content: `<!-- wp:pattern {"slug":"${ SYNCED }"} /-->`,
+		} );
+		await admin.editPost( created.id );
+
+		await editor.canvas.locator( '[data-type="core/pattern"]' ).click();
+		await page
+			.getByRole( 'toolbar', { name: 'Block tools' } )
+			.getByRole( 'button', { name: /Edit/ } )
+			.first()
+			.click();
+		await expect
+			.poll( () =>
+				page.evaluate( () =>
+					window.wp.data.select( 'core/editor' ).getCurrentPostType()
+				)
+			)
+			.toBe( 'pb_pattern' );
+
+		await editor.openDocumentSettingsSidebar();
+		const panel = await patternBuilder.openSettingsPanel( 'Theme Pattern' );
+		await expect( panel.getByLabel( 'Name', { exact: true } ) ).toHaveValue(
+			'Theme Synced Pattern'
+		);
+
+		// One Actions menu, the plugin's, and no Trash that would delete the file.
+		await expect(
+			patternBuilder.settings
+				.getByRole( 'button', { name: 'Actions', exact: true } )
+				.filter( { visible: true } )
+		).toHaveCount( 1 );
+		for ( const name of [ /Move to trash/, /Status/, /Publish/ ] ) {
+			await expect(
+				patternBuilder.settings
+					.getByRole( 'button', { name } )
+					.filter( { visible: true } )
+			).toHaveCount( 0 );
+		}
 	} );
 } );

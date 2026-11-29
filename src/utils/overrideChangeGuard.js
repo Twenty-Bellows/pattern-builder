@@ -16,6 +16,10 @@ import { store as noticesStore } from '@wordpress/notices';
 import { addQueryArgs } from '@wordpress/url';
 
 import { overrideChanges } from './overrides';
+import {
+	confirmOverridesOnce,
+	hasOverrideConfirmation,
+} from './overrideConfirmation';
 import { PATTERN_POST_TYPES, THEME_PATTERN } from './patternSettings';
 
 /**
@@ -69,7 +73,10 @@ export function answerOverrideQuestion( goAhead ) {
  * @param {Object} what `{ removed, added, places }`.
  * @return {Promise<boolean>} Whether to save.
  */
-function ask( what ) {
+export function askAboutOverrides( what ) {
+	// One question at a time: a later one stands for the same save, and answers the earlier.
+	question.pending?.resolve( false );
+
 	return new Promise( ( resolve ) => {
 		question.pending = { ...what, resolve };
 		announce();
@@ -99,7 +106,7 @@ export function filledOverridesPath( postType, id, names ) {
  * taken down as it goes up rather than a moment later. An earlier save's notice has the
  * same id and says it worked; only the one that says this save failed is taken down.
  */
-function withoutFailureNotice() {
+export function withoutFailureNotice() {
 	const stop = subscribe( () => {
 		const raised = select( noticesStore )
 			.getNotices()
@@ -118,28 +125,6 @@ function withoutFailureNotice() {
 }
 
 /**
- * Whether the person has agreed to the save that is about to be sent.
- *
- * The server refuses to store a theme pattern whose change takes a name away from places
- * that fill it, whoever asks and by whatever path, unless the request says the person was
- * shown those places. This is that word, good for one request.
- */
-let confirmed = false;
-
-/**
- * Takes the person's agreement for the request about to be sent, if they gave it.
- *
- * @return {boolean} Whether the request may say the change was confirmed.
- */
-export function takeOverrideConfirmation() {
-	const was = confirmed;
-
-	confirmed = false;
-
-	return was;
-}
-
-/**
  * Holds a pattern's save until the person has said whether to go ahead, when it would take
  * a name away from places that fill it.
  *
@@ -154,7 +139,9 @@ export async function guardOverrideChanges( edits, options ) {
 		options?.isAutosave ||
 		options?.isPreview ||
 		! PATTERN_POST_TYPES.includes( postType ) ||
-		typeof edits?.content !== 'string'
+		typeof edits?.content !== 'string' ||
+		// Asked already, when the server refused the save this one repeats.
+		hasOverrideConfirmation()
 	) {
 		return edits;
 	}
@@ -197,12 +184,11 @@ export async function guardOverrideChanges( edits, options ) {
 		return edits;
 	}
 
-	if ( await ask( { removed, added, places } ) ) {
-		confirmed = postType === THEME_PATTERN;
-		// For the request this save sends, and no later one.
-		setTimeout( () => {
-			confirmed = false;
-		}, 2000 );
+	if ( await askAboutOverrides( { removed, added, places } ) ) {
+		// The server asks the same of a theme pattern's save, and is told it was answered.
+		if ( postType === THEME_PATTERN ) {
+			confirmOverridesOnce();
+		}
 
 		return edits;
 	}
@@ -222,3 +208,9 @@ export function registerOverrideChangeGuard() {
 		guardOverrideChanges
 	);
 }
+
+/**
+ * The code the server refuses a theme pattern's save with when the change would take a
+ * name away from places that fill it and the request did not say it was confirmed.
+ */
+export const OVERRIDES_IN_USE = 'pattern_builder_overrides_in_use';

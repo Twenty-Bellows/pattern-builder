@@ -358,15 +358,13 @@ function PatternBlockPanel( {
 		</PanelBody>
 	);
 
-	// WordPress 7.2 opens some blocks, an image among them, on a Content tab of their own
-	// and keeps the panels of this group on another, so the panel is on both.
-	return (
-		<>
-			<InspectorControls>{ panel }</InspectorControls>
-			{ settingsAreInSidebar() && (
-				<InspectorControls group="content">{ panel }</InspectorControls>
-			) }
-		</>
+	// WordPress 7.2 gives the inspector a Content tab, which is where it opens for a block
+	// that has anything on it, and the panels of the default group are on another. The
+	// panel goes where the person lands.
+	return settingsAreInSidebar() ? (
+		<InspectorControls group="content">{ panel }</InspectorControls>
+	) : (
+		<InspectorControls>{ panel }</InspectorControls>
 	);
 }
 

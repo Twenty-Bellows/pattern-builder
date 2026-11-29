@@ -12,7 +12,7 @@ import {
 	getLocalizePatternsSetting,
 	getImportImagesSetting,
 } from './localStorage';
-import { takeOverrideConfirmation } from './overrideChangeGuard';
+import { takeOverrideConfirmation } from './overrideConfirmation';
 import { savedWithoutMessage } from './createThemePattern';
 
 /**
@@ -51,6 +51,11 @@ export function saveFailureMessage( notice, error ) {
 	}
 
 	const code = String( error.code ?? '' );
+
+	// Not a failure to report: it is asked about, and saved again on a yes.
+	if ( code === 'pattern_builder_overrides_in_use' ) {
+		return '';
+	}
 	const status = Number( error.data?.status ?? 0 );
 	const isOurs =
 		code.startsWith( 'pattern_builder_' ) || OWN_CODES.includes( code );
