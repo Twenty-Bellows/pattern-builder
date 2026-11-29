@@ -49,14 +49,23 @@ export const SETTINGS_CHANGED = 'pattern-builder-settings-changed';
 let unannounced = [];
 
 /**
- * The entities of the save in progress, or of the last one, as `kind/name/key`: a save
- * begins when something starts saving while nothing was.
+ * The entities of the save in progress, or of the last one, as `kind/name/key`. The
+ * entities of one Save are not all saving at once, so a save is over when its notice has
+ * been seen, and the next thing to start saving begins another.
  *
  * @type {Map<string, {kind: string, name: string, key: string}>}
  */
 const saving = new Map();
 
 let wasSaving = false;
+let saveEnded = true;
+
+/**
+ * The notices of WordPress's that have been looked at.
+ *
+ * @type {WeakSet<Object>}
+ */
+const seenNotices = new WeakSet();
 
 /**
  * Whether the editor's own notice of a failed save is still to come, and is to be taken
@@ -129,6 +138,7 @@ function showNotes( saves ) {
 export function announceSaves() {
 	const saves = unannounced;
 	unannounced = [];
+	saveEnded = true;
 
 	const message = savedToThemeMessage( saves.map( ( save ) => save.path ) );
 	if ( message ) {
@@ -155,10 +165,6 @@ const replaced = new Map();
  * files takes the ones that arrive after it.
  */
 function replaceCoreNotice() {
-	if ( unannounced.length === 0 ) {
-		return;
-	}
-
 	const notice = select( noticesStore )
 		.getNotices()
 		.find(
@@ -167,6 +173,13 @@ function replaceCoreNotice() {
 				candidate.status === 'success'
 		);
 	if ( ! notice ) {
+		return;
+	}
+	if ( ! seenNotices.has( notice ) ) {
+		seenNotices.add( notice );
+		saveEnded = true;
+	}
+	if ( unannounced.length === 0 ) {
 		return;
 	}
 
@@ -245,6 +258,7 @@ function reportRefusals() {
 
 	if ( coreFailure ) {
 		coreFailureExpected = false;
+		saveEnded = true;
 		dispatch( noticesStore ).removeNotice( coreFailure.id );
 	}
 }
@@ -289,7 +303,8 @@ export function installSaveToThemeMonitor() {
 		const beingSaved =
 			select( coreStore ).__experimentalGetEntitiesBeingSaved?.() ?? [];
 
-		if ( beingSaved.length && ! wasSaving ) {
+		if ( beingSaved.length && ! wasSaving && saveEnded ) {
+			saveEnded = false;
 			// A new save: what the last one was refused for no longer stands.
 			saving.clear();
 			replaced.clear();
