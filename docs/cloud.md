@@ -23,7 +23,9 @@ nonce- and capability-gated proxy routes (`/pattern-builder/v1/cloud/*`,
 `Pattern_Builder_Cloud_Controller`), which relay every refusal as it came,
 upgrade link included: the service decides, the plugin only says so.
 
-Both cloud tabs show the connect panel until a token exists, and the proxy
+Both cloud tabs show the connect panel until a token exists — which is why the
+browse screen opens on Theme, not on a cloud tab, for someone who has none
+([architecture](architecture.md#the-browse-page)) — and the proxy
 enforces the same rule — a disconnected `/cloud/directory`, `/cloud/collections`
 or directory `/cloud/download` answers 401. So what a site downloads is
 downloaded by somebody. The website's own directory stays public.

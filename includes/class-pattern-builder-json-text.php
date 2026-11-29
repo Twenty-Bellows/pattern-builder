@@ -163,11 +163,13 @@ class Pattern_Builder_Json_Text {
 	 * How a document is written.
 	 *
 	 * @param string $text JSON, or '' for the defaults.
-	 * @return array { newline, unit, colon, comma, multiline: bool, flags: int }
+	 * @return array { newline, unit, colon, comma, lead, multiline: bool, flags: int }
 	 */
 	private static function style_of( $text ) {
 		$multiline = '' === $text || false !== strpos( $text, "\n" );
 		$flags     = 0;
+		$bare      = (string) preg_replace( '/"(?:[^"\\\\]|\\\\.)*"/', '""', $text );
+		$commas    = substr_count( $bare, ',' );
 
 		if ( false === strpos( $text, '\\/' ) ) {
 			$flags |= JSON_UNESCAPED_SLASHES;
@@ -181,7 +183,9 @@ class Pattern_Builder_Json_Text {
 			'newline'   => false !== strpos( $text, "\r\n" ) ? "\r\n" : "\n",
 			'unit'      => preg_match( '/\n([ \t]+)["\]\[{}0-9tfn-]/', $text, $found ) ? $found[1] : "\t",
 			'colon'     => preg_match( '/^(?:\xEF\xBB\xBF)?\s*\{\s*"(?:[^"\\\\]|\\\\.)*"(\s*:[ \t]*)/', $text, $found ) ? $found[1] : ( $multiline ? ': ' : ':' ),
-			'comma'     => $multiline ? ', ' : ',',
+			'comma'     => $multiline || false !== strpos( $bare, ', ' ) ? ', ' : ',',
+			// A file that puts a space before its commas gets one before a new value's too.
+			'lead'      => $commas && preg_match_all( '/[^\s,] ,/', $bare ) * 2 > $commas ? ' ' : '',
 			'multiline' => $multiline,
 			'flags'     => $flags,
 		);
@@ -236,12 +240,12 @@ class Pattern_Builder_Json_Text {
 		$open  = $is_list ? '[' : '{';
 		$close = $is_list ? ']' : '}';
 		if ( null === $indent ) {
-			return $open . implode( $style['comma'], $parts ) . $close;
+			return $open . implode( $style['lead'] . $style['comma'], $parts ) . $close;
 		}
 
 		$line = $style['newline'] . $inner;
 
-		return $open . $line . implode( ',' . $line, $parts ) . $style['newline'] . $indent . $close;
+		return $open . $line . implode( $style['lead'] . ',' . $line, $parts ) . $style['newline'] . $indent . $close;
 	}
 
 	/**
@@ -651,7 +655,7 @@ class Pattern_Builder_Json_Text {
 			$before = 0 === $anchor ? $inside : $children[ $anchor - 1 ]['value']['end'];
 			$gap    = substr( $this->text, $before, $children[ $anchor ]['start'] - $before );
 			$comma  = 0 === $anchor ? false : strpos( $gap, ',' );
-			$lead   = false === $comma ? '' : substr( $gap, 0, $comma );
+			$lead   = false === $comma ? $this->style['lead'] : substr( $gap, 0, $comma );
 			$gap    = false === $comma ? $gap : substr( $gap, $comma + 1 );
 			$text   = '';
 			foreach ( $group as $child ) {

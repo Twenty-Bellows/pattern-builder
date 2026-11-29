@@ -342,6 +342,39 @@ class Pattern_Builder_References {
 	}
 
 	/**
+	 * Whether WordPress is filtering what the current request saves into posts, as it does
+	 * for a user who may not save unfiltered HTML.
+	 *
+	 * @return bool
+	 */
+	public static function filters_saves() {
+		return false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' );
+	}
+
+	/**
+	 * Runs a write to posts that changes none of their markup but one comment, or none at
+	 * all, without WordPress's filters for users who may not save unfiltered HTML, and puts
+	 * those filters back as they were, whatever the write did: on when they were on, off
+	 * when they were off.
+	 *
+	 * @param callable $write The write.
+	 * @return mixed What the write returned.
+	 * @throws \Throwable What the write threw, once the filters are back.
+	 */
+	public static function unfiltered( callable $write ) {
+		$filtered = self::filters_saves();
+
+		kses_remove_filters();
+		try {
+			return $write();
+		} finally {
+			if ( $filtered ) {
+				kses_init_filters();
+			}
+		}
+	}
+
+	/**
 	 * Point every reference to a pattern, in the database and in the active theme's files,
 	 * at another address.
 	 *
@@ -389,26 +422,25 @@ class Pattern_Builder_References {
 		// The rewrite is the plugin's, not the current user's: with kses on, a user without
 		// unfiltered_html (every administrator on multisite) would have the rest of each
 		// post's markup filtered as the price of moving one comment.
-		kses_remove_filters();
-		try {
-			foreach ( self::posts( $from ) as $post ) {
-				$updated = wp_update_post(
-					// wp_update_post() takes slashed data, and block attributes are full of backslashes.
-					wp_slash(
-						array(
-							'ID'           => $post['id'],
-							'post_content' => self::repoint( (string) get_post_field( 'post_content', $post['id'], 'raw' ), $from, $to ),
-						)
-					),
-					true
-				);
-				if ( ! is_wp_error( $updated ) ) {
-					$posts[] = $post;
+		self::unfiltered(
+			static function () use ( $from, $to, &$posts ) {
+				foreach ( self::posts( $from ) as $post ) {
+					$updated = wp_update_post(
+						// wp_update_post() takes slashed data, and block attributes are full of backslashes.
+						wp_slash(
+							array(
+								'ID'           => $post['id'],
+								'post_content' => self::repoint( (string) get_post_field( 'post_content', $post['id'], 'raw' ), $from, $to ),
+							)
+						),
+						true
+					);
+					if ( ! is_wp_error( $updated ) ) {
+						$posts[] = $post;
+					}
 				}
 			}
-		} finally {
-			kses_init();
-		}
+		);
 
 		return array(
 			'posts' => $posts,

@@ -17,6 +17,7 @@ import {
 	refusalMessage,
 	pathsOf,
 	savedToThemeMessage,
+	siteSaveNotesOf,
 	themeSaveOf,
 	wentToThemeOnly,
 } from '../../src/utils/saveToTheme';
@@ -362,6 +363,29 @@ describe( 'chosenStyleVariation', () => {
 		expect( isPartialVariation( sunrise ) ).toBe( true );
 		expect( isPartialVariation( serif ) ).toBe( true );
 		expect( isPartialVariation( dark ) ).toBe( false );
+	} );
+} );
+
+describe( 'siteSaveNotesOf', () => {
+	it( 'is why a save of styles wrote no file of the theme’s', () => {
+		expect(
+			siteSaveNotesOf( {
+				pattern_builder_theme_save: { path: '', notes: [ 'Why.' ] },
+			} )
+		).toEqual( [ 'Why.' ] );
+	} );
+
+	it( 'is nothing for a save that went to the theme, or to core', () => {
+		expect(
+			siteSaveNotesOf( {
+				pattern_builder_theme_save: {
+					path: 'theme.json',
+					notes: [ 'Note.' ],
+				},
+			} )
+		).toEqual( [] );
+		expect( siteSaveNotesOf( { id: 3 } ) ).toEqual( [] );
+		expect( siteSaveNotesOf( undefined ) ).toEqual( [] );
 	} );
 } );
 

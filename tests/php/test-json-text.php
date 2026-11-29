@@ -336,6 +336,22 @@ class Test_Json_Text extends WP_UnitTestCase {
 		$this->assertSame( "[\n\t1\n\t,\n\t2\n\t,\n\t3\n]", Pattern_Builder_Json_Text::update( "[\n\t1\n\t,\n\t2\n]", array( 1, 2, 3 ) ) );
 	}
 
+	public function test_the_inside_of_a_new_value_is_set_out_as_the_file_is() {
+		$this->assertSame(
+			'{ "a" : [ 1 , 2 ] , "b" : {"x" : [3 , 4] , "y" : 5} }',
+			Pattern_Builder_Json_Text::update(
+				'{ "a" : [ 1 , 2 ] }',
+				array(
+					'a' => array( 1, 2 ),
+					'b' => array(
+						'x' => array( 3, 4 ),
+						'y' => 5,
+					),
+				)
+			)
+		);
+	}
+
 	public function test_presets_are_matched_by_slug_so_only_the_one_that_changed_is_rewritten() {
 		$text = "{\n\t\"palette\": [\n\t\t{ \"slug\": \"a\", \"color\": \"#AAA\" },\n\t\t{ \"slug\": \"b\", \"color\": \"#BBB\" },\n\t\t{ \"slug\": \"c\", \"color\": \"#CCC\" },\n\t\t{ \"slug\": \"d\", \"color\": \"#DDD\" }\n\t]\n}\n";
 		$item = static function ( $slug, $color ) {

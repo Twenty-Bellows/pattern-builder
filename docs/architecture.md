@@ -464,16 +464,80 @@ this screen to users who can already edit the pattern.
 
 ## The browse page
 
-Appearance → Pattern Builder is a Site-Editor-style library: a header with five
-collection tabs (Theme, User, Plugin, Uploaded, Directory — the last two served
-by the cloud browser) and an Agents tab ([below](#the-agents-tab)), each
-collection with its own search and category rail, over a grid
-of fixed-size square tiles, plus an always-present details sidebar: an Edit
+Appearance → Pattern Builder is a Site-Editor-style library: a header with the
+screen's tabs, each collection with its own search and category rail, over a
+grid of fixed-size square tiles, plus an always-present details sidebar: an Edit
 action that opens the pattern's own editor, over the Source and Actions panels.
 Those two act on the pattern as they are used rather than staging an edit, so
 the sidebar has nothing to save — everything that is edited rather than acted on
 is edited in the editor. Plugin is the exception to the Edit action, and has its
 own sidebar: those patterns belong to a plugin and can only be copied.
+
+**Which tabs there are depends on the WordPress**, and `browseTabs()` in
+`src/admin/tabs.js` is the one place that says so.
+
+| | Tabs, in order |
+|---|---|
+| WordPress 6.8 to 7.1 | Theme, User, Plugin, My collections, Directory, Agent |
+| WordPress 7.2 | My collections, Directory, Agent, Theme, Plugin |
+
+Before 7.2 the Site Editor cannot be extended, so this screen is where every
+kind of pattern is browsed: five collections (My collections and Directory
+served by the cloud browser) and the Agent tab ([below](#the-agent-tab)). On
+7.2 the Site Editor's Patterns list is that place
+([above](#the-site-editors-patterns-list)), and this screen leads with what the
+Site Editor has no room for: the account's collections, the directory, the
+agent connection, and Add Theme Pattern in the header. 7.2 gives a plugin no
+way to add a screen inside the Site Editor, which is why it stays under
+Appearance.
+
+A tab has one name and one key on every WordPress. The keys are older than two
+of the names: My collections is `uploaded`, and Agent is `agents`.
+
+**The page says which it is.** `Pattern_Builder_Admin::browse_state()` adds two
+things to the settings the browse screen is printed with:
+`siteEditorPatternsUrl`, the address of the Site Editor's Patterns list where
+`Pattern_Builder_Site_Editor::is_available()` is true and an empty string
+anywhere else, and `connected`, whether the current user has a cloud token.
+The first is both the answer and the link, so nothing can show the link on a
+WordPress where the list is not Pattern Builder's to point at.
+
+**User is not on the 7.2 screen**, because everything it offered is on a site
+pattern's row in the Site Editor's list or one click behind it: the row has
+Move to theme and core's Edit, Rename, Duplicate, Export as JSON and Delete,
+and core's Edit opens the pattern in the Site Editor, where the plugin's
+document panels still carry Pattern Source (the conversion and the cloud
+upload) and Pattern Actions (Export markup among them).
+
+**Theme and Plugin stay on 7.2, and each shows every pattern of its kind.** The
+Site Editor's list drops every registered pattern whose `inserter` is false
+before it lists anything, so a theme pattern whose header says `Inserter: no`,
+or one a plugin registered with `inserter` false as shop plugins do by the
+dozen, is not in it at all: no row, no title to click, no menu. These two tabs
+are the only lists that have them, and a browser test holds both halves of that
+on 7.2 for each kind. They show all of their patterns rather than only the
+hidden ones, since a list of some of them would have to explain which. The
+Plugin tab is also where a plugin's pattern is exported, on every WordPress:
+its row in the Site Editor offers Copy to theme and nothing else. The category
+rail of a local tab ends with **Not shown in the inserter**, with a count,
+whenever the tab holds such a pattern. On 7.2 one line above the grid of each
+of the two says what the tab is and links to the Site Editor's list, *Manage
+all patterns*; no other tab carries it, and there is no notice to dismiss.
+
+**The tab the screen opens on** is `initialTab()`, beside `browseTabs()`. A
+`tab` in the address always wins. Without one it is Theme — except on 7.2 for
+someone connected to patternbuilderwp.com, who lands on My collections. Both
+cloud tabs are a sign-in form until there is a token, and the plugin is whole
+without an account, so a disconnected site opens on its own theme's patterns
+rather than on a form. An address naming a tab this WordPress does not show —
+`tab=user` on 7.2, or anything else — opens Theme, where on 7.2 the line above
+the grid is the way to the Site Editor.
+
+**Selecting a tab puts it in the address**, with `history.replaceState`, so
+nothing is added to the browser's history. The editor's Back button returns to
+the address the pattern was opened from, and the page reloads itself after the
+MCP Adapter is installed: both come back to the tab the person was on rather
+than to the one the screen opens on.
 
 **Every tile is a document drawn by a server.** A cloud tile is the service's
 preview document; a local tile is this site's own front-end render
@@ -582,7 +646,7 @@ rule is exact and states itself: **an origin carrying a scheme never leaves
 this site**. `Pattern_File_Store::is_cloud_origin()` is that rule, and the
 porter asks it before putting an origin in a package.
 
-## The Agents tab
+## The Agent tab
 
 The last tab connects Claude to the site over MCP (see
 [`abilities.md`](abilities.md#over-mcp)) for someone who has never configured an
@@ -596,7 +660,8 @@ does goes through core's.
   when the site is not on https and not local, `disabled` when filtered off. A
   missing or inactive adapter is installed or activated through core's
   `/wp/v2/plugins` route by someone who may, after which the page reloads with
-  `tab=agents` so it comes back to the tab rather than to Theme.
+  `tab=agents` so it comes back to the tab rather than to the one the screen
+  opens on.
 - **A connection is an Application Password** created for the current user
   through core's `/wp/v2/users/me/application-passwords`, carrying
   `Pattern_Builder_Mcp::APP_ID`. That `app_id` is how the tab lists only its own
@@ -662,7 +727,17 @@ code on the server: a title, blocks and `synced` in, the pattern and what was
 removed out. It takes categories the way a create through an ability does:
 the slugs to file the pattern under, and the new ones with their labels, which
 are planned before the pattern is written and declared in the theme after
-([below](#pattern-categories)).
+([below](#pattern-categories)). It also takes a `description` and `keywords`
+for the file's headers, which the dialog doesn't ask for.
+
+An agent does the same through the `create-pattern-from-page` ability
+([`abilities.md`](abilities.md#a-theme-pattern-from-blocks-on-a-page)), which
+calls that method, after reading the page with `get-page-blocks`. It has no
+selection, so it names the blocks by their own markup, and `Pattern_Builder_Page_Blocks` is what an editor would otherwise
+answer: where blocks start and end in a post's markup, whether a fragment is
+whole blocks side by side, whether a pattern may take their place there, and
+whether the post is open in someone's editor. The synced instance it writes
+into the post is the one `placeThemePattern()` places.
 
 **What happens to the selected blocks follows WordPress** (`placeThemePattern()`).
 
@@ -867,7 +942,8 @@ A value that didn't change is never rewritten, so its number form (`1.0`,
 `1e3`), its escapes (`\/`, `\u00e9`), an empty `{}` or `[]`, the order of
 keys, a byte order mark and the last newline or the lack of one all stay. New
 text follows the file: escaped slashes and escaped characters when the file
-escapes them, a space before a comma where the file puts one. A new empty value
+escapes them, a space before a comma or a colon where the file puts one, inside
+a new value as well as before it. A new empty value
 is `{}`, except under a key where theme.json keeps a list (`LIST_KEYS`).
 
 Text that isn't JSON is refused with `pattern_builder_json_invalid` and never
@@ -1110,8 +1186,9 @@ the pattern is written, so a pattern that couldn't be stored leaves no category
 behind.
 - **A collection installed into the theme**
   ([`collections.md`](collections.md)).
-- **An agent**, through `newCategories` on `create-pattern` and
-  `update-pattern` ([`abilities.md`](abilities.md)).
+- **An agent**, through `newCategories` on `create-pattern`,
+  `update-pattern` and `create-pattern-from-page`
+  ([`abilities.md`](abilities.md)).
 
 `lacking()` is what the first two ask: the slugs nothing registers, plus those
 only this plugin registers on a collection's behalf, which a theme has to
@@ -1160,7 +1237,11 @@ the save hooks fire for whatever caches the page. Two details matter there. The
 content is slashed first, because `wp_update_post()` unslashes an array and
 block attributes are full of `\u003c`. And kses is off for the duration: an
 administrator on multisite has no `unfiltered_html`, and moving one comment
-shouldn't cost a page the rest of its markup.
+shouldn't cost a page the rest of its markup. `unfiltered()` is what lifts it,
+and it puts the filters back as it found them rather than as WordPress would
+set them for the current user: those differ when something has turned the
+filters on for a user who may save unfiltered HTML, and a rewrite must not be
+what turns them off for the rest of the request.
 
 **User to theme rewrites everything it can reach**, the active theme's files
 included. A theme file that named a database ID ends up naming a slug, which is
@@ -1223,7 +1304,12 @@ one method behind it, for a theme pattern's file and a user pattern's post. It
 deletes a pattern nothing places. One that is placed it deletes only when told
 the caller has confirmed, and otherwise answers
 `pattern_builder_pattern_in_use` (409) carrying the instances. A plugin's
-pattern is refused: there is nothing of this site's to delete.
+pattern is refused: there is nothing of this site's to delete. Whether a
+pattern could be deleted at all (not a plugin's, the user may, the file can go)
+is `deletable()`, which `delete_pattern()` asks first and which the
+`delete-pattern` ability asks before it counts instances, since that ability
+answers with them rather than deleting on its first call
+([`abilities.md`](abilities.md#deleting-duplicating-and-renaming)).
 
 Nothing blocks a delete the way the theme's files block a theme-to-user
 conversion. That refusal exists because the conversion would write a database
@@ -1298,7 +1384,8 @@ file that holds any other PHP is not duplicated
 (`pattern_file_has_custom_php`), for the reason it is not saved: the pattern
 in hand is the output of one run, and a copy of that is not a copy of the file.
 A plugin's pattern is refused and pointed at `fromPlugin`, which already copies
-one into the theme.
+one into the theme; the `duplicate-pattern` ability refuses one itself, in
+words that name `copy-plugin-pattern`.
 
 **Rename changes the title only**, as WordPress's own Rename does. A theme
 pattern's slug is its address and a user pattern's post ID is, and neither
@@ -1308,7 +1395,10 @@ pattern on disk is its title goes through `update_theme_pattern()` with
 byte of the file alone. A whole write would do more than rename: it re-renders
 the file, so it would flatten localized strings unless asked to localize, and
 import the images the pattern points at. It is also why a file that is a
-program can be renamed though it can't be saved.
+program can be renamed though it can't be saved. `title_only` set to `strict`
+refuses where the line can't be changed alone rather than fall back to the
+whole write; an agent's rename, an `update-pattern` that sends a title and
+nothing else, asks for that.
 
 What keeps the title inside the header is a comparison of the file before and
 after, token by token (`token_get_all()`): the two must be the same program
@@ -2038,6 +2128,23 @@ is what comes out. Core validates the site's CSS and no block's, so each block's
 does not go through `Safe_Css`, which exists for CSS that arrives from somewhere
 else ([`cloud.md`](cloud.md)).
 
+**Made over what.** The editor lays what it sends over the theme's styles as it
+read them. Laid over files that have changed since (another tab, another
+person, `git pull`, an agent's `set-global-styles`), a save would take back
+whatever changed, because the fold reads a preset the editor was never handed
+as one the person removed. So the server names what the theme's styles are read
+from: `base_token()` is one value over the settings and styles of the theme's
+and the parent's `theme.json` and every file in their `styles` folders, each
+taken as data, so a file set out another way, a list of templates that changed,
+and the language the editor is in make no difference. The editor gets it with
+the page (`saveToTheme.stylesBase`) and again with the theme's styles whenever
+it reads them here (the `X-Pattern-Builder-Styles-Base` header), and sends it
+back with a save of styles. A save whose value isn't the current one is refused,
+`pattern_builder_theme_changed`, 409: "The theme's files changed since this was
+loaded. Reload, then save again." Nothing is written. A save that sends none,
+from a client that isn't the editor, can only add: a preset is replaced or
+added by slug, nothing is removed, and the response says what was kept.
+
 **Which file.** The editor has no record of which style variation a site uses:
 choosing one copies its settings and styles into the site's styles, and the
 editor shows a variation as chosen when the two are equal. Nothing is read into
@@ -2050,10 +2157,11 @@ variation with changes only when something says so (`variation_of()`):
   editor joins the site's CSS to a variation's as it is chosen, that variation
   was chosen; when they hold nothing, the theme's own styles were. What was
   chosen since the last save goes with the save in the
-  `X-Pattern-Builder-Style-Variation` header. The server takes the editor's word
-  for a variation only if the theme has one of that title and the saved styles
-  still set a value in more than half of the places it sets one; a word that
-  doesn't hold is ignored. Its word for the theme's own styles is always taken.
+  `X-Pattern-Builder-Style-Variation` header, by the title core gives the
+  variation, which is its file's name when it has none. The server takes the
+  editor's word only if the theme has a variation of that title and the saved
+  styles still set a value in more than half of the places it sets one. A name
+  the theme has no variation of is no word at all.
 - **The site's copy was the variation exactly** until this save, there is no
   word from the editor, and the styles still set most of what it sets. That is
   how every save of a variation leaves the post, so the second change to a
@@ -2063,19 +2171,36 @@ variation with changes only when something says so (`variation_of()`):
 
 Then the changes go into the variation's file, `styles/<name>.json`, and the
 post is left holding the variation as the file now reads, which is what makes
-the editor show it as chosen, and customizes nothing. A value the styles no
-longer hold is removed from the file only in the second case, where the site's
-copy was the variation and so the value's absence is the person's doing.
-Everything else is the theme's own styles with changes, and goes into
+the editor show it as chosen, and customizes nothing. In the first two cases
+the person is editing that variation, so a value or a preset the styles no
+longer hold is removed from its file. Not for someone whose saves WordPress
+filters, nor for a save that doesn't say what it was made over: what they lack
+is kept, and a note names it.
+
+**When it can't be told whose a value is, no file is written** (`doubt()`).
+Styles that hold most of a variation's values, or the whole of one of its lists
+of presets, with nothing to say they are that variation, are a variation with
+changes nobody can tell from the variation: a site that chose one and changed it
+before the switch came on, a revision restored, a variation named by the editor
+and then stripped of most of what it set. Folded into `theme.json`, the
+variation's values would become the theme's and the theme's presets it lacks
+would go. So the save is kept on the site, as core would have stored it, and
+the response carries no path and one note: "These styles build on the variation
+“Dark”, but which changes are yours couldn't be told from it, so they were
+saved on the site. Choose “Dark” again and make the change, or reset styles, to
+save to the theme." Only the theme's own styles with changes go into
 `theme.json`.
 
 A variation of colours alone, or of typography alone (the editor's own rule: a
 variation that is unchanged when only those properties are kept), is never the
 file. It is something added to a set of styles, so it is folded into whichever
 file the save belongs to, and a note says its colours or typography were
-written there. A parent theme's variation saved from a child theme is written
-into the child under the same file name, which WordPress reads in place of the
-parent's.
+written there. One whose list of presets would take the place of presets the
+theme has (a typography preset with two font families, over a theme with five)
+is the exception: nothing of the theme's is dropped for a preset that was
+picked, so that save stays on the site too, with a note. A parent theme's
+variation saved from a child theme is written into the child under the same
+file name, which WordPress reads in place of the parent's.
 
 **What folding does to `theme.json`.** The saved styles are an overlay, and they
 are laid over the file the way core lays them over the theme, so the site looks
@@ -2098,10 +2223,12 @@ the same before and after:
   preset it finds fault with (a name with `&` in it) is dropped on the way in.
   So `merged_presets()` works from what the editor was handed, which is the
   theme's own styles as the REST route gives them. A preset is removed from the
-  file only when the editor was handed it and the list that came back lacks it,
-  and never by someone whose saves are filtered. A field of a preset is written
-  only when it differs from what was handed, so a translated name stays the
-  file's own.
+  file only when the editor was handed it and the list that came back lacks it.
+  For someone whose saves are filtered it is kept, and a note says that removing
+  a theme preset needs permission to post unfiltered HTML. A field of a preset
+  is written only when it differs from what was handed, so a translated name
+  stays the file's own. A preset without a slug can't be told from another: one
+  the file has stays, and one that is new is added.
 - Something turned off, a preset removed, a list of units cut down: the file
   says so, because the saved styles say so. `appearanceTools` set to false is
   the exception, as it is in core, which reads a theme's `true` into the
@@ -2158,7 +2285,9 @@ save leaves the theme as it found it.
 controller, which for an emptied post is empty `settings` and `styles`. A save
 that wrote a file adds the `pattern_builder_theme_save` field and the header a
 template's save carries, naming `theme.json` or the variation's file, and in
-`files` the font files it brought into the theme.
+`files` the font files it brought into the theme. A save that stayed on the
+site has the field with an empty path and the note that says why, and the
+editor shows the note.
 
 **Styles that were already saved on the site** when the switch came on stay
 there until the next save of styles, which folds everything the post holds:
@@ -2509,7 +2638,7 @@ the reason, until a later attempt succeeds or the theme registers them itself.
 | `Pattern_Builder_API` | `POST /pattern-builder/v1/process-theme` (bulk localize / import images), `GET /pattern-builder/v1/conversion`, what converting a pattern would touch, `GET /pattern-builder/v1/instances`, where a pattern is placed, `/pattern-builder/v1/theme-tokens`, the colors and sizes a pattern uses that the theme lacks, and `POST /pattern-builder/v1/categories`, which adds a pattern category to the theme. |
 | `Pattern_Builder_Theme_Categories` | The theme's generated `inc/pattern-categories.php`: generating it, reading it back, adding to it. See [above](#pattern-categories). |
 | `Pattern_Builder_Functions_File` | The one line in the theme's `functions.php` that loads that file, and where it may go. |
-| `Pattern_Builder_Admin` | Appearance → Pattern Builder: the browse grid and the edit-mode boot. |
+| `Pattern_Builder_Admin` | Appearance → Pattern Builder: the browse grid and the edit-mode boot, and the address a pattern opens at there (`edit_url()`). |
 | `Pattern_Builder_Editor` | Enqueues the management bundle on block-editor screens. |
 | `Pattern_Builder_Site_Editor` | WordPress 7.2's entity actions and fields for the Site Editor's Patterns list, Save to theme on its template and part rows, and the script modules behind them. See [above](#the-site-editors-patterns-list). |
 | `Pattern_Builder_Preview` | Whole-page renders, the lab-theme swap, and the grid's tiles. |
@@ -2527,6 +2656,7 @@ the reason, until a later attempt succeeds or the theme registers them itself.
 | `Pattern_Builder_Fonts_To_Theme` | A font family the saved styles use from the site's fonts folder, copied into `assets/fonts/` and declared with `file:./` sources. See [above](#fonts). |
 | `Pattern_Builder_Template_Checks` | The markup checks, plus what a theme file may not carry and what will not travel with it. |
 | `Pattern_Builder_Usage` | Where a pattern is used: the patterns, templates, template parts and posts that place it, directly or through another pattern. See [`abilities.md`](abilities.md). |
+| `Pattern_Builder_Page_Blocks` | A post's blocks for a caller with no editor: which whole blocks a fragment of its markup names, whether they could become a pattern where they are, who has the post open, and the revision that keeps what it held. See [`abilities.md`](abilities.md#a-theme-pattern-from-blocks-on-a-page). |
 | `Pattern_Builder_References` | Every place that names a pattern, the rewrite that points them at its new address when it's converted, and the instances a delete asks about. See [above](#converting-between-theme-and-user). |
 | `Pattern_Builder_Migration` | The one-time 1.x upgrade, and the step per version after it. |
 | `Pattern_Builder_Security` / `Pattern_Builder_Localization` | The guard on every theme write and the path-validated filesystem helpers behind it; pattern localization. |
@@ -2581,7 +2711,7 @@ files — classic handles under `dependencies`, script modules under
 the configuration names them, so the import of one stays an `import` in the
 built file rather than becoming a read of a global that does not exist.
 
-Supporting modules: `src/site-editor/` (`pattern-item`, `settings`, `edit-url`, `operations`, `dialogs`), `src/admin/` (App, PatternBrowser, editor-boot),
+Supporting modules: `src/site-editor/` (`pattern-item`, `settings`, `edit-url`, `operations`, `dialogs`), `src/admin/` (App, PatternBrowser, tabs, editor-boot),
 `src/cloud/` (see [`cloud.md`](cloud.md)), `src/components/`, `src/objects/`,
 `src/utils/` (`tileKey`, `patternTree`, `blockValidity`, `patternExport`,
 `telemetry`, `bindings`, `patternConversion`, `repointBlocks`,

@@ -469,6 +469,170 @@ test.describe( 'Saving styles in the Site Editor', () => {
 		expect( await site.posts( 'wp_template_part' ) ).toEqual( [] );
 	} );
 
+	test( 'refuses a save made over theme files another tab has changed since', async ( {
+		admin,
+		page,
+		site,
+	} ) => {
+		const first = page;
+		const id = await openSiteEditor( { admin, page: first } );
+
+		// A second tab loads the same styles.
+		const second = await first.context().newPage();
+		await second.goto( first.url() );
+		await second
+			.frameLocator( 'iframe[name="editor-canvas"]' )
+			.locator( '.is-root-container' )
+			.waitFor();
+		await second.evaluate( async ( recordId ) => {
+			const { resolveSelect } = window.wp.data;
+			await resolveSelect( 'core' ).getEditedEntityRecord(
+				'root',
+				'globalStyles',
+				recordId
+			);
+			await resolveSelect(
+				'core'
+			).__experimentalGetCurrentThemeBaseGlobalStyles();
+		}, id );
+
+		// The first adds a color and uses it, and saves.
+		await editStyles( first, id, {
+			settings: {
+				color: {
+					palette: {
+						custom: [
+							{
+								slug: 'custom-brand',
+								color: '#c0ffee',
+								name: 'Brand',
+							},
+						],
+					},
+				},
+			},
+			styles: {
+				color: {
+					background: 'var(--wp--preset--color--custom-brand)',
+				},
+			},
+		} );
+		await saveInSiteEditor( first );
+		await expect(
+			snackbar( first, 'Saved to theme · theme.json' )
+		).toBeVisible();
+		const afterFirst = await site.themeFile( 'theme.json' );
+
+		// The second knows nothing of that, and its save would take the color back out.
+		await editStyles( second, id, {
+			settings: {
+				color: {
+					palette: {
+						theme: [
+							{ slug: 'ink', color: '#111111', name: 'Ink' },
+						],
+					},
+				},
+			},
+		} );
+		await saveInSiteEditor( second );
+
+		await expect(
+			second
+				.getByRole( 'region', { name: 'Editor content' } )
+				.getByText(
+					'The theme’s files changed since this was loaded. Reload, then save again.'
+				)
+		).toBeVisible();
+		expect( await site.themeFile( 'theme.json' ) ).toBe( afterFirst );
+
+		// Reloaded, it has the theme as it is, and its save adds to it.
+		await second.reload();
+		await second
+			.frameLocator( 'iframe[name="editor-canvas"]' )
+			.locator( '.is-root-container' )
+			.waitFor();
+		await second.evaluate( async ( recordId ) => {
+			await window.wp.data
+				.resolveSelect( 'core' )
+				.getEditedEntityRecord( 'root', 'globalStyles', recordId );
+		}, id );
+		await editStyles( second, id, {
+			styles: { typography: { lineHeight: '1.9' } },
+		} );
+		await saveInSiteEditor( second );
+		await expect(
+			snackbar( second, 'Saved to theme · theme.json' )
+		).toBeVisible();
+
+		const file = JSON.parse( await site.themeFile( 'theme.json' ) );
+		expect( file.settings.color.palette ).toEqual( [
+			{ slug: 'custom-brand', color: '#c0ffee', name: 'Brand' },
+		] );
+		expect( file.styles.color.background ).toBe(
+			'var(--wp--preset--color--custom-brand)'
+		);
+		expect( file.styles.typography.lineHeight ).toBe( '1.9' );
+		await second.close();
+	} );
+
+	test( 'keeps styles that build on a variation nothing names on the site, and says why', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await site.writeThemeFile( 'styles/dark.json', DARK );
+		const themeJson = await site.themeFile( 'theme.json' );
+
+		// Chosen and changed while saves of styles stayed on the site.
+		await site.setSaveToTheme( false );
+		const id = await openSiteEditor( { admin, page } );
+		const dark = await page.evaluate( () => {
+			const variation = window.wp.data
+				.select( 'core' )
+				.__experimentalGetCurrentThemeGlobalStylesVariations()
+				.find( ( { title } ) => title === 'Dark' );
+
+			return { settings: variation.settings, styles: variation.styles };
+		} );
+		await requestUtils.rest( {
+			method: 'POST',
+			path: `/wp/v2/global-styles/${ id }`,
+			data: {
+				settings: dark.settings,
+				styles: {
+					...dark.styles,
+					color: { ...dark.styles.color, text: '#dddddd' },
+				},
+			},
+		} );
+		await site.setSaveToTheme( true );
+
+		// Now one more change, with saves going to the theme.
+		await openSiteEditor( { admin, page } );
+		await editStyles( page, id, {
+			styles: {
+				...dark.styles,
+				color: { ...dark.styles.color, text: '#cccccc' },
+			},
+		} );
+		await saveInSiteEditor( page );
+
+		await expect(
+			page.getByText( /These styles build on the variation “Dark”/ )
+		).toBeVisible();
+		await expect( snackbar( page, 'Saved to theme' ) ).toHaveCount( 0 );
+		expect( await site.themeFile( 'theme.json' ) ).toBe( themeJson );
+		expect( await site.themeFile( 'styles/dark.json' ) ).toBe( DARK );
+
+		const stored = await requestUtils.rest( {
+			path: `/wp/v2/global-styles/${ id }`,
+			params: { context: 'edit' },
+		} );
+		expect( stored.styles.color.text ).toBe( '#cccccc' );
+	} );
+
 	test( 'is WordPress’s own save with the switch off', async ( {
 		admin,
 		page,

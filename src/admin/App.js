@@ -21,6 +21,8 @@ export function PatternBuilderAdminApp( { settings } ) {
 			tileBase={ settings.tileBase || '' }
 			designVersion={ settings.designVersion || '' }
 			agents={ settings.agents }
+			siteEditorPatternsUrl={ settings.siteEditorPatternsUrl || '' }
+			connected={ !! settings.connected }
 		/>
 	);
 }

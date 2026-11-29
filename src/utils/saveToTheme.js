@@ -172,6 +172,24 @@ export function isFontLibraryOpen( doc ) {
 export const VARIATION_HEADER = 'X-Pattern-Builder-Style-Variation';
 
 /**
+ * The header that says what the theme's styles were read from: the server gives it with
+ * the theme's styles, and a save of styles sends it back.
+ */
+export const BASE_HEADER = 'X-Pattern-Builder-Styles-Base';
+
+/**
+ * What a response says of a save of styles that wrote no file of the theme's.
+ *
+ * @param {*} response The parsed body of a REST response.
+ * @return {string[]} What a person should know: why the styles stayed on the site.
+ */
+export function siteSaveNotesOf( response ) {
+	const save = response?.[ THEME_SAVE_FIELD ];
+
+	return save && ! save.path && Array.isArray( save.notes ) ? save.notes : [];
+}
+
+/**
  * Whether two values of a set of styles are the same, as the editor's own test of the
  * chosen variation has it, but for CSS: the editor joins a variation's CSS to the site's
  * when the variation is chosen, so the two never match there.
@@ -369,4 +387,104 @@ export function refusalMessage( error ) {
 		! /<\/?[^>]*>/.test( error.message );
 
 	return isOurs || isPlainRefusal ? error.message : '';
+}
+
+/**
+ * The request parameters the server reads beside a template: the editor's witnesses, and
+ * when the editor read the template.
+ */
+export const WITNESSES_PARAM = 'pattern_builder_witnesses';
+export const READ_PARAM = 'pattern_builder_read';
+
+/**
+ * The field of a template's REST response that says which patterns its file references
+ * and when it was read.
+ */
+export const EDITOR_FIELD = 'pattern_builder_theme';
+
+/**
+ * Which template a save request is of.
+ *
+ * @param {Object} options The options `apiFetch` was called with.
+ * @return {?{postType: string, id: string}} The entity, or null for a request that
+ *                                           creates one or names none.
+ */
+export function templateOfRequest( options ) {
+	const target = String( options?.path ?? options?.url ?? '' );
+	const match = /\/wp\/v2\/(templates|template-parts)\/([^?]+)/.exec(
+		target
+	);
+
+	if ( ! match ) {
+		return null;
+	}
+
+	let id = match[ 2 ];
+	try {
+		id = decodeURIComponent( id );
+	} catch {}
+
+	return {
+		postType:
+			match[ 1 ] === 'templates' ? 'wp_template' : 'wp_template_part',
+		id: typeof options?.data?.id === 'string' ? options.data.id : id,
+	};
+}
+
+/**
+ * The patterns a template being saved may hold a copy of: the ones its file references,
+ * as the server listed them, and the ones the editor marked a block with.
+ *
+ * @param {Object|undefined} record  The template, as REST returned it.
+ * @param {string}           content The markup about to be saved, when there is any.
+ * @return {string[]} Pattern slugs, each once.
+ */
+export function candidatePatterns( record, content = '' ) {
+	const listed = record?.[ EDITOR_FIELD ]?.references;
+	const slugs = new Set( Array.isArray( listed ) ? listed : [] );
+
+	for ( const match of String( content ).matchAll(
+		/"patternName":"((?:[^"\\]|\\.)*)"/g
+	) ) {
+		try {
+			slugs.add( JSON.parse( `"${ match[ 1 ] }"` ) );
+		} catch {}
+	}
+
+	return [ ...slugs ];
+}
+
+/**
+ * Each pattern as the editor itself writes it when nobody has touched it.
+ *
+ * The editor does not keep a pattern as its file has it: parsing applies every block's
+ * migrations, and writing it back spells attributes and HTML the editor's way. Only the
+ * editor can say what that comes to, so it says, and the server compares the saved blocks
+ * with this instead of guessing at what the editor did.
+ *
+ * @param {string[]} slugs     The patterns to bear witness to.
+ * @param {Object[]} patterns  The patterns the editor was given, each with a `name` and
+ *                             its `content`.
+ * @param {Function} parse     The editor's parser.
+ * @param {Function} serialize The editor's serializer.
+ * @return {Object<string, string>} Markup by pattern slug, for the patterns that were found.
+ */
+export function witnessesOf( slugs, patterns, parse, serialize ) {
+	const witnesses = {};
+
+	for ( const slug of slugs ) {
+		const pattern = ( patterns ?? [] ).find(
+			( candidate ) => candidate?.name === slug
+		);
+
+		if ( typeof pattern?.content !== 'string' ) {
+			continue;
+		}
+
+		try {
+			witnesses[ slug ] = serialize( parse( pattern.content ) );
+		} catch {}
+	}
+
+	return witnesses;
 }
