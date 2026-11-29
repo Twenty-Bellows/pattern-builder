@@ -492,8 +492,8 @@ class Pattern_File_Store {
 		}
 
 		$copy->id = $copy->name;
-		$removed = array();
-		$saved   = $this->update_theme_pattern( $copy, array(), $removed );
+		$removed  = array();
+		$saved    = $this->update_theme_pattern( $copy, array(), $removed );
 
 		$this->copy_removed = array_merge( $this->copy_removed, $removed );
 
@@ -1614,7 +1614,7 @@ class Pattern_File_Store {
 		if ( is_wp_error( self::refuse_lost_markup( (string) $pattern->content, $formatted_content ) ) ) {
 			$formatted_content = trim( (string) $pattern->content );
 		}
-		$file_content      = $this->build_pattern_file_metadata( $pattern ) . $formatted_content . "\n";
+		$file_content = $this->build_pattern_file_metadata( $pattern ) . $formatted_content . "\n";
 
 		// Checked on the bytes about to be written, so every field and every caller is
 		// covered at once, this plugin's own writers of PHP included.

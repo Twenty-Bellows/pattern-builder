@@ -463,13 +463,15 @@ It is reached two ways.
 - **A block's Options menu, in every block editor.** `CreateThemePatternMenu`
   fills `BlockSettingsMenuControls`, the slot WordPress fills with its own
   "Create pattern", so the two sit together; core's item can't be removed. Ours
-  is offered where core's is (valid blocks that support being reusable, in a
-  place a pattern may go) and additionally only to someone who manages the
+  is offered for what core's is (valid blocks that support being reusable),
+  where a `core/pattern` may be inserted, and only to someone who manages the
   theme, only for blocks that may be removed, and never for a lone block that
   is already a pattern or for blocks inside a pattern's instance
   (`canCreateThemePatternFrom()`).
 - **Add Theme Pattern on Appearance → Pattern Builder**, which opens the same
-  dialog with no blocks and then opens the editor on the empty pattern.
+  dialog with no blocks and then opens the editor on the empty pattern. It is
+  the only way to create a pattern from that screen: a site pattern, or one of
+  the starter kinds below, is created from the editor's sidebar.
 
 Both send `POST /pattern-builder/v1/patterns` with the title, `synced`, and the
 selected blocks serialized as `content`; no `name`. The server makes the name
@@ -498,23 +500,24 @@ removed out.
   editor's pattern list is re-read, because the instance and the inserter both
   read the pattern from it.
 - *Unsynced:* the blocks stay as they are, and the pattern is a starting point
-  for the next place. Since WordPress 7.2 core marks a lone block made into an
+  for the next place. Since WordPress 6.9 core marks a lone block made into an
   unsynced pattern with `metadata.patternName` and the pattern's title; so does
-  this, with the slug, on a WordPress that has `wp_register_entity_actions()`.
-  On an older one the blocks are untouched, as core leaves them there.
+  this, with the slug, from 6.9 on. On 6.8 the blocks are untouched, as core
+  leaves them there.
 
 One undo step puts the blocks back. The file stays: it is the theme's now, and
 is deleted like any other pattern.
 
 When `removed.messages` isn't empty the pattern can show something else than the
 blocks did (a Query Loop without its category, a Navigation block without its
-menu), so a synced instance may not look the same after all. The editor says so
-in a notice, with the server's sentences, after the snackbar that says the
-pattern was created. An attachment's ID going is not worth a sentence, since the
+menu), or still points at this site, so a synced instance may not look the same
+after all. The editor says so in a notice, with the server's sentences, after
+the snackbar that says the pattern was created. An attachment's ID going is not worth a sentence, since the
 image is the same image.
 
-**The editor sidebar still starts from a kind.** `PatternKindList` and
-`PatternCreateForm` list six kinds under two headings, Design (Design Pattern,
+**The editor sidebar still starts from a kind**, on two screens: the kinds, then
+the chosen kind's form. `PatternKindList` and `PatternCreateForm` list six
+kinds under two headings, Design (Design Pattern,
 Synced Design Pattern) and Starter (Page, Block Starter, Template, Template
 Part); `src/components/patternKinds.js` holds the kinds and the request each
 turns into. A kind is a starting point, not a stored property: it fixes the
@@ -813,7 +816,8 @@ would make that ambiguous.
 The content is the pattern as it was last saved. Images it points at elsewhere
 are not imported, links to the theme's own files go back to the calls they
 were, and database IDs are removed as in every write
-([below](#what-a-theme-write-removes)). Localization is all or nothing: the copy of a file that holds any
+([below](#what-a-theme-write-removes)). A reference to a site pattern that the
+original's file holds is carried into the copy. Localization is all or nothing: the copy of a file that holds any
 localized string is written with every string localized, including ones the
 original had left plain, and the copy of a file that holds none has none. A
 file that holds any other PHP is not duplicated
@@ -842,6 +846,12 @@ output or its code; and a title sharing a line with the comment's closing would
 take the closing with it. Either way the comparison fails, the rename falls to
 the whole write, and that writes the header afresh or refuses the file as a
 program.
+
+A `Cloud:` reference is written the same way (`rewrite_header_line()`):
+`set_cloud_reference()` changes that one line, adds it before the header
+comment's closing when the file has none, or takes it out, under the same
+comparison. Recording where a pattern was uploaded to is no occasion to rewrite
+its markup, which a whole write would do, removing what it removes on the way.
 
 A user pattern is renamed through core's route, which leaves its slug alone. An
 update that changes anything else is a whole write as before. One that sends a
@@ -916,27 +926,50 @@ and a list of what it took out.
 
 | Removed | From |
 |---|---|
-| The attachment: `id`, `mediaId`, `ids`, and the `wp-image-N` class and `data-id` attribute it was written into | Image, Cover, Media & Text, Video, Audio, File, Gallery; a link made with the link picker |
+| The attachment: `id`, `mediaId`, `ids`, and the `wp-image-N` class of that attachment on the block's own image | Image, Cover, Media & Text, Video, Audio, File, Playlist Track, Gallery |
 | `mediaLink`, and the image's `size-…` class | Media & Text |
+| `data-id` and `wp-image-N` on the images of a gallery saved before galleries nested Image blocks | Gallery with `ids` |
 | `style.background.backgroundImage.id` | Any block with a background image |
-| `id` | Navigation Link, Navigation Submenu |
+| `id`, and a `metadata.bindings.url` that read the address from that row | Navigation Link, Navigation Submenu |
 | `metadata.patternName`, when it names a site pattern by its post ID | Any block core marked as made into an unsynced site pattern |
+| The `data-id` beside `data-type` on a link made with the link picker, and `wp-image-N` on an image placed in text | The text of any core block but Custom HTML, Code and Shortcode |
 | `ref` | Navigation |
-| `query.taxQuery`, `query.author`, `query.exclude`, `query.parents` | Query Loop |
+| `query.taxQuery`, `query.author`, `query.exclude`, `query.parents`, and the older `query.categoryIds` and `query.tagIds` | Query Loop |
 | `termQuery.include` | Terms Query |
 | `categories`, `selectedAuthor` | Latest Posts |
 | `parentPageID` | Page List |
 | `userId` | Avatar |
 
-The first five rows change nothing a visitor sees: the image, the link and the
-menu item are the same. The last six decide what the block shows, so each is
-reported with `changesDisplay`, and `messages()` turns those into the sentences
-"Create theme pattern" shows ([above](#creating-a-pattern)). An empty list, an
-empty string and a zero are a block's own defaults and are left.
+The rows down to the link picker's change nothing a visitor sees: the image, the
+link and the menu item are the same. The last six decide what the block shows,
+so each is reported with `changesDisplay`, and `messages()` turns those into
+sentences for a person. An empty list, an empty string and a zero are a block's
+own defaults and are left.
+
+An image or Media & Text block that links to its attachment's page
+(`linkDestination` of `attachment`) is pointed at the file instead, which is
+what "Link to media file" writes, and the file then moves into the theme with
+the image. The page is a row; the file is not.
 
 What survives is everything that isn't a row: a `core/pattern`'s slug and the
 `content` its place fills the slots with, `metadata.bindings`, a template part's
 slug, a query's post type and order.
+
+**Only a block that lost something is edited, and only where its attribute
+wrote.** `wp-image-12` in a paragraph's words, in a Code block, in Custom HTML,
+in a class someone gave a group, or in another plugin's block is not an
+attachment's class, and a pattern over the whole document cannot tell. So
+`strip()` follows the blocks: it reads each block comment, keeps a stack of the
+blocks that are open, and edits the markup between two comments as the markup of
+the block on top. A media block's own image, the first `img` in its own markup,
+loses exactly `wp-image-` and the ID the block named. A block inside it is its
+own block. Another plugin's block keeps its markup and its own attributes, since
+an `id` there is that plugin's to mean something by; only what core writes on
+any block, a background image's ID and the site pattern a block was made into,
+is taken from it. A block comment is never
+edited as text; its attributes are read as JSON and written back as JSON, only
+when something was removed from them, and as objects, so an empty `{}` is not
+written back as `[]`.
 
 **The markup stays what the block would have saved.** Block validity is decided
 in the browser, by comparing the stored markup with what the block's `save()`
@@ -949,51 +982,92 @@ mark. `tests/php/fixtures/site-data-cases.json` holds each case as exact markup
 before and after; the PHP suite holds `strip()` to it, and
 `tests/unit/site-data-validity.test.js` parses both sides with the block
 library's own `save()` implementations and fails on any block the editor would
-call invalid.
+call invalid, or would accept only as something the block used to save.
 
-A block's attributes are rewritten as JSON only when something was removed from
-them, and as objects, so an empty `{}` is not written back as `[]`. The calls a
-save writes into attributes (`get_theme_file_uri()`, `home_url()`) are set aside
-first and put back after, because JSON would escape the tag's `<` and leave no
-call. An agent can send markup that already carries them.
+**No pattern has to hold a whole comment, and a step that loses markup stops
+the save.** A block's attributes can run to megabytes, and PCRE gives up on a
+match that long: `preg_replace_callback()` answers `null`, which written to a
+file is an empty file. `strip()` finds comments by position (`strpos()`), reads
+only the first few bytes of each with a pattern, and takes the JSON by offset;
+the patterns left run over one tag at a time and are possessive. If one still
+fails the answer is `pattern_builder_markup_not_read`, and nothing is written.
+The steps after it (the theme's own links, the import, the links to pages,
+localizing) each rewrite the whole markup with a pattern too, so
+`update_theme_pattern()` counts the blocks before and after them and refuses
+with `pattern_builder_markup_not_kept` when the count moved or the markup came
+back empty: no step of a save removes a block. The import leaves the markup as
+it was when its own match fails, and formatting, which is only for the reader of
+the file, is skipped for markup it could not get through.
+
+The calls a save writes into attributes (`get_theme_file_uri()`, `home_url()`)
+are set aside before any of this and put back after, because JSON would escape
+the tag's `<` and leave no call. An agent can send markup that already carries
+them. The token each is set aside as is random for each call and checked
+against the markup first.
 
 **A reference to a site pattern is refused, not removed.** A `core/block` is
 nothing but its `ref`, so there is nothing to leave behind, and a theme file
 naming post 31 shows nothing anywhere else. A write whose markup places a site
 pattern the file doesn't already place answers
 `pattern_builder_site_pattern_in_theme` (400) naming the pattern by its title,
-before anything is written. This is the rule that already refuses a theme-to-user
-conversion while a theme file places the pattern
+before anything is written. `site_pattern_references()` reads the comments the
+way `strip()` does, so the reference is found at any depth, written with or
+without its namespace, and behind any amount of markup. This is the rule that
+already refuses a theme-to-user conversion while a theme file places the pattern
 ([above](#converting-between-theme-and-user)), met from the other side. The way
 through is to move that pattern to the theme first, which repoints every
 reference to it, or to detach it. Moving a site pattern that places another is
-therefore done inner pattern first. A reference a file already holds is let
-through, so a pattern written by hand or before this check can still be saved
-for other reasons; it cannot be given a second one.
+therefore done inner pattern first.
+
+A reference a file already holds is let through, so a pattern written by hand
+or before this check can still be saved for other reasons; it cannot be given a
+second one. "Already holds" follows the pattern rather than the file: a
+duplicate is allowed what its original's file holds, and a pattern saved under a
+new name what its file held under the old one (`carried_site_patterns`), since
+in both the file being written is new and holds nothing yet.
+
+A cloud install is refused earlier and in other words
+(`pb_cloud_pattern_did_not_travel`). The post a package's `core/block` names was
+its author's, and whatever post has that number on this site is not it, so
+naming the local post as the thing to move would be wrong.
+
+**What still points at this site is said.** After the import and the links, any
+address left on this site's host is something the save could not move or turn
+into a call: a file that could not be fetched, a type the media library would
+not accept, a link with a query string. `site_urls()` finds them and each is
+reported beside the removals, as an entry carrying `siteUrl`; `messages()` adds
+one sentence naming them. The save still goes through, since refusing it would
+cost the work and change nothing about the address.
+
+**Every answer carries the report.** `Pattern_Builder_Site_Data::report()` is
+its shape, `attributes` and `messages`, and it is on the answer of a create, an
+editor save, a duplicate, a plugin copy (for all the patterns it brought), a
+cloud install into the theme, and of `create-pattern` and `update-pattern` when
+there is anything in it; the bulk re-save lists the patterns that have messages.
+The pattern editor shows the messages of a save as a notice
+(`PatternSaveMonitor`), once, and again only when they change: the editor's own
+blocks keep what they had until the page is reloaded, so every later save
+removes the same things. The browse screen shows them as a snackbar after a
+duplicate, a copy or an install.
 
 **Every door is covered because there is one door.** An editor save, a create,
 "Create theme pattern", a user pattern moved to the theme, a duplicate, a copy
-of a plugin's pattern, a cloud install into the theme, recording a `Cloud:`
-reference, the bulk re-save and an agent's `create-pattern` and `update-pattern`
-all end in `update_theme_pattern()`. So a pattern file that already holds IDs
-loses them the next time it is saved for any reason, without being asked; that
-is the state the file should have been in, and the editor's own blocks keep
-their IDs until the page is reloaded, so nothing changes under the person
-editing. Two writes don't strip, because neither writes markup: a rename, which
-changes the `Title:` line as text, and a conversion's repointing of a reference
-in another file.
+of a plugin's pattern, a cloud install into the theme, the bulk re-save and an
+agent's `create-pattern` and `update-pattern` all end in
+`update_theme_pattern()`. So a pattern file that already holds IDs loses them
+the next time its markup is saved for any reason. Three writes don't strip,
+because none writes markup: a rename, which changes the `Title:` line as text; a
+`Cloud:` reference, recorded or cleared the same way, since an upload is no
+occasion to change what a pattern shows
+([below](#deleting-duplicating-and-renaming)); and a conversion's repointing of
+a reference in another file.
 
-**The cloud export shares the first row.** `strip_attachment_identity()` is the
-attachment's attribute, class and `data-id` and nothing more, and a package's
-bytes are what they were when that code lived in the porter. The rest of the
-table is for a theme file: a package is somebody's pattern as they built it, and
-the service does its own sanitizing.
-
-What this does not reach: a URL that isn't an image or a link to a page. A
-video, an audio file or a download in the media library keeps its address on
-this site, since only images are moved into the theme
-([below](#pattern-files-that-are-programs)), and a template or template part is
-written by another store.
+**The cloud export keeps the broad form.** `strip_attachment_identity()` is what
+the porter always did: the attachment's attribute on six blocks, then
+`wp-image-N`, an emptied `class`, and `data-id` wherever they occur in the
+document. It is kept byte for byte because packages written that way are on the
+service already and the `pbp/1` output is not this release's to change, and it
+edits a copy that leaves the site, never a file. A theme write does not use it.
 
 ## Pattern files that are programs
 
@@ -1024,12 +1098,23 @@ still one the plugin can rebuild. A localized write turns a pattern's text into
 
 A file the theme carries is `Pattern_Builder_Assets::theme_reference()`,
 `<?php echo esc_url( get_theme_file_uri( 'assets/images/x.svg' ) ); ?>`. It's
-what importing a pattern's images writes, what `find-media` and `add-asset` hand
+what importing a pattern's files writes, what `find-media` and `add-asset` hand
 out, and what every theme save writes back through `restore_theme_file_links()`.
-That step runs before the image import and turns each URL of a file in the
-active theme or its parent, in a `src`, an `href` or a block's `url` attribute,
-back into the call, so the theme's own files are never fetched or copied on a
-save. `get_theme_file_uri()` falls back to the parent theme's file, so one call
+That step runs before the import and turns each URL of a file in the active
+theme or its parent back into the call, so the theme's own files are never
+fetched or copied on a save. Both read the same places: a `src`, an `href`, a
+`poster` or an `object`'s `data` in the markup, and a block's `url`, `src`,
+`href`, `poster` or `image` attribute.
+
+The import moves what a pattern shows into the theme. An image from anywhere on
+this site goes to `assets/images`, as it always did. A video, an audio file, a
+download or anything else the media library holds goes to `assets/media`
+(`Pattern_Builder_Assets::THEME_MEDIA_DIR`), when it comes out of the uploads
+folder and is a type WordPress accepts; a poster is an image and goes with the
+images. Each file is fetched once however often the markup names it, through
+the guard like every theme write. One that can't be fetched stays where it is
+and is reported as still pointing at this site
+([above](#what-a-theme-write-removes)). `get_theme_file_uri()` falls back to the parent theme's file, so one call
 covers a child theme and its parent. The one exception is a parent's file that
 the child also has, which becomes `get_parent_theme_file_uri()` so it keeps
 pointing at the copy the pattern showed. Because the save writes these back, the

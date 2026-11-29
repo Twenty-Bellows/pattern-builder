@@ -179,15 +179,24 @@ The things that bite. Each is expanded in the document beside it.
   lifts it. A rename, which changes one header line of a file as text, is held
   to the same end by comparing the file's tokens before and after.
   ([architecture](docs/architecture.md))
-- **No theme pattern write carries a row of this site's database.** An
-  attachment, a menu, a term, an author or a post named by its ID means nothing
-  in the theme anywhere else, so `update_theme_pattern()` removes each through
-  `Pattern_Builder_Site_Data`, and takes with it the class a block's `save()`
-  wrote because of it, since markup that `save()` would not write opens as an
-  invalid block. A `core/block` can't be removed without leaving nothing, so a
-  write that adds one is refused. `tests/php/fixtures/site-data-cases.json` is
-  read by both suites: change what is removed and the JavaScript one says
-  whether the editor still accepts it.
+- **A write of a theme pattern's markup removes what names a row of this
+  site's database, and says what still points at this site.** An attachment, a
+  menu, a term, an author or a post named by its ID means nothing in the theme
+  anywhere else, so `update_theme_pattern()` removes each core block's through
+  `Pattern_Builder_Site_Data`, and takes with it the class that block's `save()`
+  wrote because of it, since markup `save()` would not write opens as an invalid
+  block. Only the block that named the row is edited: the same characters in
+  someone's words, code or another plugin's block are theirs. A `core/block`
+  can't be removed without leaving nothing, so a write that adds one is refused.
+  Media moves into the theme; an address that could not is left and reported,
+  never dropped. `tests/php/fixtures/site-data-cases.json` is read by both
+  suites: change what is removed and the JavaScript one says whether the editor
+  still accepts it.
+  ([architecture](docs/architecture.md#what-a-theme-write-removes))
+- **A save never writes less than it was given.** Every step of one rewrites
+  the whole markup, and a pattern match that gives up on a long document
+  answers with nothing. No pattern in the stripper holds a whole block comment,
+  and `update_theme_pattern()` refuses markup a step has lost.
   ([architecture](docs/architecture.md#what-a-theme-write-removes))
 - **A plugin pattern is read-only, and nothing is written back to one.** It
   lives in the block pattern registry and nowhere else, so the Plugin tab offers
