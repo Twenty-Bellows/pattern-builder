@@ -24,6 +24,8 @@ require_once __DIR__ . '/class-pattern-builder-migration.php';
 require_once __DIR__ . '/class-pattern-builder-cloud.php';
 require_once __DIR__ . '/class-pattern-builder-functions-file.php';
 require_once __DIR__ . '/class-pattern-builder-theme-categories.php';
+require_once __DIR__ . '/class-pattern-builder-json-text.php';
+require_once __DIR__ . '/class-pattern-builder-theme-json-files.php';
 require_once __DIR__ . '/class-pattern-builder-theme-json.php';
 require_once __DIR__ . '/class-pattern-builder-template-store.php';
 require_once __DIR__ . '/class-pattern-builder-save-to-theme.php';

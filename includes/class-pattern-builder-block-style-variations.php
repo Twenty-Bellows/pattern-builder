@@ -123,16 +123,12 @@ class Pattern_Builder_Block_Style_Variations {
 			$partial['description'] = sanitize_text_field( (string) $args['description'] );
 		}
 
-		$written = Pattern_Builder_Security::safe_file_write(
-			$path,
-			wp_json_encode( $partial, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n",
-			array( self::directory() )
-		);
+		$written = Pattern_Builder_Theme_Json::write_file( $path, $partial, array( self::directory() ) );
 		if ( is_wp_error( $written ) ) {
 			return $written;
 		}
 
-		wp_clean_theme_json_cache();
+		Pattern_Builder_Theme_Json::forget();
 
 		$answer = array(
 			'slug'       => $slug,

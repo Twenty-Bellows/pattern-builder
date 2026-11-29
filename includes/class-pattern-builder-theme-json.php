@@ -120,19 +120,61 @@ class Pattern_Builder_Theme_Json {
 				return $updated;
 			}
 		} else {
-			$written = Pattern_Builder_Security::safe_file_write(
-				self::theme_json_path(),
-				wp_json_encode( $config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n",
-				array( get_stylesheet_directory() )
-			);
+			$written = self::write_file( self::theme_json_path(), $config, array( get_stylesheet_directory() ) );
 			if ( is_wp_error( $written ) ) {
 				return $written;
 			}
 		}
 		// Whatever just changed, the merged data every reader sees is now stale.
-		wp_clean_theme_json_cache();
+		self::forget();
 
 		return true;
+	}
+
+	/**
+	 * Write data into a JSON file of the theme's, changing only what changed: a file that is
+	 * there keeps every byte that stands for a value the data still holds, and a new one is
+	 * written with tabs.
+	 *
+	 * @param string $path         The file.
+	 * @param array  $data         What it should hold.
+	 * @param array  $allowed_dirs The folders the file may be in.
+	 * @return true|WP_Error
+	 */
+	public static function write_file( $path, $data, $allowed_dirs = array() ) {
+		$guard = Pattern_Builder_Security::guard_theme_write( $path );
+		if ( is_wp_error( $guard ) ) {
+			return $guard;
+		}
+
+		// A folder to be made is named from where its parent really is: WordPress makes none through "../".
+		$parent = realpath( dirname( $path, 2 ) );
+		if ( ! is_dir( dirname( $path ) ) && false !== $parent ) {
+			$path = $parent . '/' . basename( dirname( $path ) ) . '/' . basename( $path );
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file.
+		$original = is_readable( $path ) ? file_get_contents( $path ) : false;
+		$text     = false === $original
+			? Pattern_Builder_Json_Text::encode( $data )
+			: Pattern_Builder_Json_Text::update( $original, $data );
+
+		if ( $text === $original ) {
+			return true;
+		}
+
+		return Pattern_Builder_Security::safe_file_replace( $path, $text, $allowed_dirs );
+	}
+
+	/**
+	 * Make WordPress read the theme's JSON files again: the merged data it keeps, and each
+	 * file it has decoded, which it otherwise keeps for the rest of the request.
+	 *
+	 * @return void
+	 */
+	public static function forget() {
+		wp_clean_theme_json_cache();
+		Pattern_Builder_Theme_Json_Files::forget();
 	}
 
 	/**
