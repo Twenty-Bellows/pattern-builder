@@ -125,8 +125,7 @@ test.describe( 'Titles and labels in the Site Editor’s Patterns list', () => {
 		await expect( page ).toHaveURL( /site-editor\.php.*wp_block/ );
 	} );
 
-	test( 'the table says the same, sorts by the label, and shows Edit on a theme pattern’s row', async ( {
-		page,
+	test( 'the table says the same, and shows Edit on a theme pattern’s row', async ( {
 		patternBuilder,
 	} ) => {
 		await patternBuilder.visitSiteEditorPatterns();
@@ -160,34 +159,92 @@ test.describe( 'Titles and labels in the Site Editor’s Patterns list', () => {
 				.siteEditorPatternRow( 'Plugin Banner' )
 				.getByRole( 'button', { name: 'Edit', exact: true } )
 		).toHaveCount( 0 );
+	} );
 
+	test( 'a long title is cut short rather than pushing the row wider', async ( {
+		patternBuilder,
+		requestUtils,
+	} ) => {
+		const title = 'A theme pattern whose title goes on and on '.repeat( 8 );
+		await requestUtils.rest( {
+			method: 'PUT',
+			path: '/pattern-builder/v1/patterns/simple-theme/theme-unsynced-pattern',
+			data: { title },
+		} );
+
+		const fitsInside = async ( link, box ) => {
+			const [ inner, outer ] = await Promise.all( [
+				link.boundingBox(),
+				box.boundingBox(),
+			] );
+			return (
+				inner.x + inner.width <= outer.x + outer.width + 1 &&
+				( await link.evaluate(
+					( element ) => element.scrollWidth > element.clientWidth
+				) )
+			);
+		};
+
+		await patternBuilder.visitSiteEditorPatterns();
+		const cell = patternBuilder.siteEditorPatterns
+			.getByRole( 'gridcell' )
+			.filter( { hasText: 'goes on and on' } );
+		expect( await fitsInside( cell.getByRole( 'link' ), cell ) ).toBe(
+			true
+		);
+
+		await patternBuilder.setSiteEditorPatternsLayout( 'Table' );
+		const row = patternBuilder.siteEditorPatterns
+			.getByRole( 'row' )
+			.filter( { hasText: 'goes on and on' } );
+		expect( await fitsInside( row.getByRole( 'link' ), row ) ).toBe( true );
+		await expect(
+			row.getByRole( 'cell', { name: 'Theme', exact: true } )
+		).toBeInViewport();
+	} );
+
+	test( 'the list is WordPress’s own again when the fields module does not load', async ( {
+		page,
+		patternBuilder,
+		browserErrors,
+	} ) => {
+		await page.route(
+			'**/build/site-editor/pattern-fields.js*',
+			( route ) => route.abort()
+		);
+
+		await patternBuilder.visitSiteEditorPatterns();
+
+		await expect(
+			patternBuilder
+				.siteEditorPattern( 'Theme Synced Pattern' )
+				.getByText( LOCK )
+		).toHaveCount( 1 );
+		await expect(
+			patternBuilder
+				.siteEditorPattern( 'A synced site pattern' )
+				.getByText( 'Synced', { exact: true } )
+		).toBeVisible();
+
+		await patternBuilder.setSiteEditorPatternsLayout( 'Table' );
+		await expect(
+			patternBuilder.siteEditorPatternRow( 'Theme Synced Pattern' )
+		).toBeVisible();
+		// Core does not offer its sync status for sorting, and nothing here made it sortable.
 		await patternBuilder.siteEditorPatterns
 			.getByRole( 'columnheader' )
 			.getByRole( 'button', { name: 'Sync status', exact: true } )
 			.click();
-		await page
-			.getByRole( 'menuitemradio', { name: /Sort ascending/ } )
-			.click();
-		await page.keyboard.press( 'Escape' );
+		await expect(
+			page.getByRole( 'menuitem', { name: /Hide column/ } )
+		).toBeVisible();
+		await expect(
+			page.getByRole( 'menuitemradio', { name: /Sort/ } )
+		).toHaveCount( 0 );
 
-		// Each label once, in the order the rows now come.
-		const labelsInOrder = async () =>
-			(
-				await patternBuilder.siteEditorPatterns
-					.getByRole( 'row' )
-					.locator( '.fields-field__pattern-sync-status' )
-					.allInnerTexts()
-			).filter( ( label, index, all ) => all[ index - 1 ] !== label );
-
-		await expect
-			.poll( labelsInOrder )
-			.toEqual( [
-				'Theme · Synced',
-				'Theme',
-				'Site · Synced',
-				'Site',
-				'Plugin',
-			] );
+		expect(
+			browserErrors.filter( ( error ) => error.startsWith( 'Uncaught' ) )
+		).toEqual( [] );
 	} );
 
 	test( 'WordPress’s sync status filter still finds the synced site patterns', async ( {

@@ -27,9 +27,9 @@ const SITE_PATTERN_TYPE = 'wp_block';
  * Where a row's pattern comes from.
  *
  * @param {Object} item A row of the Patterns list.
- * @return {?string} `theme`, `plugin` or `site`, or null for a row that is none
- *                   of them: a template part, or a pattern the server did not
- *                   describe.
+ * @return {?string} `theme`, `theme-directory`, `plugin` or `site`, or null for
+ *                   a row that is none of them: a template part, or a pattern
+ *                   the server did not describe.
  */
 export function getPatternKind( item ) {
 	if ( item?.type === SITE_PATTERN_TYPE ) {
@@ -39,7 +39,9 @@ export function getPatternKind( item ) {
 		return null;
 	}
 
-	return [ 'theme', 'plugin' ].includes( item.patternBuilderSource )
+	return [ 'theme', 'theme-directory', 'plugin' ].includes(
+		item.patternBuilderSource
+	)
 		? item.patternBuilderSource
 		: null;
 }

@@ -5,8 +5,7 @@
  * what it holds replaces the same parts of core's own module.
  */
 
-import { __, _x } from '@wordpress/i18n';
-import { decodeEntities } from '@wordpress/html-entities';
+import { _x } from '@wordpress/i18n';
 // A script module WordPress registers, not a package: resolved by the page's import map.
 // eslint-disable-next-line import/no-unresolved
 import coreFields from '@wordpress/core-fields/wp_block';
@@ -41,24 +40,13 @@ export function getPatternLabel( item ) {
 						'pattern-builder'
 				  )
 				: _x( 'Site', 'pattern source', 'pattern-builder' );
+		case 'theme-directory':
+			return _x( 'Theme', 'pattern source', 'pattern-builder' );
 		case 'plugin':
 			return _x( 'Plugin', 'pattern source', 'pattern-builder' );
 		default:
 			return '';
 	}
-}
-
-/**
- * What a row is sorted by under its label: theme patterns, then site patterns,
- * then a plugin's, and the synced first among each.
- *
- * @param {Object} item A row of the Patterns list.
- * @return {string} A key that sorts as text.
- */
-export function getPatternSortKey( item ) {
-	const rank = { theme: 1, site: 2, plugin: 3 }[ getPatternKind( item ) ];
-
-	return rank ? `${ rank }${ isSyncedPattern( item ) ? 'a' : 'b' }` : '9';
 }
 
 /**
@@ -85,11 +73,21 @@ function PatternTitle( props ) {
 		return CoreTitle ? <CoreTitle { ...props } /> : null;
 	}
 
+	// What core's own title has from a stylesheet this module cannot name.
+	const truncated = {
+		display: 'block',
+		overflow: 'hidden',
+		textOverflow: 'ellipsis',
+		whiteSpace: 'nowrap',
+	};
+
 	return (
-		<span className="fields-field__title fields-field__pattern-title">
-			<a href={ url }>
-				{ decodeEntities( props.item.title ) ||
-					__( '(no title)', 'pattern-builder' ) }
+		<span
+			className="fields-field__title fields-field__pattern-title"
+			style={ { ...truncated, minWidth: 0 } }
+		>
+			<a href={ url } style={ truncated }>
+				{ coreFields?.title?.getValue?.( props ) ?? props.item.title }
 			</a>
 		</span>
 	);
@@ -123,10 +121,7 @@ function PatternLabel( props ) {
 
 const fields = {
 	title: { render: PatternTitle },
-	'sync-status': {
-		render: PatternLabel,
-		getValue: ( { item } ) => getPatternSortKey( item ),
-	},
+	'sync-status': { render: PatternLabel },
 };
 
 export default fields;

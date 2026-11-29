@@ -245,8 +245,8 @@ class Test_Site_Editor extends Pattern_Test_Case {
 
 	/**
 	 * Core's title and sync status fields are updated, not replaced: every property core
-	 * gave them is still there, the list can now be sorted by the second, and the plugin's
-	 * module is listed after core's, which is what lets its parts win.
+	 * gave them is still there and nothing is added that would need the plugin's module to
+	 * work, and that module is listed after core's, which is what lets its parts win.
 	 */
 	public function test_updates_cores_title_and_sync_status_fields() {
 		$this->require_entity_apis();
@@ -258,7 +258,7 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$this->assertContains( 'pattern-builder', $fields['title']['origin']['updatedBy'] );
 
 		$status = $fields['sync-status'];
-		$this->assertTrue( $status['enableSorting'] );
+		$this->assertFalse( $status['enableSorting'], 'Sorting would need a value only the module could give.' );
 		$this->assertSame( 'Sync status', $status['label'] );
 		$this->assertSame( array( 'fully', 'unsynced' ), array_column( $status['elements'], 'value' ), 'Core’s filter keeps its two choices.' );
 		$this->assertSame( array( 'is' ), $status['filterBy']['operators'] );
@@ -339,7 +339,8 @@ class Test_Site_Editor extends Pattern_Test_Case {
 	/**
 	 * Every registered pattern says where it comes from: a theme file, under its own name and
 	 * under the name of the entry that inserts a synced one, with whether it is synced; or
-	 * something else's registration. One of WordPress's own says nothing.
+	 * one the theme asked the pattern directory for; or something else's registration. One
+	 * of WordPress's own says nothing.
 	 */
 	public function test_says_where_each_pattern_comes_from() {
 		$this->require_entity_apis();
@@ -348,7 +349,8 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$this->add_theme_pattern( 'acme/footer', true );
 		$this->register_pattern( 'shop/banner', '<!-- wp:paragraph --><p>Sale</p><!-- /wp:paragraph -->' );
 		$this->register_pattern( 'core/own', '<!-- wp:paragraph --><p>Core</p><!-- /wp:paragraph -->', array( 'source' => 'core' ) );
-		$this->register_pattern( 'directory/own', '<!-- wp:paragraph --><p>Directory</p><!-- /wp:paragraph -->', array( 'source' => 'pattern-directory/theme' ) );
+		$this->register_pattern( 'directory/featured', '<!-- wp:paragraph --><p>Directory</p><!-- /wp:paragraph -->', array( 'source' => 'pattern-directory/featured' ) );
+		$this->register_pattern( 'directory/asked-for', '<!-- wp:paragraph --><p>Directory</p><!-- /wp:paragraph -->', array( 'source' => 'pattern-directory/theme' ) );
 
 		$patterns  = $this->request_patterns();
 		$companion = Synced_Patterns::get_inserter_slug( 'acme/footer' );
@@ -364,7 +366,9 @@ class Test_Site_Editor extends Pattern_Test_Case {
 		$this->assertArrayNotHasKey( 'pattern_builder_synced', $patterns['shop/banner'] );
 
 		$this->assertArrayNotHasKey( 'pattern_builder_source', $patterns['core/own'] );
-		$this->assertArrayNotHasKey( 'pattern_builder_source', $patterns['directory/own'] );
+		$this->assertArrayNotHasKey( 'pattern_builder_source', $patterns['directory/featured'] );
+		$this->assertSame( 'theme-directory', $patterns['directory/asked-for']['pattern_builder_source'] );
+		$this->assertArrayNotHasKey( 'pattern_builder_synced', $patterns['directory/asked-for'] );
 	}
 
 	/**

@@ -50,7 +50,8 @@ class Pattern_Builder_Site_Editor {
 
 	/**
 	 * The property that says where a registered pattern comes from: `theme` for a file in
-	 * the theme, `plugin` for one something else registered.
+	 * the theme, `theme-directory` for one the theme asked the pattern directory for, and
+	 * `plugin` for one something else registered.
 	 */
 	const SOURCE_PROPERTY = 'pattern_builder_source';
 
@@ -159,7 +160,8 @@ class Pattern_Builder_Site_Editor {
 
 	/**
 	 * Points core's title and sync status fields of the Patterns list at the module that
-	 * renders them for every kind of pattern, and lets the list be sorted by the second.
+	 * renders them for every kind of pattern. Nothing a field needs to work is changed
+	 * here: if the module does not load, the fields are core's again.
 	 *
 	 * @return void
 	 */
@@ -174,10 +176,7 @@ class Pattern_Builder_Site_Editor {
 			self::ENTITY_NAME,
 			array(
 				array( 'id' => 'title' ),
-				array(
-					'id'            => 'sync-status',
-					'enableSorting' => true,
-				),
+				array( 'id' => 'sync-status' ),
 			),
 			self::FIELDS_MODULE
 		);
@@ -202,8 +201,8 @@ class Pattern_Builder_Site_Editor {
 
 	/**
 	 * Says where each registered pattern comes from, in the list the editors read: a file in
-	 * the theme, synced or not, or something else's registration. WordPress's own are left
-	 * unmarked.
+	 * the theme, synced or not; one the theme's `theme.json` asked the pattern directory for;
+	 * or something else's registration. WordPress's own are left unmarked.
 	 *
 	 * @param WP_REST_Response|mixed $response Result to send to the client.
 	 * @param array|mixed            $handler  Route handler used for the request.
@@ -236,6 +235,8 @@ class Pattern_Builder_Site_Editor {
 			if ( isset( $theme_slugs[ $slug ] ) ) {
 				$patterns[ $index ][ self::SOURCE_PROPERTY ] = 'theme';
 				$patterns[ $index ][ self::SYNCED_PROPERTY ] = Synced_Patterns::is_synced( $slug );
+			} elseif ( 'pattern-directory/theme' === ( $pattern['source'] ?? '' ) ) {
+				$patterns[ $index ][ self::SOURCE_PROPERTY ] = 'theme-directory';
 			} elseif ( ! Pattern_File_Store::is_wordpress_own( $pattern ) ) {
 				$patterns[ $index ][ self::SOURCE_PROPERTY ] = 'plugin';
 			}

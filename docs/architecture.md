@@ -138,10 +138,15 @@ beside it is not something it can count on.
 **Where a row's pattern comes from.** The list shows every registered pattern
 as an item of type `pattern`, whoever registered it, and the item carries no
 source. So `mark_pattern_sources()` adds two properties to the entries of
-`/wp/v2/block-patterns/patterns`: `pattern_builder_source`, which is `theme`
-for a file in the theme and `plugin` for anything else that is not WordPress's
-own, and for a theme pattern `pattern_builder_synced`, straight from
-`Synced_Patterns::is_synced()`. The theme's slugs come from
+`/wp/v2/block-patterns/patterns`: `pattern_builder_source`, and for a theme
+pattern `pattern_builder_synced`, straight from `Synced_Patterns::is_synced()`.
+The source is `theme` for a file in the theme; `theme-directory` for a pattern
+the theme's `theme.json` asked the pattern directory for, which core lists with
+the rest although nothing on the site holds it; and `plugin` for anything else
+that is not WordPress's own. That last one is a guess the registry forces: a
+pattern the theme registers in PHP, with `register_block_pattern()` in its
+`functions.php`, looks exactly like a plugin's once it is registered, and is
+labelled Plugin. The theme's slugs come from
 `Pattern_File_Store::get_theme_pattern_slugs()`, which reads headers and runs
 no pattern file, since this happens on every load of an editor. Core copies
 every property of an entry onto its row, camel-cased, and `getPatternKind()`,
@@ -162,42 +167,55 @@ reading `item.name`.
 **The title and the label.** `update_fields()` runs on
 `wp_entity_fields_api_init` and calls `wp_update_entity_fields()` for two of
 core's fields of `postType` / `wp_block`, `title` and `sync-status`, naming
-`Pattern_Builder_Site_Editor::FIELDS_MODULE`. An update keeps everything core
-registered and lists the plugin's module after core's, and the editor merges
-the modules of a field in that order, so the `render` in
-`src/site-editor/pattern-fields.js` is the one used. That module imports
-core's, `@wordpress/core-fields/wp_block`, as the script module it is, and
-hands back to core's `render` every row it has nothing to say about — which is
-how a site pattern's title stays exactly what WordPress draws.
+`Pattern_Builder_Site_Editor::FIELDS_MODULE` and changing no property of
+either. An update keeps everything core registered and lists the plugin's
+module after core's, and the editor merges the modules of a field in that
+order, so the `render` in `src/site-editor/pattern-fields.js` is the one used.
+That module's first import is core's own, `@wordpress/core-fields/wp_block`:
+an `import` of a script module by its id, which the browser resolves through
+the page's import map to the one copy the editor already loaded. It hands back
+to core's `render` every row it has nothing to say about — which is how a site
+pattern's title stays exactly what WordPress draws — and takes the words of a
+title, "(no title)" included, from core's `getValue`.
 
 | Row | Title | Label |
 |---|---|---|
 | Theme pattern | A link to the editor, the address Edit uses. No lock. | `Theme`, or `Theme · Synced` |
 | Site pattern | Core's, which the row itself makes clickable. | `Site`, or `Site · Synced` |
+| A pattern the theme asked the directory for | Core's, lock included. | `Theme` |
 | A plugin's pattern | Core's, lock included. | `Plugin` |
 | Anything else | Core's. | Core's. |
 
-A plugin's pattern keeps core's lock and its "This pattern cannot be edited",
-because for that row it is true: there is no file to write and nothing here
-opens it. Only a theme pattern's title opens it; the preview above it does not,
-because core decides which rows are clickable and a registered pattern is not
-one of them. The label is text, in the element and with the class core's own
-status has, so a grid shows it as the same badge and nothing about it depends
-on colour.
+A plugin's pattern and one from the directory keep core's lock and its "This
+pattern cannot be edited", because for those rows it is true: there is no file
+to write and nothing here opens them. Only a theme pattern's title opens it;
+the preview above it does not, because core decides which rows are clickable
+and a registered pattern is not one of them. A click on the title with Ctrl,
+Cmd or Shift held does nothing at all: the list takes those clicks for
+selecting rows before a link sees them. The label is text, in the element and
+with the class core's own status has, so a grid shows it as the same badge and
+nothing about it depends on colour. A long title is cut short on one line, as
+core's are; the rule that does it for core's lives in a stylesheet whose class
+names are generated, so the link carries the same four declarations itself.
 
-The label can be sorted by and not filtered by. `enableSorting` is turned on,
-and the field's `getValue` is `getPatternSortKey()`: theme patterns, then the
-site's, then a plugin's, the synced first among each. Core's **Sync status**
-filter is left as it is, with its two choices, and still finds the synced and
-unsynced site patterns. It does not agree with the label about theme patterns:
-the Patterns list applies that filter itself, before any field is consulted,
-and counts every registered pattern as not synced, so *Synced* leaves out the
-rows labelled `Theme · Synced`. Nothing a field can do changes that. The
-field's own name is left as *Sync status* too, since it is the filter's name
-as well as the column's.
+**Nothing the list needs comes only from the module.** The PHP half changes no
+property of either field, so if the module fails to load — blocked, or core
+renamed the module it imports — the editor falls back to core's parts and the
+list is WordPress's own again, locks and all. That is why the label cannot be
+sorted by: sorting needs a value for each row, core's field has none, and one
+supplied by the module would leave a saved sort with nothing to compare the
+moment the module was missing. Core's **Sync status** filter is left as it is,
+with its two choices, and still finds the synced and unsynced site patterns. It
+does not agree with the label about theme patterns: the Patterns list applies
+that filter itself, before any field is consulted, and counts every registered
+pattern as not synced, so *Synced* leaves out the rows labelled
+`Theme · Synced`. Nothing a field can do changes that. The field's own name is
+left as *Sync status* too, since it is the filter's name as well as the
+column's.
 
 The same field is shown in the editor's inspector for a site pattern, which
-therefore reads `Site · Synced` there as well.
+therefore reads `Site · Synced` there as well: a field's `render` is not told
+where it is being drawn.
 
 The Patterns list has two layouts on 7.2, grid and table, and both show the
 link and the label. In the table a theme pattern's row also shows Edit as a
@@ -1236,8 +1254,8 @@ the asset file it writes has the shape of core's own module asset
 files — classic handles under `dependencies`, script modules under
 `module_dependencies`, and a `version`. Core's own field modules,
 `@wordpress/core-fields/*`, are script modules the stock list does not know;
-the configuration names them, so the fields module imports core's rather than
-reaching for a global that does not exist.
+the configuration names them, so the import of one stays an `import` in the
+built file rather than becoming a read of a global that does not exist.
 
 Supporting modules: `src/site-editor/` (`pattern-item`, `settings`, `edit-url`), `src/admin/` (App, PatternBrowser, editor-boot),
 `src/cloud/` (see [`cloud.md`](cloud.md)), `src/components/`, `src/objects/`,

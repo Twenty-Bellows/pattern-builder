@@ -6,10 +6,7 @@
 
 import { renderToString } from '@wordpress/element';
 
-import fields, {
-	getPatternLabel,
-	getPatternSortKey,
-} from '../../src/site-editor/pattern-fields';
+import fields, { getPatternLabel } from '../../src/site-editor/pattern-fields';
 import {
 	getPatternKind,
 	isSyncedPattern,
@@ -22,6 +19,11 @@ jest.mock(
 		__esModule: true,
 		default: {
 			title: {
+				getValue: ( { item } ) =>
+					( item.title?.raw ?? item.title ?? '' ).replace(
+						'&amp;',
+						'&'
+					) || '(no title)',
 				render: ( { item } ) => (
 					<span data-testid="core-title">
 						{ item.title?.raw ?? item.title }
@@ -64,6 +66,12 @@ const rows = {
 		meta: { wp_pattern_sync_status: 'unsynced' },
 	},
 	siteSynced: { type: 'wp_block', id: 14, title: { raw: 'Shared' } },
+	themeDirectory: {
+		type: 'pattern',
+		name: 'directory/hero',
+		title: 'Directory hero',
+		patternBuilderSource: 'theme-directory',
+	},
 	plugin: {
 		type: 'pattern',
 		name: 'shop/banner',
@@ -81,6 +89,7 @@ describe( 'getPatternKind and isSyncedPattern', () => {
 		[ 'site', 'site', false ],
 		[ 'siteByMeta', 'site', false ],
 		[ 'siteSynced', 'site', true ],
+		[ 'themeDirectory', 'theme-directory', false ],
 		[ 'plugin', 'plugin', false ],
 		[ 'unmarked', null, false ],
 		[ 'templatePart', null, false ],
@@ -106,38 +115,12 @@ describe( 'getPatternLabel', () => {
 		[ 'site', 'Site' ],
 		[ 'siteByMeta', 'Site' ],
 		[ 'siteSynced', 'Site · Synced' ],
+		[ 'themeDirectory', 'Theme' ],
 		[ 'plugin', 'Plugin' ],
 		[ 'unmarked', '' ],
 		[ 'templatePart', '' ],
 	] )( 'labels the %s row', ( row, label ) => {
 		expect( getPatternLabel( rows[ row ] ) ).toBe( label );
-	} );
-} );
-
-describe( 'getPatternSortKey', () => {
-	it( 'puts theme patterns first, then the site’s, then a plugin’s, the synced first among each', () => {
-		const sorted = Object.keys( rows ).sort( ( a, b ) =>
-			getPatternSortKey( rows[ a ] ).localeCompare(
-				getPatternSortKey( rows[ b ] )
-			)
-		);
-
-		expect( sorted ).toEqual( [
-			'themeSynced',
-			'theme',
-			'siteSynced',
-			'site',
-			'siteByMeta',
-			'plugin',
-			'unmarked',
-			'templatePart',
-		] );
-	} );
-
-	it( 'is what the field sorts by', () => {
-		expect(
-			fields[ 'sync-status' ].getValue( { item: rows.themeSynced } )
-		).toBe( getPatternSortKey( rows.themeSynced ) );
 	} );
 } );
 
@@ -172,23 +155,44 @@ describe( 'the title field', () => {
 		expect( link.closest( '[data-testid="core-title"]' ) ).toBeNull();
 	} );
 
-	it( 'decodes the title it shows', () => {
+	it( 'shows the title as WordPress words it', () => {
 		expect(
 			rendered( Title, rows.theme ).querySelector( 'a' ).textContent
 		).toBe( 'Hero & more' );
+		expect(
+			rendered( Title, { ...rows.theme, title: '' } ).querySelector( 'a' )
+				.textContent
+		).toBe( '(no title)' );
 	} );
 
-	it.each( [ 'site', 'siteSynced', 'plugin', 'unmarked', 'templatePart' ] )(
-		'leaves the %s row’s title to WordPress',
-		( row ) => {
-			const title = rendered( Title, rows[ row ] );
+	it( 'keeps a long title on one line, cut short', () => {
+		const link = rendered( Title, rows.theme ).querySelector( 'a' );
 
-			expect(
-				title.querySelector( '[data-testid="core-title"]' )
-			).not.toBeNull();
-			expect( title.querySelector( 'a' ) ).toBeNull();
-		}
-	);
+		expect( link.style.textOverflow ).toBe( 'ellipsis' );
+		expect( link.style.whiteSpace ).toBe( 'nowrap' );
+	} );
+
+	it( 'gives the sync status field nothing but a way to draw itself', () => {
+		expect( Object.keys( fields[ 'sync-status' ] ) ).toEqual( [
+			'render',
+		] );
+	} );
+
+	it.each( [
+		'site',
+		'siteSynced',
+		'themeDirectory',
+		'plugin',
+		'unmarked',
+		'templatePart',
+	] )( 'leaves the %s row’s title to WordPress', ( row ) => {
+		const title = rendered( Title, rows[ row ] );
+
+		expect(
+			title.querySelector( '[data-testid="core-title"]' )
+		).not.toBeNull();
+		expect( title.querySelector( 'a' ) ).toBeNull();
+	} );
 } );
 
 describe( 'the label field', () => {
@@ -199,6 +203,7 @@ describe( 'the label field', () => {
 		[ 'themeSynced', 'Theme · Synced' ],
 		[ 'site', 'Site' ],
 		[ 'siteSynced', 'Site · Synced' ],
+		[ 'themeDirectory', 'Theme' ],
 		[ 'plugin', 'Plugin' ],
 	] )( 'shows the %s row’s label as text', ( row, label ) => {
 		const status = rendered( Label, rows[ row ] );
