@@ -128,7 +128,7 @@ class Pattern_Builder_Cloud_Controller {
 			);
 		}
 		if ( ! empty( $me['account'] ) && is_array( $me['account'] ) ) {
-			update_user_meta( get_current_user_id(), Pattern_Builder_Cloud::META_ACCOUNT, $me['account'] );
+			update_user_meta( get_current_user_id(), Pattern_Builder_Cloud::META_ACCOUNT, wp_slash( $me['account'] ) );
 		}
 
 		return rest_ensure_response(

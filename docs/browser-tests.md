@@ -179,9 +179,6 @@ would have one test's reset delete the file another is reading.
 
 ### Known noise
 
-- Opening a theme pattern in the editor logs a 404 for an `autosaves` route the
-  `pb_pattern` entity does not have, so the edit spec does not assert
-  `browserErrors` empty.
 - The fixture's Localization Test Pattern holds one block the editor reports as
   invalid.
 
@@ -204,5 +201,5 @@ outside every linter and the ship set.
 `.github/workflows/tests.yml` runs on every pull request, whatever branch it
 targets, in three jobs: the four pre-push checks and `npm run test:unit`; the
 PHP suite, on a site `bin/sqlite-site.sh` builds; and the browser tests on each
-of the two wp-env sites. The PHP suite runs on WordPress 7.2 only: it does not
-pass on 6.8 today.
+of the two wp-env sites. The PHP suite runs on WordPress 7.2 and on 6.8, as
+the browser tests do.

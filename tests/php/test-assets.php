@@ -570,4 +570,16 @@ class Test_Assets extends WP_UnitTestCase {
 		$this->assertFalse( $response->is_error() );
 		$this->assertSame( 'from-param.svg', $response->get_data()['filename'] );
 	}
+
+	/**
+	 * Post meta is written from slashed data.
+	 */
+	public function test_alt_text_keeps_its_backslash() {
+		$attachment = self::factory()->attachment->create();
+
+		$stored = Pattern_Builder_Assets::apply_alt( array( 'id' => $attachment ), 'The path C:\temp, "quoted"' );
+
+		$this->assertSame( 'The path C:\temp, "quoted"', $stored['alt'] );
+		$this->assertSame( 'The path C:\temp, "quoted"', get_post_meta( $attachment, '_wp_attachment_image_alt', true ) );
+	}
 }

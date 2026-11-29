@@ -191,6 +191,8 @@ define( 'ABSPATH', '$WP/' );
 define( 'WP_DEFAULT_THEME', 'default' );
 define( 'WP_DEBUG', true );
 define( 'WP_ENVIRONMENT_TYPE', 'local' );
+// Before WordPress 7.0 core caches whether the theme has a theme.json unless this covers themes.
+define( 'WP_DEVELOPMENT_MODE', 'all' );
 define( 'DB_NAME', 'wptests' );
 define( 'DB_USER', '' );
 define( 'DB_PASSWORD', '' );

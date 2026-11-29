@@ -300,6 +300,7 @@ class Pattern_Builder_Template_Abilities {
 					),
 					'required'             => array( 'type', 'slug', 'content' ),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'    => array(
 					'type'       => 'object',

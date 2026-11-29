@@ -76,6 +76,21 @@ class Test_Safe_Css extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The CSS core generates for a variation's `css`. The method is public and static from
+	 * WordPress 7.0, and a protected instance method before it.
+	 *
+	 * @param string $css      The CSS a variation carries.
+	 * @param string $selector The variation's selector.
+	 * @return string
+	 */
+	private function core_expands( $css, $selector ) {
+		$method = new ReflectionMethod( WP_Theme_JSON::class, 'process_blocks_custom_css' );
+		$method->setAccessible( true );
+
+		return $method->invoke( $method->isStatic() ? null : new WP_Theme_JSON(), $css, $selector );
+	}
+
+	/**
 	 * What this subset is a subset *of*.
 	 */
 	public function test_an_accepted_string_expands_the_way_core_documents() {
@@ -88,7 +103,7 @@ class Test_Safe_Css extends WP_UnitTestCase {
 				. ':root :where(.is-style-card > *){z-index: 1;}'
 				. ':root :where(.is-style-card)::before{content: "";}'
 				. ':root :where(.is-style-card a:hover){color: red;}',
-			WP_Theme_JSON::process_blocks_custom_css( $css, '.is-style-card' )
+			$this->core_expands( $css, '.is-style-card' )
 		);
 	}
 
@@ -100,14 +115,14 @@ class Test_Safe_Css extends WP_UnitTestCase {
 		$this->assertWPError( Safe_Css::check( $folded ) );
 		$this->assertStringContainsString(
 			'background: blue',
-			WP_Theme_JSON::process_blocks_custom_css( $folded, '.is-style-card' ),
+			$this->core_expands( $folded, '.is-style-card' ),
 			'Core still folds a trailing declaration into the rule above it.'
 		);
 		$nested = '& div { & p { color: red; } }';
 		$this->assertWPError( Safe_Css::check( $nested ) );
 		$this->assertStringContainsString(
 			':root :where(.is-style-card div){}',
-			WP_Theme_JSON::process_blocks_custom_css( $nested, '.is-style-card' ),
+			$this->core_expands( $nested, '.is-style-card' ),
 			'Core still drops the outer rule when one rule nests another.'
 		);
 	}
@@ -121,11 +136,11 @@ class Test_Safe_Css extends WP_UnitTestCase {
 		$this->assertWPError( Safe_Css::check( $escape ) );
 		$this->assertStringContainsString(
 			'body',
-			WP_Theme_JSON::process_blocks_custom_css( $escape, '.is-style-card' )
+			$this->core_expands( $escape, '.is-style-card' )
 		);
 		$this->assertStringNotContainsString(
 			'.is-style-cardbody',
-			WP_Theme_JSON::process_blocks_custom_css( $escape, '.is-style-card' ),
+			$this->core_expands( $escape, '.is-style-card' ),
 			'The comma is still what lets `body` out rather than being appended to the scope.'
 		);
 	}
@@ -137,7 +152,7 @@ class Test_Safe_Css extends WP_UnitTestCase {
 	 */
 	public function test_nothing_accepted_survives_into_a_style_element_as_markup() {
 		foreach ( $this->corpus()['accept'] as $case ) {
-			$expanded = WP_Theme_JSON::process_blocks_custom_css( $case['css'], '.is-style-card' );
+			$expanded = $this->core_expands( $case['css'], '.is-style-card' );
 
 			$this->assertStringNotContainsString( '<', $expanded, $case['name'] );
 			$this->assertSame( $expanded, wp_strip_all_tags( $expanded ), $case['name'] );

@@ -339,10 +339,11 @@ class Pattern_Builder_Migration {
 					continue;
 				}
 
+				// wp_update_post() takes slashed data, and block attributes are full of backslashes.
 				wp_update_post(
 					array(
 						'ID'           => $row->ID,
-						'post_content' => $updated,
+						'post_content' => wp_slash( $updated ),
 					)
 				);
 

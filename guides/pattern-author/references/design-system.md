@@ -607,7 +607,9 @@ describes shape and not behavior:
   after the variation exists. A state set that way styles this theme's
   buttons and does not travel with a pattern — the cloud carries the partial
   and nothing else — so a design whose hover states matter should say so when
-  it ships.
+  it ships. That is from WordPress 7.0, where block states arrive. Before it
+  theme.json has nowhere to set one, and the answer's `note` says so: put the
+  state in the variation's own `css` instead, as `&:hover { … }`.
 - **Core's flow layout beats a variation on margins.** A container with a block
   gap emits `> * { margin-block-end: 0 }` at the same specificity as a block
   style variation's rule, and wins on source order. So a variation's

@@ -314,6 +314,8 @@ class Test_Mcp extends WP_UnitTestCase {
 	 * it, and the one most likely to arrive as a list.
 	 */
 	public function test_each_design_system_write_answers_in_its_declared_shape() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$token = array(
 			'type'  => 'color',
 			'slug'  => 'highlight',

@@ -370,9 +370,20 @@ class Test_Pattern_Resolver extends Pattern_Test_Case {
 	}
 
 	/**
+	 * Skips where core does not take an image's caption as an override.
+	 */
+	private function require_a_bindable_caption() {
+		if ( ! function_exists( 'get_block_bindings_supported_attributes' ) || ! in_array( 'caption', get_block_bindings_supported_attributes( 'core/image' ), true ) ) {
+			$this->markTestSkipped( 'An image caption is bindable from WordPress 6.9.' );
+		}
+	}
+
+	/**
 	 * Emptying a caption takes the `figcaption` with it.
 	 */
 	public function test_empty_caption_removes_the_figcaption() {
+		$this->require_a_bindable_caption();
+
 		$slug = $this->register_pattern(
 			'test/photo',
 			'<!-- wp:image {"metadata":{"name":"photo","bindings":{"__default":{"source":"core/pattern-overrides"}}}} -->'
@@ -404,6 +415,8 @@ class Test_Pattern_Resolver extends Pattern_Test_Case {
 	 * A caption that has something in it is still written in place.
 	 */
 	public function test_caption_with_a_value_is_written_into_the_figcaption() {
+		$this->require_a_bindable_caption();
+
 		$slug = $this->register_pattern(
 			'test/photo',
 			'<!-- wp:image {"metadata":{"name":"photo","bindings":{"__default":{"source":"core/pattern-overrides"}}}} -->'
