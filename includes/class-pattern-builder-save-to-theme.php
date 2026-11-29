@@ -1976,7 +1976,7 @@ class Pattern_Builder_Save_To_Theme {
 			$before  = is_string( $path ) && is_file( $path ) ? file_get_contents( $path ) : null;
 			$assets  = self::asset_files();
 			$removed = array();
-			$saved   = $store->update_theme_pattern( $pattern, array(), $removed );
+			$saved   = $store->update_theme_pattern( $pattern, array( 'template_media' => true ), $removed );
 
 			// Whatever the write brought into the theme goes back out with it.
 			foreach ( array_diff( self::asset_files(), $assets ) as $asset ) {

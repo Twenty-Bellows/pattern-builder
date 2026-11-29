@@ -1116,7 +1116,9 @@ class Pattern_File_Store {
 	 * @param array            $options Optional settings: 'localize' (bool),
 	 * 'import_images' (bool), 'title_only' (bool) to change the `Title:` header's line and
 	 * no other byte of the file, or "strict" to refuse where that line can't be changed
-	 * alone rather than write the file whole.
+	 * alone rather than write the file whole; 'template_media' (bool), set only by the
+	 * save that makes a pattern of a template's media, to keep the `Template Media:` line,
+	 * which every other write takes out.
 	 * @param array|null       $removed Set to what was removed from the markup because it
 	 * named a row of this site's database, as Pattern_Builder_Site_Data::strip() reports it.
 	 * @return Abstract_Pattern|WP_Error The pattern as re-read from disk, or an error.
@@ -1170,6 +1172,9 @@ class Pattern_File_Store {
 		$writable = $this->refuse_if_file_has_custom_php( $pattern );
 		if ( is_wp_error( $writable ) ) {
 			return $writable;
+		}
+		if ( empty( $options['template_media'] ) ) {
+			$pattern->additionalMetadata = self::without_template_media_line( $pattern->additionalMetadata ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
 		}
 		$portable = $this->refuse_new_site_pattern_references( $pattern, (array) ( $options['carried_site_patterns'] ?? array() ) );
 		if ( is_wp_error( $portable ) ) {
@@ -1937,6 +1942,26 @@ class Pattern_File_Store {
 		}
 
 		return array_filter( $directories, 'is_dir' );
+	}
+
+	/**
+	 * A pattern's preserved header lines without the `Template Media:` line, which says a
+	 * pattern is the one a save made of a template's media. A pattern written any other
+	 * way is someone's, and a save to the theme never writes over it or reuses it.
+	 *
+	 * @param string $text The pattern's `$additionalMetadata`.
+	 * @return string
+	 */
+	private static function without_template_media_line( $text ) {
+		$made = '/^[ \t\/*#@]*' . preg_quote( Pattern_Builder_Save_To_Theme::MEDIA_PATTERN_HEADER, '/' ) . '\s*:/i';
+		$kept = array();
+		foreach ( explode( "\n", str_replace( array( "\r\n", "\r" ), "\n", (string) $text ) ) as $line ) {
+			if ( ! preg_match( $made, $line ) ) {
+				$kept[] = $line;
+			}
+		}
+
+		return trim( implode( "\n", $kept ), "\n" );
 	}
 
 	/**
