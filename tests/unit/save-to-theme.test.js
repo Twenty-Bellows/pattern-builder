@@ -6,9 +6,11 @@
 import {
 	canResetTemplate,
 	canSaveToTheme,
+	chosenStyleVariation,
 	customizedMessage,
 	isCustomizedTemplate,
 	isFontLibraryOpen,
+	isPartialVariation,
 	isStylesSaveRequest,
 	isTemplateCreateRequest,
 	isTemplateSaveRequest,
@@ -293,6 +295,73 @@ describe( 'isStylesSaveRequest', () => {
 			} )
 		).toBe( false );
 		expect( isStylesSaveRequest( undefined ) ).toBe( false );
+	} );
+} );
+
+describe( 'chosenStyleVariation', () => {
+	const dark = {
+		title: 'Dark',
+		settings: { color: { palette: { theme: [ { slug: 'base' } ] } } },
+		styles: {
+			color: { background: '#000' },
+			border: { radius: '2px' },
+			css: '.dark {}',
+		},
+	};
+	const sunrise = {
+		title: 'Sunrise',
+		settings: { color: { palette: { theme: [ { slug: 'sun' } ] } } },
+	};
+	const serif = {
+		title: 'Serif',
+		styles: { typography: { fontFamily: 'serif' } },
+	};
+	const variations = [ sunrise, serif, dark ];
+
+	it( 'is the variation the styles are, whatever CSS was joined to it', () => {
+		expect(
+			chosenStyleVariation(
+				{
+					settings: dark.settings,
+					styles: { ...dark.styles, css: '.dark {} .mine {}' },
+				},
+				variations
+			)
+		).toBe( 'Dark' );
+	} );
+
+	it( 'is the theme’s own styles when the styles hold nothing', () => {
+		expect( chosenStyleVariation( {}, variations ) ).toBe( '' );
+		expect(
+			chosenStyleVariation(
+				{ settings: {}, styles: { blocks: {} } },
+				variations
+			)
+		).toBe( '' );
+	} );
+
+	it( 'says nothing of styles that are a variation with changes, or colors alone', () => {
+		expect(
+			chosenStyleVariation(
+				{
+					settings: dark.settings,
+					styles: { ...dark.styles, color: { background: '#111' } },
+				},
+				variations
+			)
+		).toBeUndefined();
+		expect(
+			chosenStyleVariation( { settings: sunrise.settings }, variations )
+		).toBeUndefined();
+		expect(
+			chosenStyleVariation( { styles: serif.styles }, undefined )
+		).toBeUndefined();
+	} );
+
+	it( 'knows a variation of colors or of typography alone', () => {
+		expect( isPartialVariation( sunrise ) ).toBe( true );
+		expect( isPartialVariation( serif ) ).toBe( true );
+		expect( isPartialVariation( dark ) ).toBe( false );
 	} );
 } );
 

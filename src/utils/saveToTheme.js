@@ -167,6 +167,114 @@ export function isFontLibraryOpen( doc ) {
 }
 
 /**
+ * The request header that names the style variation chosen since styles were last saved.
+ */
+export const VARIATION_HEADER = 'X-Pattern-Builder-Style-Variation';
+
+/**
+ * Whether two values of a set of styles are the same, as the editor's own test of the
+ * chosen variation has it, but for CSS: the editor joins a variation's CSS to the site's
+ * when the variation is chosen, so the two never match there.
+ *
+ * @param {*} a A value.
+ * @param {*} b A value.
+ * @return {boolean} Whether they hold the same.
+ */
+function sameStyles( a, b ) {
+	const isEmpty = ( value ) =>
+		value === undefined ||
+		value === null ||
+		( typeof value === 'object' &&
+			Object.keys( value ).every(
+				( key ) => key === 'css' || isEmpty( value[ key ] )
+			) );
+
+	if ( isEmpty( a ) || isEmpty( b ) ) {
+		return isEmpty( a ) && isEmpty( b );
+	}
+	if ( typeof a !== 'object' || typeof b !== 'object' ) {
+		return a === b;
+	}
+	if ( Array.isArray( a ) !== Array.isArray( b ) ) {
+		return false;
+	}
+
+	return [ ...new Set( [ ...Object.keys( a ), ...Object.keys( b ) ] ) ]
+		.filter( ( key ) => key !== 'css' )
+		.every( ( key ) => sameStyles( a[ key ], b[ key ] ) );
+}
+
+/**
+ * A tree with only the values kept under some keys, wherever they are.
+ *
+ * @param {Object}   tree       A tree.
+ * @param {string[]} properties The keys to keep.
+ * @return {Object} What is left.
+ */
+function onlyProperties( tree, properties ) {
+	const kept = {};
+
+	for ( const [ key, value ] of Object.entries( tree ?? {} ) ) {
+		if ( properties.includes( key ) ) {
+			kept[ key ] = value;
+		} else if ( value && typeof value === 'object' ) {
+			const inner = onlyProperties( value, properties );
+			if ( Object.keys( inner ).length ) {
+				kept[ key ] = inner;
+			}
+		}
+	}
+
+	return kept;
+}
+
+/**
+ * Whether a style variation is one of colors alone, or of typography alone, by the editor's
+ * own rule. Such a variation is added to a set of styles; it is never the set.
+ *
+ * @param {Object} variation A style variation of the theme's.
+ * @return {boolean} Whether it is.
+ */
+export function isPartialVariation( variation ) {
+	const whole = {
+		settings: variation?.settings,
+		styles: variation?.styles,
+	};
+
+	return [ [ 'color' ], [ 'typography', 'spacing' ] ].some( ( properties ) =>
+		sameStyles( onlyProperties( whole, properties ), whole )
+	);
+}
+
+/**
+ * What the styles being edited say was chosen: a style variation of the theme's when they
+ * are that variation exactly, and the theme's own styles when they hold nothing.
+ *
+ * @param {Object|undefined} user       The site's styles as they are being edited.
+ * @param {Object[]}         variations The theme's style variations.
+ * @return {string|undefined} The variation's title, '' for the theme's own styles, and
+ *                            undefined when the styles are neither, which says nothing new.
+ */
+export function chosenStyleVariation( user, variations ) {
+	const styles = { settings: user?.settings, styles: user?.styles };
+
+	if ( sameStyles( styles, {} ) ) {
+		return '';
+	}
+
+	const chosen = ( variations ?? [] ).find(
+		( variation ) =>
+			! isPartialVariation( variation ) &&
+			sameStyles( styles, {
+				settings: variation.settings,
+				styles: variation.styles,
+			} )
+	);
+
+	return chosen ? String( chosen.title ?? '' ) : undefined;
+}
+
+/**
  * Whether everything a Save held went to the theme: templates and template parts do, and
  * styles do when their save said so.
  *

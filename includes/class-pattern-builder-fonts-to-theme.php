@@ -10,6 +10,7 @@ namespace TwentyBellows\PatternBuilder;
 
 use WP_Error;
 use WP_Font_Utils;
+use WP_Theme_JSON_Resolver;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -18,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Moves the faces of one font family from the site's fonts folder into the active theme.
  * `Pattern_Builder_Styles_To_Theme` hands it each family the saved styles add, and writes
- * what it answers.
+ * what it answers. A family the styles give to nothing is left where it is.
  */
 class Pattern_Builder_Fonts_To_Theme {
 	/**
@@ -32,19 +33,115 @@ class Pattern_Builder_Fonts_To_Theme {
 	const FACE_IDENTITY = array( 'fontWeight', 'fontStyle', 'fontStretch', 'unicodeRange' );
 
 	/**
+	 * The longest a part of a font file's name may be: the slug, the weight, the style.
+	 */
+	const MAX_NAME_PART = 60;
+
+	/**
+	 * The folders a save made in the theme, to take out again if the save fails and they
+	 * are empty.
+	 *
+	 * @var string[]
+	 */
+	private static $made = array();
+
+	/**
+	 * Places a family the saved styles add: into the theme when the styles use it, and left
+	 * in the site's styles when they do not.
+	 *
+	 * @param array      $family A font family as the site's styles hold it.
+	 * @param array|null $theme  The theme's family of the same slug, if it has one.
+	 * @param array[]    $styles Each a set of styles in which a use of the family counts:
+	 *                           the saved ones, and the theme's.
+	 * @return array|WP_Error|null Null for a family that names no file, which is not this
+	 * class's to place. Otherwise what `move()` answers; for a family nothing uses, the
+	 * family whole in `stays`, with no note.
+	 */
+	public static function place( $family, $theme, $styles ) {
+		$faces = is_array( $family ) && isset( $family['fontFace'] ) && is_array( $family['fontFace'] ) ? $family['fontFace'] : array();
+		if ( ! array_filter( array_map( array( self::class, 'sources_of' ), $faces ) ) ) {
+			return null;
+		}
+
+		if ( ! self::is_used( $family, $styles ) ) {
+			return array(
+				'family' => null,
+				'stays'  => $family,
+				'files'  => array(),
+				'notes'  => array(),
+			);
+		}
+
+		return self::move( $family, $theme );
+	}
+
+	/**
+	 * Whether some styles give a family to something: the site, an element, a block or a
+	 * block style variation, by the preset's variable in either of the forms core writes.
+	 *
+	 * @param array   $family A font family.
+	 * @param array[] $styles Sets of styles.
+	 * @return bool
+	 */
+	public static function is_used( $family, $styles ) {
+		$slug = is_array( $family ) && isset( $family['slug'] ) && is_scalar( $family['slug'] ) ? (string) $family['slug'] : '';
+		if ( '' === $slug ) {
+			return false;
+		}
+
+		$slugs   = array_unique( array( preg_quote( $slug, '/' ), preg_quote( _wp_to_kebab_case( $slug ), '/' ) ) );
+		$pattern = '/(?:var\(\s*--wp--preset--font-family--|var:preset\|font-family\|)(?:' . implode( '|', $slugs ) . ')(?![\w-])/';
+
+		$styles[] = WP_Theme_JSON_Resolver::get_theme_data( array(), array( 'with_supports' => false ) )->get_raw_data();
+		$found    = false;
+		array_walk_recursive(
+			$styles,
+			static function ( $value ) use ( $pattern, &$found ) {
+				$found = $found || ( is_string( $value ) && 1 === preg_match( $pattern, $value ) );
+			}
+		);
+
+		return $found;
+	}
+
+	/**
+	 * Takes back the folders a save that failed made in the theme, where they are empty.
+	 *
+	 * @return void
+	 */
+	public static function undo() {
+		global $wp_filesystem;
+
+		foreach ( array_reverse( self::$made ) as $folder ) {
+			if ( is_dir( $folder ) && 2 === count( (array) scandir( $folder ) ) && true === Pattern_Builder_Security::guard_theme_write( $folder, true ) && $wp_filesystem ) {
+				$wp_filesystem->rmdir( $folder );
+			}
+		}
+
+		self::$made = array();
+	}
+
+	/**
+	 * Forgets the folders a save made, once it has succeeded.
+	 *
+	 * @return void
+	 */
+	public static function done() {
+		self::$made = array();
+	}
+
+	/**
 	 * Moves a family's faces into the theme.
 	 *
-	 * @param array      $family  A font family as the site's styles hold it.
-	 * @param array|null $theme   The theme's family of the same slug, if it has one.
-	 * @param callable   $on_site Answers whether a value holds an address on this site.
-	 * @return array|WP_Error|null Null for a family none of whose files is in the site's fonts
-	 * folder, which is not this class's to move. Otherwise {
+	 * @param array      $family A font family as the site's styles hold it.
+	 * @param array|null $theme  The theme's family of the same slug, if it has one.
+	 * @return array|WP_Error {
 	 *     family: the family to write into the theme, its sources `file:./` paths, or null
 	 *     when no face could be moved; stays: the family with the faces left on the site, or
 	 *     null; files: the files this call created, as the theme names them; notes: string[]
 	 * }. An error when the theme cannot be written: nothing this call copied is left behind.
 	 */
-	public static function move( $family, $theme, $on_site ) {
+	public static function move( $family, $theme ) {
 		$faces = is_array( $family ) && isset( $family['fontFace'] ) && is_array( $family['fontFace'] ) ? array_values( $family['fontFace'] ) : array();
 
 		$sources = array();
@@ -54,18 +151,8 @@ class Pattern_Builder_Fonts_To_Theme {
 			foreach ( self::sources_of( $face ) as $src ) {
 				$file                = self::library_file( $src );
 				$sources[ $index ][] = array( $src, $file );
-				$found               = $found || null !== $file;
+				$found               = $found || is_string( $file );
 			}
-		}
-
-		if ( ! $found ) {
-			return null;
-		}
-
-		$directory = get_stylesheet_directory() . Pattern_Builder_Assets::THEME_FONT_DIR;
-		$guard     = Pattern_Builder_Security::guard_theme_write( $directory );
-		if ( is_wp_error( $guard ) ) {
-			return $guard;
 		}
 
 		$name    = isset( $family['name'] ) && is_string( $family['name'] ) ? $family['name'] : ( isset( $family['slug'] ) ? (string) $family['slug'] : '' );
@@ -75,8 +162,22 @@ class Pattern_Builder_Fonts_To_Theme {
 		$created = array();
 		$notes   = array();
 
+		$directory = get_stylesheet_directory() . Pattern_Builder_Assets::THEME_FONT_DIR;
+		if ( $found ) {
+			$guard = Pattern_Builder_Security::guard_theme_write( $directory );
+			if ( is_wp_error( $guard ) ) {
+				return $guard;
+			}
+
+			foreach ( array( dirname( $directory ), untrailingslashit( $directory ) ) as $folder ) {
+				if ( ! file_exists( $folder ) && ! in_array( $folder, self::$made, true ) ) {
+					self::$made[] = $folder;
+				}
+			}
+		}
+
 		foreach ( $faces as $index => $face ) {
-			$reason = self::why_not( $sources[ $index ], $on_site );
+			$reason = self::why_not( $sources[ $index ] );
 			if ( '' !== $reason ) {
 				$stays[] = $face;
 				$notes[] = sprintf(
@@ -91,23 +192,7 @@ class Pattern_Builder_Fonts_To_Theme {
 
 			$written = array();
 			foreach ( $sources[ $index ] as $source ) {
-				list( $src, $file ) = $source;
-				if ( null === $file ) {
-					$written[] = $src;
-					$host      = (string) wp_parse_url( 0 === strpos( $src, '//' ) ? 'https:' . $src : $src, PHP_URL_HOST );
-					if ( '' !== $host ) {
-						$notes[] = sprintf(
-							/* translators: 1: a font family's name, 2: a face of it, e.g. "700 italic", 3: a host name. */
-							__( 'The %2$s face of the font family “%1$s” loads from %3$s. It was written to the theme as it is, and still loads from there.', 'pattern-builder' ),
-							$name,
-							self::face_label( $face ),
-							$host
-						);
-					}
-					continue;
-				}
-
-				$copied = self::copy_into_theme( $file, $slug, $face, $directory );
+				$copied = self::copy_into_theme( $source[1], $slug, $face, $directory );
 				if ( is_wp_error( $copied ) ) {
 					foreach ( $created as $relative ) {
 						Pattern_Builder_Security::safe_file_delete( get_stylesheet_directory() . '/' . $relative, array( get_stylesheet_directory() ) );
@@ -162,14 +247,13 @@ class Pattern_Builder_Fonts_To_Theme {
 	}
 
 	/**
-	 * Why a face stays on the site, in a sentence; empty when every source of it is either a
-	 * file a save may copy or on another server.
+	 * Why a face stays on the site, in a sentence; empty when every source of it is a file a
+	 * save may copy.
 	 *
-	 * @param array[]  $sources Each { the source, what `library_file()` made of it }.
-	 * @param callable $on_site Answers whether a value holds an address on this site.
+	 * @param array[] $sources Each { the source, what `library_file()` made of it }.
 	 * @return string
 	 */
-	private static function why_not( $sources, $on_site ) {
+	private static function why_not( $sources ) {
 		if ( ! $sources ) {
 			return __( 'it names no file.', 'pattern-builder' );
 		}
@@ -179,12 +263,20 @@ class Pattern_Builder_Fonts_To_Theme {
 			if ( is_wp_error( $file ) ) {
 				return $file->get_error_message();
 			}
-			if ( null === $file && ( 1 === preg_match( '#^/(?!/)#', $src ) || call_user_func( $on_site, $src ) ) ) {
-				return sprintf(
-					/* translators: %s: an address. */
-					__( '%s is on this site and not in its fonts folder.', 'pattern-builder' ),
-					$src
-				);
+			if ( null === $file ) {
+				$host = (string) wp_parse_url( 0 === strpos( $src, '//' ) ? 'https:' . $src : $src, PHP_URL_HOST );
+
+				return '' !== $host
+					? sprintf(
+						/* translators: %s: a host name. */
+						__( 'it loads from %s, and a save fetches nothing. To bring it into the theme, download the font file and install it in the Font Library.', 'pattern-builder' ),
+						$host
+					)
+					: sprintf(
+						/* translators: %s: a face's source. */
+						__( '%s is not a file in this site’s fonts folder.', 'pattern-builder' ),
+						$src
+					);
 			}
 		}
 
@@ -238,7 +330,7 @@ class Pattern_Builder_Fonts_To_Theme {
 		}
 
 		$folder = trailingslashit( (string) wp_parse_url( $fonts['baseurl'], PHP_URL_PATH ) );
-		if ( '/' !== substr( $path, 0, 1 ) || '/' === $folder || 0 !== strpos( $path, $folder ) ) {
+		if ( '/' !== substr( $path, 0, 1 ) || 0 !== strpos( $path, $folder ) || ( '/' === $folder && ! $host ) ) {
 			return null;
 		}
 
@@ -269,9 +361,12 @@ class Pattern_Builder_Fonts_To_Theme {
 		}
 
 		$mimes = WP_Font_Utils::get_allowed_font_mime_types();
-		add_filter( 'upload_mimes', array( WP_Font_Utils::class, 'get_allowed_font_mime_types' ) );
+		$allow = static function () use ( $mimes ) {
+			return $mimes;
+		};
+		add_filter( 'upload_mimes', $allow );
 		$checked = wp_check_filetype_and_ext( $file, basename( $file ), $mimes );
-		remove_filter( 'upload_mimes', array( WP_Font_Utils::class, 'get_allowed_font_mime_types' ) );
+		remove_filter( 'upload_mimes', $allow );
 		if ( empty( $checked['ext'] ) || empty( $checked['type'] ) || ! isset( $mimes[ strtolower( (string) pathinfo( $file, PATHINFO_EXTENSION ) ) ] ) ) {
 			return new WP_Error(
 				'pattern_builder_font_not_a_font',
@@ -314,26 +409,42 @@ class Pattern_Builder_Fonts_To_Theme {
 			);
 		}
 
+		$part = static function ( $value, $otherwise ) {
+			$value = trim( (string) preg_replace( '/[^0-9a-z]+/i', '-', is_scalar( $value ) ? strtolower( (string) $value ) : '' ), '-' );
+
+			return '' === $value ? $otherwise : trim( substr( $value, 0, self::MAX_NAME_PART ), '-' );
+		};
+
 		$wanted = Pattern_Builder_Fonts::filename_for(
-			$slug,
+			$part( $slug, 'font' ),
 			array(
-				'weight' => trim( (string) preg_replace( '/[^0-9a-z]+/i', '-', isset( $face['fontWeight'] ) && is_scalar( $face['fontWeight'] ) ? (string) $face['fontWeight'] : '400' ), '-' ),
-				'style'  => trim( (string) preg_replace( '/[^0-9a-z]+/i', '-', isset( $face['fontStyle'] ) && is_scalar( $face['fontStyle'] ) ? strtolower( (string) $face['fontStyle'] ) : 'normal' ), '-' ),
+				'weight' => $part( isset( $face['fontWeight'] ) ? $face['fontWeight'] : '', '400' ),
+				'style'  => $part( isset( $face['fontStyle'] ) ? $face['fontStyle'] : '', 'normal' ),
 				'src'    => $file,
 			)
 		);
+
+		// Core looks for a `file:./` path in the active theme first, so a child's file of a name hides the parent's.
+		$parent = get_template_directory() !== get_stylesheet_directory() ? get_template_directory() . Pattern_Builder_Assets::THEME_FONT_DIR : '';
+		$same   = static function ( $path ) use ( $bytes ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file.
+			return is_file( $path ) && filesize( $path ) === strlen( $bytes ) && file_get_contents( $path ) === $bytes;
+		};
 
 		$extension = (string) pathinfo( $wanted, PATHINFO_EXTENSION );
 		$base      = (string) pathinfo( $wanted, PATHINFO_FILENAME );
 		$name      = $wanted;
 		$number    = 1;
-		while ( file_exists( $directory . $name ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file.
-			if ( is_file( $directory . $name ) && filesize( $directory . $name ) === strlen( $bytes ) && file_get_contents( $directory . $name ) === $bytes ) {
-				return array(
-					'name'    => $name,
-					'created' => false,
-				);
+		while ( true ) {
+			if ( file_exists( $directory . $name ) ) {
+				if ( $same( $directory . $name ) ) {
+					return array(
+						'name'    => $name,
+						'created' => false,
+					);
+				}
+			} elseif ( '' === $parent || ! file_exists( $parent . $name ) || $same( $parent . $name ) ) {
+				break;
 			}
 
 			++$number;

@@ -303,37 +303,46 @@ class Pattern_Builder_Site_Editor {
 	}
 
 	/**
-	 * Registers Save to theme on the rows of templates and template parts, for someone who
-	 * can edit the theme, while saving goes to the theme and the theme can be written. Which
-	 * rows it is offered on is the module's to say: the ones with something saved on the site.
+	 * Registers Save to theme on the rows of templates and template parts. Which rows it is
+	 * offered on is the module's to say: the ones with something saved on the site.
 	 *
 	 * @return void
 	 */
 	public function register_template_actions(): void {
-		if ( ! self::has_module( self::TEMPLATE_ACTIONS_MODULE )
-			|| ! current_user_can( 'edit_theme_options' )
-			|| ! Pattern_Builder_Save_To_Theme::client_state()['enabled']
-			|| ! Pattern_Builder_Security::theme_write_status()['allowed']
-		) {
+		$actions = self::template_action_definitions();
+		if ( ! $actions || ! self::has_module( self::TEMPLATE_ACTIONS_MODULE ) ) {
 			return;
 		}
 
 		foreach ( Pattern_Builder_Template_Store::POST_TYPES as $post_type ) {
-			wp_register_entity_actions(
-				self::ORIGIN,
-				self::ENTITY_KIND,
-				$post_type,
-				array(
-					array(
-						'id'      => 'pattern-builder-save-to-theme',
-						'label'   => __( 'Save to theme', 'pattern-builder' ),
-						// In the editor the action would save the stored row, not the edits on screen.
-						'context' => 'list',
-					),
-				),
-				self::TEMPLATE_ACTIONS_MODULE
-			);
+			wp_register_entity_actions( self::ORIGIN, self::ENTITY_KIND, $post_type, $actions, self::TEMPLATE_ACTIONS_MODULE );
 		}
+	}
+
+	/**
+	 * The action the plugin adds to templates and template parts: Save to theme, for someone
+	 * who can edit the theme, while saving goes to the theme and the theme can be written.
+	 *
+	 * It is the list's alone. In the editor the same action would save the row stored on the
+	 * site, not the edits on screen, and the notice there saves what is on screen.
+	 *
+	 * @return array[] The definitions; none for anyone else.
+	 */
+	public static function template_action_definitions(): array {
+		if ( ! current_user_can( 'edit_theme_options' )
+			|| ! Pattern_Builder_Save_To_Theme::is_enabled()
+			|| ! Pattern_Builder_Security::theme_write_status()['allowed']
+		) {
+			return array();
+		}
+
+		return array(
+			array(
+				'id'      => 'pattern-builder-save-to-theme',
+				'label'   => __( 'Save to theme', 'pattern-builder' ),
+				'context' => 'list',
+			),
+		);
 	}
 
 	/**

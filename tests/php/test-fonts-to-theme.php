@@ -74,9 +74,17 @@ JSON;
         }
       ]
     }
+  },
+  "styles": {
+    "typography": { "fontFamily": "var(--wp--preset--font-family--pb-test)" }
   }
 }
 JSON;
+
+	/**
+	 * Styles that give the test's family to the site.
+	 */
+	const USES_IT = array( 'typography' => array( 'fontFamily' => 'var(--wp--preset--font-family--pb-test)' ) );
 
 	public function set_up() {
 		parent::set_up();
@@ -263,12 +271,15 @@ JSON;
 	 * Save Global Styles the way the Site Editor does, with font families the person
 	 * activated.
 	 *
-	 * @param array[] $families The families under the site's own origin.
-	 * @param array   $styles   The styles saved with them.
-	 * @param array   $theme    The theme's families as the person left them, when they changed.
+	 * @param array[]    $families The families under the site's own origin.
+	 * @param array|null $styles   The styles saved with them; null for ones that give the
+	 *                             test's family to the site.
+	 * @param array      $theme    The theme's families as the person left them, when they changed.
 	 * @return WP_REST_Response
 	 */
-	private function save( $families, $styles = array(), $theme = null ) {
+	private function save( $families, $styles = null, $theme = null ) {
+		$styles = null === $styles ? self::USES_IT : $styles;
+
 		$origins = array( 'custom' => $families );
 		if ( null !== $theme ) {
 			$origins['theme'] = $theme;
@@ -560,30 +571,175 @@ JSON;
 		);
 	}
 
-	public function test_a_face_on_another_server_is_not_fetched_and_is_written_as_it_was_saved() {
+	public function test_a_face_on_another_server_is_not_fetched_and_stays_in_the_sites_styles() {
 		$family               = $this->install( array( array( 'pb-test-regular.woff2', 'regular.woff2', '400', 'normal' ) ) );
-		$family['fontFace'][] = array(
+		$remote               = array(
 			'fontFamily' => 'PB Test',
 			'fontWeight' => '700',
 			'fontStyle'  => 'normal',
 			'src'        => 'https://fonts.example.com/pb-test-700.woff2',
 		);
+		$family['fontFace'][] = $remote;
 
 		$response = $this->save( array( $family ) );
 
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( array(), $this->fetched );
 		$this->assertSame( array( 'pb-test-400-normal.woff2' ), $this->theme_fonts() );
-		$this->assertSame(
-			array( 'file:./assets/fonts/pb-test-400-normal.woff2', 'https://fonts.example.com/pb-test-700.woff2' ),
-			wp_list_pluck( $this->declared()[0]['fontFace'], 'src' )
-		);
-		$this->assertArrayNotHasKey( 'settings', $this->kept() );
+		$this->assertSame( array( 'file:./assets/fonts/pb-test-400-normal.woff2' ), wp_list_pluck( $this->declared()[0]['fontFace'], 'src' ) );
+		$this->assertStringNotContainsString( 'fonts.example.com', $this->file() );
+		$this->assertSame( array( $remote ), $this->kept()['settings']['typography']['fontFamilies']['custom'][0]['fontFace'] );
 
 		$notes = $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'];
 		$this->assertCount( 1, $notes );
 		$this->assertStringContainsString( 'fonts.example.com', $notes[0] );
 		$this->assertStringContainsString( '700 normal', $notes[0] );
+		$this->assertStringContainsString( 'install it in the Font Library', $notes[0] );
+	}
+
+	/**
+	 * Addresses that are not a file in this site's fonts folder as far as the site can tell.
+	 *
+	 * @return array[]
+	 */
+	public function data_addresses_that_are_not_resolved() {
+		return array(
+			'another server'               => array( 'https://fonts.example.com/regular.woff2', 'fonts.example.com' ),
+			'this site under www'          => array( 'http://www.example.org/wp-content/uploads/fonts/regular.woff2', 'www.example.org' ),
+			'this site on a port'          => array( 'http://example.org:8080/wp-content/uploads/fonts/regular.woff2', 'example.org' ),
+			'the site this one was cloned' => array( 'https://production.example.com/wp-content/uploads/fonts/regular.woff2', 'production.example.com' ),
+			'no scheme, another server'    => array( '//cdn.example.net/regular.woff2', 'cdn.example.net' ),
+			'a path in the theme'          => array( 'file:./assets/fonts/elsewhere.woff2', 'file:./assets/fonts/elsewhere.woff2' ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_addresses_that_are_not_resolved
+	 *
+	 * @param string $src  A face's source.
+	 * @param string $says What the note names.
+	 */
+	public function test_a_family_wholly_somewhere_else_is_never_written_to_the_theme( $src, $says ) {
+		$this->install( array( array( 'pb-test-regular.woff2', 'regular.woff2', '400', 'normal' ) ) );
+		$family = array(
+			'name'       => 'PB Test',
+			'slug'       => 'pb-test',
+			'fontFamily' => '"PB Test", sans-serif',
+			'fontFace'   => array(
+				array(
+					'fontFamily' => 'PB Test',
+					'fontWeight' => '400',
+					'fontStyle'  => 'normal',
+					'src'        => $src,
+				),
+			),
+		);
+
+		$response = $this->save( array( $family ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array(), $this->fetched );
+		$this->assertSame( array(), $this->theme_fonts() );
+		$this->assertSame( array(), $this->declared() );
+		$this->assertStringNotContainsString( $src, $this->file() );
+		$this->assertSame( array( $family ), $this->kept()['settings']['typography']['fontFamilies']['custom'] );
+
+		$notes = $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'];
+		$this->assertCount( 1, $notes );
+		$this->assertStringContainsString( $says, $notes[0] );
+	}
+
+	public function test_a_font_nothing_uses_stays_on_the_site_without_a_word() {
+		$family = $this->install( array( array( 'pb-test-regular.woff2', 'regular.woff2', '400', 'normal' ) ) );
+
+		$response = $this->save( array( $family ), array( 'typography' => array( 'lineHeight' => '1.6' ) ) );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array(), $this->theme_fonts() );
+		$this->assertDirectoryDoesNotExist( $this->theme_dir . '/assets' );
+		$this->assertSame( array(), $this->declared() );
+		$this->assertSame( array( $family ), $this->kept()['settings']['typography']['fontFamilies']['custom'] );
+		$this->assertSame( array(), $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] );
+
+		// Installing a font and changing nothing else writes nothing at all.
+		$before   = $this->file();
+		$response = $this->save( array( $family ), array() );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( $before, $this->file() );
+		$this->assertArrayNotHasKey( Pattern_Builder_Save_To_Theme::RESPONSE_FIELD, $response->get_data() );
+	}
+
+	/**
+	 * The places styles give a font family to something, in both forms core writes.
+	 *
+	 * @return array[]
+	 */
+	public function data_uses() {
+		$var = 'var(--wp--preset--font-family--second-font)';
+
+		return array(
+			'the site'                  => array( array( 'typography' => array( 'fontFamily' => $var ) ) ),
+			'the site, as it is stored' => array( array( 'typography' => array( 'fontFamily' => 'var:preset|font-family|second-font' ) ) ),
+			'an element'                => array( array( 'elements' => array( 'heading' => array( 'typography' => array( 'fontFamily' => $var ) ) ) ) ),
+			'a block'                   => array( array( 'blocks' => array( 'core/quote' => array( 'typography' => array( 'fontFamily' => $var ) ) ) ) ),
+			'an element of a block'     => array( array( 'blocks' => array( 'core/quote' => array( 'elements' => array( 'cite' => array( 'typography' => array( 'fontFamily' => $var ) ) ) ) ) ) ),
+			'a block style variation'   => array( array( 'blocks' => array( 'core/quote' => array( 'variations' => array( 'plain' => array( 'typography' => array( 'fontFamily' => $var ) ) ) ) ) ) ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_uses
+	 *
+	 * @param array $styles Styles that use the second of three fonts.
+	 */
+	public function test_of_three_fonts_installed_the_one_the_styles_use_moves( $styles ) {
+		$first  = $this->install( array( array( 'pb-test-regular.woff2', 'first.woff2', '400', 'normal' ) ), 'first-font', 'First Font' );
+		$second = $this->install( array( array( 'pb-test-bold.woff2', 'second.woff2', '400', 'normal' ) ), 'second-font', 'Second Font' );
+		$third  = $this->install( array( array( 'pb-test-regular.woff2', 'third.woff2', '400', 'normal' ) ), 'second-font-2', 'Second Font 2' );
+
+		$response = $this->save( array( $first, $second, $third ), $styles );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array( 'second-font-400-normal.woff2' ), $this->theme_fonts() );
+		$this->assertSame( array( 'second-font' ), wp_list_pluck( $this->declared(), 'slug' ) );
+		$this->assertSame( array( $first, $third ), $this->kept()['settings']['typography']['fontFamilies']['custom'] );
+		$this->assertSame( array(), $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] );
+
+		// The library's copies go, as its Delete removes them, and the theme has the one it uses.
+		foreach ( get_posts( array( 'post_type' => 'wp_font_family' ) ) as $post ) {
+			wp_delete_post( $post->ID, true );
+		}
+		$this->assertSame( array(), (array) glob( $this->fonts_dir . '/*' ) );
+		$this->assertSame( 200, $this->save( array(), array() )->get_status() );
+
+		$this->assertSame( array( 'second-font-400-normal.woff2' ), $this->theme_fonts() );
+		$this->assertSame( array( 'second-font' ), wp_list_pluck( $this->declared(), 'slug' ) );
+		$this->assertArrayNotHasKey( 'settings', $this->kept() );
+		$this->assertStringContainsString( '/assets/fonts/second-font-400-normal.woff2', $this->font_faces() );
+	}
+
+	public function test_a_font_that_comes_into_use_later_moves_then() {
+		$family = $this->install( array( array( 'pb-test-regular.woff2', 'regular.woff2', '400', 'normal' ) ) );
+
+		$this->assertSame( 200, $this->save( array( $family ), array() )->get_status() );
+		$this->assertSame( array(), $this->theme_fonts() );
+
+		// As the editor sends it back: the family it was handed, and now a use of it.
+		$this->assertSame( 200, $this->save( array( $family ), self::USES_IT )->get_status() );
+
+		$this->assertSame( array( 'pb-test-400-normal.woff2' ), $this->theme_fonts() );
+		$this->assertSame( array( 'pb-test' ), wp_list_pluck( $this->declared(), 'slug' ) );
+		$this->assertArrayNotHasKey( 'settings', $this->kept() );
+	}
+
+	public function test_a_font_the_themes_own_styles_use_moves_without_the_saved_styles_naming_it() {
+		file_put_contents( $this->theme_dir . '/theme.json', str_replace( '"color": { "background": "var(--wp--preset--color--base)" }', '"elements": { "h1": { "typography": { "fontFamily": "var(--wp--preset--font-family--pb-test)" } } }', self::THEME_JSON ) );
+		Pattern_Builder_Theme_Json::forget();
+		$family = $this->install( array( array( 'pb-test-regular.woff2', 'regular.woff2', '400', 'normal' ) ) );
+
+		$this->assertSame( 200, $this->save( array( $family ), array() )->get_status() );
+
+		$this->assertSame( array( 'pb-test-400-normal.woff2' ), $this->theme_fonts() );
 	}
 
 	public function test_a_face_elsewhere_on_this_site_stays_in_the_sites_styles_and_the_rest_moves() {
@@ -609,7 +765,7 @@ JSON;
 
 		$notes = $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'];
 		$this->assertCount( 1, $notes );
-		$this->assertStringContainsString( 'not in its fonts folder', $notes[0] );
+		$this->assertStringContainsString( 'example.org', $notes[0] );
 
 		// Both faces still reach the front end, each once.
 		$faces = $this->font_faces();
@@ -680,8 +836,10 @@ JSON;
 
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( array(), $this->theme_fonts() );
-		$this->assertSame( self::THEME_JSON, $this->file() );
+		$this->assertSame( array(), $this->declared() );
+		$this->assertDirectoryDoesNotExist( $this->theme_dir . '/assets' );
 		$this->assertSame( array( $family ), $this->kept()['settings']['typography']['fontFamilies']['custom'] );
+		$this->assertCount( 1, $response->get_data()[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] );
 	}
 
 	public function test_a_font_file_too_large_to_copy_stays_on_the_site() {
@@ -690,7 +848,7 @@ JSON;
 		ftruncate( $handle, Pattern_Builder_Fonts_To_Theme::MAX_FILE_BYTES + 1 );
 		fclose( $handle );
 
-		$response = $this->save( array( $family ), array( 'typography' => array( 'lineHeight' => '1.6' ) ) );
+		$response = $this->save( array( $family ) );
 
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( array(), $this->theme_fonts() );
@@ -724,7 +882,8 @@ JSON;
 			)
 		);
 		$before = $this->kept();
-		mkdir( $this->theme_dir . '/assets/fonts', 0555, true );
+		mkdir( $this->theme_dir . '/assets/fonts', 0755, true );
+		chmod( $this->theme_dir . '/assets/fonts', 0555 );
 		clearstatcache();
 
 		$response = $this->save( array( $family ) );
@@ -759,6 +918,86 @@ JSON;
 		clean_post_cache( $this->post_id() );
 		$this->assertSame( $before, get_post( $this->post_id() )->post_content );
 		$this->assertFileExists( $this->fonts_dir . '/regular.woff2' );
+	}
+
+	public function test_a_save_that_fails_takes_out_the_folders_it_made() {
+		$family = $this->install( array( array( 'pb-test-regular.woff2', 'regular.woff2', '400', 'normal' ) ) );
+		add_filter( 'wp_insert_post_empty_content', array( $this, 'refuse_the_post' ) );
+
+		$this->assertGreaterThanOrEqual( 400, $this->save( array( $family ) )->get_status() );
+
+		clearstatcache();
+		$this->assertDirectoryDoesNotExist( $this->theme_dir . '/assets' );
+		$this->assertSame( self::THEME_JSON, $this->file() );
+	}
+
+	public function test_a_save_that_fails_leaves_a_folder_that_was_there_and_one_that_is_not_empty() {
+		mkdir( $this->theme_dir . '/assets/images', 0777, true );
+		$family = $this->install( array( array( 'pb-test-regular.woff2', 'regular.woff2', '400', 'normal' ) ) );
+		add_filter( 'wp_insert_post_empty_content', array( $this, 'refuse_the_post' ) );
+
+		$this->assertGreaterThanOrEqual( 400, $this->save( array( $family ) )->get_status() );
+
+		clearstatcache();
+		$this->assertDirectoryExists( $this->theme_dir . '/assets/images' );
+		$this->assertDirectoryDoesNotExist( $this->theme_dir . '/assets/fonts' );
+	}
+
+	public function test_a_child_themes_file_never_takes_the_name_of_a_parents_that_differs() {
+		$this->theme_dir = $this->use_a_template_theme( true );
+		$parent          = get_template_directory();
+		mkdir( $parent . '/assets/fonts', 0777, true );
+		file_put_contents( $parent . '/assets/fonts/pb-test-400-normal.woff2', $this->fixture( 'pb-test-bold.woff2' ) );
+		file_put_contents( $parent . '/assets/fonts/pb-test-700-normal.woff2', $this->fixture( 'pb-test-bold.woff2' ) );
+		Pattern_Builder_Theme_Json::forget();
+
+		$family = $this->install(
+			array(
+				array( 'pb-test-regular.woff2', 'regular.woff2', '400', 'normal' ),
+				array( 'pb-test-bold.woff2', 'bold.woff2', '700', 'normal' ),
+			)
+		);
+
+		$this->assertSame( 200, $this->save( array( $family ) )->get_status() );
+
+		// The parent's 400 is another font, so the child's copy is numbered; its 700 is this one.
+		$this->assertSame( array( 'pb-test-400-normal-2.woff2', 'pb-test-700-normal.woff2' ), $this->theme_fonts() );
+		$this->assertSame(
+			array( 'file:./assets/fonts/pb-test-400-normal-2.woff2', 'file:./assets/fonts/pb-test-700-normal.woff2' ),
+			wp_list_pluck( $this->declared()[0]['fontFace'], 'src' )
+		);
+		$this->assertSame( $this->fixture( 'pb-test-bold.woff2' ), file_get_contents( $parent . '/assets/fonts/pb-test-400-normal.woff2' ) );
+	}
+
+	public function test_a_weight_or_a_style_of_any_length_makes_a_name_a_folder_can_hold() {
+		$family                              = $this->install( array( array( 'pb-test-regular.woff2', 'regular.woff2', '400', 'normal' ) ) );
+		$family['fontFace'][0]['fontWeight'] = str_repeat( '9', 300 );
+		$family['fontFace'][0]['fontStyle']  = str_repeat( 'oblique ', 60 );
+
+		$this->assertSame( 200, $this->save( array( $family ) )->get_status() );
+
+		$this->assertCount( 1, $this->theme_fonts() );
+		$this->assertLessThan( 200, strlen( $this->theme_fonts()[0] ) );
+		$this->assertStringEndsWith( '.woff2', $this->theme_fonts()[0] );
+	}
+
+	public function test_a_fonts_folder_at_the_root_of_its_own_host_is_found() {
+		$elsewhere = static function ( $dir ) {
+			$dir['url']     = 'https://fonts.example.org';
+			$dir['baseurl'] = 'https://fonts.example.org';
+
+			return $dir;
+		};
+		add_filter( 'font_dir', $elsewhere, 20 );
+
+		$family = $this->install( array( array( 'pb-test-regular.woff2', 'regular.woff2', '400', 'normal' ) ) );
+		$this->assertSame( 'https://fonts.example.org/regular.woff2', $family['fontFace'][0]['src'] );
+		$response = $this->save( array( $family ) );
+		remove_filter( 'font_dir', $elsewhere, 20 );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array( 'pb-test-400-normal.woff2' ), $this->theme_fonts() );
+		$this->assertSame( array(), $this->fetched );
 	}
 
 	public function test_under_a_child_theme_the_font_goes_into_the_child() {
@@ -813,27 +1052,50 @@ JSON;
 		$this->assertSame( array( '700' ), wp_list_pluck( $this->kept()['settings']['typography']['fontFamilies']['custom'][0]['fontFace'], 'fontWeight' ) );
 	}
 
-	public function test_a_theme_font_a_person_turned_off_leaves_the_file_and_keeps_its_files() {
+	public function test_a_theme_font_turned_off_in_the_font_library_stays_in_the_file() {
 		file_put_contents( $this->theme_dir . '/theme.json', self::THEME_JSON_WITH_FAMILY );
 		mkdir( $this->theme_dir . '/assets/fonts', 0777, true );
 		file_put_contents( $this->theme_dir . '/assets/fonts/pb-test-400-normal.woff2', $this->fixture( 'pb-test-regular.woff2' ) );
 		file_put_contents( $this->theme_dir . '/assets/fonts/pb-test-300-italic.woff2', $this->fixture( 'pb-test-bold.woff2' ) );
 		Pattern_Builder_Theme_Json::forget();
 
-		$theme = WP_Theme_JSON_Resolver::get_theme_data()->get_raw_data()['settings']['typography']['fontFamilies']['theme'];
-		array_pop( $theme[0]['fontFace'] );
+		$handed = WP_Theme_JSON_Resolver::get_merged_data( 'theme' )->get_settings()['typography']['fontFamilies']['theme'];
 
-		$this->assertSame( 200, $this->save( array(), array(), $theme )->get_status() );
+		// A face unticked, then the whole family: the file says what it said.
+		$fewer = $handed;
+		array_pop( $fewer[0]['fontFace'] );
+		foreach ( array( $fewer, array() ) as $theme ) {
+			$this->assertSame( 200, $this->save( array(), array(), $theme )->get_status() );
 
-		$this->assertSame( array( '400' ), wp_list_pluck( $this->declared()[0]['fontFace'], 'fontWeight' ) );
-		$this->assertSame( array( 'pb-test-300-italic.woff2', 'pb-test-400-normal.woff2' ), $this->theme_fonts() );
+			$this->assertSame( self::THEME_JSON_WITH_FAMILY, $this->file() );
+			$this->assertSame( array( 'pb-test-300-italic.woff2', 'pb-test-400-normal.woff2' ), $this->theme_fonts() );
+			$this->assertSame( $theme, $this->kept()['settings']['typography']['fontFamilies']['theme'] );
+		}
+
+		// Turned on again, the site has nothing left to say.
+		$this->assertSame( 200, $this->save( array(), array(), $handed )->get_status() );
+		$this->assertSame( self::THEME_JSON_WITH_FAMILY, $this->file() );
+		$this->assertArrayNotHasKey( 'settings', $this->kept() );
+	}
+
+	public function test_a_font_moved_while_a_theme_font_is_off_is_still_the_sites_to_use() {
+		file_put_contents( $this->theme_dir . '/theme.json', self::THEME_JSON_WITH_FAMILY );
+		Pattern_Builder_Theme_Json::forget();
+		$second = $this->install( array( array( 'pb-test-bold.woff2', 'second.woff2', '400', 'normal' ) ), 'second-font', 'Second Font' );
+
+		$response = $this->save( array( $second ), array( 'typography' => array( 'fontFamily' => 'var(--wp--preset--font-family--second-font)' ) ), array() );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( array( 'pb-test', 'second-font' ), wp_list_pluck( $this->declared(), 'slug' ) );
+		$this->assertSame( array( 'second-font' ), wp_list_pluck( $this->kept()['settings']['typography']['fontFamilies']['theme'], 'slug' ) );
+		$this->assertStringContainsString( '/assets/fonts/second-font-400-normal.woff2', $this->font_faces() );
 	}
 
 	public function test_a_font_on_a_block_moves_as_one_of_the_sites_does() {
 		$family  = $this->install( array( array( 'pb-test-regular.woff2', 'regular.woff2', '400', 'normal' ) ) );
 		$request = new WP_REST_Request( 'PUT', '/wp/v2/global-styles/' . $this->post_id() );
 		$request->set_param( 'settings', array( 'blocks' => array( 'core/heading' => array( 'typography' => array( 'fontFamilies' => array( 'custom' => array( $family ) ) ) ) ) ) );
-		$request->set_param( 'styles', array() );
+		$request->set_param( 'styles', array( 'blocks' => array( 'core/heading' => array( 'typography' => array( 'fontFamily' => 'var(--wp--preset--font-family--pb-test)' ) ) ) ) );
 
 		$this->assertSame( 200, rest_get_server()->dispatch( $request )->get_status() );
 

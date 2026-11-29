@@ -7,6 +7,10 @@ import apiFetch from '@wordpress/api-fetch';
 import { parse } from '@wordpress/blocks';
 import { store as coreStore } from '@wordpress/core-data';
 import { dispatch, select, subscribe, useSelect } from '@wordpress/data';
+import {
+	// eslint-disable-next-line @wordpress/no-unsafe-wp-apis
+	__experimentalConfirmDialog as ConfirmDialog,
+} from '@wordpress/components';
 import { useEffect, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { store as noticesStore } from '@wordpress/notices';
@@ -15,8 +19,10 @@ import { addQueryArgs } from '@wordpress/url';
 import {
 	STYLES_ENTITY,
 	TEMPLATE_POST_TYPES,
+	VARIATION_HEADER,
 	canResetTemplate,
 	canSaveToTheme,
+	chosenStyleVariation,
 	customizedMessage,
 	isCustomizedTemplate,
 	isStylesSaveRequest,
@@ -69,6 +75,50 @@ let saveEnded = true;
  * Whether a styles save of the save in progress wrote a theme file.
  */
 let stylesWentToTheme = false;
+
+/**
+ * The style variation chosen since styles were last saved: its title, '' for the theme's
+ * own styles, undefined when nothing was chosen. The editor keeps no record of it, and a
+ * variation that was chosen and then changed looks like any other set of styles.
+ *
+ * @type {string|undefined}
+ */
+let chosenVariation;
+
+/**
+ * The styles last looked at, so each state of them is looked at once.
+ */
+let stylesSeen;
+
+/**
+ * Notes which style variation the person chose, while there are unsaved styles.
+ */
+function watchChosenVariation() {
+	const core = select( coreStore );
+	const id = core.__experimentalGetCurrentGlobalStylesId?.();
+	if ( ! id ) {
+		return;
+	}
+
+	const user = core.getEditedEntityRecord( 'root', STYLES_ENTITY, id );
+	if ( user === stylesSeen ) {
+		return;
+	}
+	stylesSeen = user;
+
+	if ( ! core.hasEditsForEntityRecord( 'root', STYLES_ENTITY, id ) ) {
+		chosenVariation = undefined;
+		return;
+	}
+
+	const chosen = chosenStyleVariation(
+		user,
+		core.__experimentalGetCurrentThemeGlobalStylesVariations?.()
+	);
+	if ( chosen !== undefined ) {
+		chosenVariation = chosen;
+	}
+}
 
 /**
  * The notices of WordPress's that have been looked at.
@@ -314,6 +364,51 @@ export async function refreshThemeStyles() {
 }
 
 /**
+ * How long a template's save waits for the menus saved with it.
+ */
+const MENU_WAIT = 10000;
+
+/**
+ * Resolves once no menu is being saved.
+ *
+ * A menu named by a Navigation block is written into the template's file, from the menu as
+ * the site holds it. One Save sends the template and the menu at the same moment, and a
+ * template that arrived first would be written with the menu as it was before.
+ *
+ * @return {Promise<void>} Settles when the menus are saved, or after ten seconds.
+ */
+function menusSaved() {
+	const savingMenu = () =>
+		(
+			select( coreStore ).__experimentalGetEntitiesBeingSaved?.() ?? []
+		).some( ( { name } ) => name === 'wp_navigation' );
+
+	return new Promise( ( resolve ) => {
+		const started = Date.now();
+		const check = () => {
+			if ( ! savingMenu() || Date.now() - started > MENU_WAIT ) {
+				resolve();
+			} else {
+				setTimeout( check, 50 );
+			}
+		};
+
+		// After the turn in which the editor starts every save of this Save.
+		setTimeout( check, 0 );
+	} );
+}
+
+/**
+ * Whether saving a template goes to the theme on this site, as the page or the toggle
+ * last said.
+ *
+ * @return {boolean} Whether the switch is on.
+ */
+function isSwitchOn() {
+	return window.patternBuilderSettings?.saveToTheme?.enabled === true;
+}
+
+/**
  * Starts listening for saves, once per page.
  */
 export function installSaveToThemeMonitor() {
@@ -323,10 +418,27 @@ export function installSaveToThemeMonitor() {
 	installed = true;
 
 	apiFetch.use( ( options, next ) => {
-		const response = next( options );
+		// With the switch off this is WordPress's own editor, and nothing here takes part.
+		if ( ! isSwitchOn() ) {
+			return next( options );
+		}
 
 		if ( isStylesSaveRequest( options ) ) {
-			return response.then( async ( body ) => {
+			if (
+				chosenVariation !== undefined &&
+				canSaveToTheme( window.patternBuilderSettings )
+			) {
+				options = {
+					...options,
+					headers: {
+						...options.headers,
+						[ VARIATION_HEADER ]:
+							encodeURIComponent( chosenVariation ),
+					},
+				};
+			}
+
+			return next( options ).then( async ( body ) => {
 				const save = themeSaveOf( body );
 				if ( save ) {
 					// Before the editor has the answer: it empties the site's styles, and
@@ -345,30 +457,34 @@ export function installSaveToThemeMonitor() {
 		}
 
 		if ( ! isTemplateSaveRequest( options ) ) {
-			return response;
+			return next( options );
 		}
 
-		return response.then( ( body ) => {
-			if ( canSaveToTheme( window.patternBuilderSettings ) ) {
+		return menusSaved()
+			.then( () => next( options ) )
+			.then( ( body ) => {
 				dropPreloadedLists();
-			}
 
-			const save = themeSaveOf( body );
-			if ( save ) {
-				unannounced.push( save );
+				const save = themeSaveOf( body );
+				if ( save ) {
+					unannounced.push( save );
 
-				// WordPress says a new template was created, in a snackbar with no name
-				// to find it by, so where it went is said beside it.
-				if ( isTemplateCreateRequest( options ) ) {
-					setTimeout( announceSaves );
+					// WordPress says a new template was created, in a snackbar with no name
+					// to find it by, so where it went is said beside it.
+					if ( isTemplateCreateRequest( options ) ) {
+						setTimeout( announceSaves );
+					}
 				}
-			}
 
-			return body;
-		} );
+				return body;
+			} );
 	} );
 
 	subscribe( () => {
+		if ( ! isSwitchOn() ) {
+			return;
+		}
+
 		const beingSaved =
 			select( coreStore ).__experimentalGetEntitiesBeingSaved?.() ?? [];
 
@@ -393,6 +509,9 @@ export function installSaveToThemeMonitor() {
 			saving.set( `${ kind }/${ name }/${ key }`, { kind, name, key } );
 		}
 
+		if ( canSaveToTheme( window.patternBuilderSettings ) ) {
+			watchChosenVariation();
+		}
 		reportRefusals();
 		replaceCoreNotice();
 	} );
@@ -483,10 +602,12 @@ export async function resetTemplate( record ) {
 
 /**
  * Raises one notice on a template or part that has something saved on the site the
- * theme's file doesn't, with the two ways out of that: Save to theme, and Reset.
+ * theme's file doesn't, with the two ways out of that: Save to theme, and Reset, which
+ * asks first.
  */
 export const SaveToThemeMonitor = () => {
 	const [ , refresh ] = useState( 0 );
+	const [ resetting, setResetting ] = useState( false );
 	useEffect( () => {
 		installSaveToThemeMonitor();
 
@@ -532,14 +653,8 @@ export const SaveToThemeMonitor = () => {
 		if ( resettable ) {
 			actions.push( {
 				label: __( 'Reset', 'pattern-builder' ),
-				onClick: () =>
-					resetTemplate(
-						select( coreStore ).getEntityRecord(
-							'postType',
-							postType,
-							id
-						)
-					),
+				// It removes what is stored on the site with its revisions, so it asks first.
+				onClick: () => setResetting( true ),
 			} );
 		}
 
@@ -551,5 +666,22 @@ export const SaveToThemeMonitor = () => {
 		return () => dispatch( noticesStore ).removeNotice( CUSTOMIZED_NOTICE );
 	}, [ customized, resettable, postType, id ] );
 
-	return null;
+	if ( ! resetting ) {
+		return null;
+	}
+
+	return (
+		<ConfirmDialog
+			isOpen
+			// WordPress's own words for the same question, in its own text domain.
+			confirmButtonText={ __( 'Reset' ) }
+			onCancel={ () => setResetting( false ) }
+			onConfirm={ () => {
+				setResetting( false );
+				resetTemplate( record );
+			} }
+		>
+			{ __( 'Reset to default and clear all customizations?' ) }
+		</ConfirmDialog>
+	);
 };
