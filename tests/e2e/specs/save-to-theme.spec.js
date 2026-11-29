@@ -722,6 +722,21 @@ test.describe( 'A menu chosen for a Navigation block', () => {
 		// The header is given the older menu, which is not the one a Navigation block
 		// shows by itself. The footer's block names none, and shows the newer.
 		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		// Once the block has taken the site's menu for itself, which it does unasked.
+		await page.waitForFunction( () => {
+			const all = ( blocks ) =>
+				blocks.flatMap( ( block ) => [
+					block,
+					...all( block.innerBlocks ),
+				] );
+
+			return all(
+				window.wp.data.select( 'core/block-editor' ).getBlocks()
+			).some(
+				( block ) =>
+					block.name === 'core/navigation' && block.attributes.ref
+			);
+		} );
 		await page.evaluate( ( chosen ) => {
 			const { select, dispatch } = window.wp.data;
 			const all = ( blocks ) =>
@@ -733,11 +748,26 @@ test.describe( 'A menu chosen for a Navigation block', () => {
 				select( 'core/block-editor' ).getBlocks()
 			).find( ( block ) => block.name === 'core/navigation' );
 
+			// The block's own choice was made as a change not worth saving; this one is.
+			dispatch(
+				'core/block-editor'
+			).__unstableMarkLastChangeAsPersistent();
 			dispatch( 'core/block-editor' ).updateBlockAttributes(
 				navigation.clientId,
 				{ ref: chosen }
 			);
 		}, headerMenu.id );
+		await page.waitForFunction(
+			( id ) =>
+				window.wp.data
+					.select( 'core' )
+					.hasEditsForEntityRecord(
+						'postType',
+						'wp_template_part',
+						id
+					),
+			HEADER
+		);
 		await saveInSiteEditor( page );
 		await expect(
 			snackbar( page, 'Saved to theme · parts/header.html' )
