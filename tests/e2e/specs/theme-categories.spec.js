@@ -5,21 +5,26 @@ const CATEGORIES = 'inc/pattern-categories.php';
 const LINE = "require_once __DIR__ . '/inc/pattern-categories.php';";
 
 /**
- * The Categories control of the pattern being edited, with its panel opened.
+ * The Categories control of the pattern being edited, wherever this WordPress
+ * shows a theme pattern's settings: in the plugin's panel, or from 7.2 behind
+ * the Categories field of the editor's own settings sidebar.
  *
- * @param {import('@playwright/test').Page} page The page.
+ * @param {import('@playwright/test').Page} page           The page.
+ * @param {Object}                          patternBuilder The plugin's screens.
+ * @param {Object}                          site           The site under test.
  * @return {Promise<import('@playwright/test').Locator>} The control's input.
  */
-async function categoriesControl( page ) {
-	const control = page.getByRole( 'combobox', { name: 'Categories' } );
-
-	if ( ! ( await control.isVisible() ) ) {
-		await page
-			.getByRole( 'button', { name: 'Pattern Metadata', exact: true } )
+async function categoriesControl( page, patternBuilder, site ) {
+	if ( site.isWordPress( '>= 7.2' ) ) {
+		await patternBuilder.settings.getByRole( 'tab' ).first().click();
+		await patternBuilder.settings
+			.getByRole( 'button', { name: 'Edit Categories' } )
 			.click();
+	} else {
+		await patternBuilder.openSettingsPanel( 'Theme Pattern' );
 	}
 
-	return control;
+	return page.getByRole( 'combobox', { name: 'Categories' } );
 }
 
 test.describe( 'A new pattern category', () => {
@@ -32,7 +37,11 @@ test.describe( 'A new pattern category', () => {
 
 		await patternBuilder.editFromBrowser( 'Theme Unsynced Pattern' );
 
-		const categories = await categoriesControl( page );
+		const categories = await categoriesControl(
+			page,
+			patternBuilder,
+			site
+		);
 		await categories.fill( 'Price lists' );
 		await page
 			.getByRole( 'option', {
@@ -72,7 +81,7 @@ test.describe( 'A new pattern category', () => {
 		// After a reload it is a registered category like any other.
 		await page.reload();
 		await patternBuilder.waitForEditor();
-		await categoriesControl( page );
+		await categoriesControl( page, patternBuilder, site );
 		await expect( token ).toBeVisible();
 
 		await categories.fill( 'Price' );
@@ -94,7 +103,9 @@ test.describe( 'A new pattern category', () => {
 		site,
 	} ) => {
 		await patternBuilder.editFromBrowser( 'Theme Unsynced Pattern' );
-		await ( await categoriesControl( page ) ).fill( 'Case studies' );
+		await (
+			await categoriesControl( page, patternBuilder, site )
+		).fill( 'Case studies' );
 		await page
 			.getByRole( 'option', {
 				name: 'Add "Case studies" to the theme',

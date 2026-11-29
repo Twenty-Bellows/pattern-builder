@@ -270,29 +270,6 @@ test.describe( 'A theme pattern’s settings, on WordPress 7.2', () => {
 		expect( await site.debugLog() ).toBe( '' );
 		expect( browserErrors ).toEqual( [] );
 	} );
-
-	test( 'keep the offer to add a category to the theme', async ( {
-		page,
-		patternBuilder,
-		site,
-	} ) => {
-		await patternBuilder.edit( SYNCED );
-
-		const settings = await showSettings( patternBuilder, site );
-		await settings
-			.getByRole( 'button', { name: 'Edit Categories' } )
-			.click();
-
-		const categories = page.getByRole( 'combobox', { name: 'Categories' } );
-		await categories.fill( 'Launch offers' );
-		await page
-			.getByRole( 'option', { name: /Add "Launch offers" to the theme/ } )
-			.click();
-
-		await expect
-			.poll( () => site.themeFiles() )
-			.toContain( 'inc/pattern-categories.php' );
-	} );
 } );
 
 test.describe( 'A theme pattern', () => {

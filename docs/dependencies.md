@@ -80,7 +80,7 @@ header of its own: the `pbp/1` payload is an explicit list of fields.
 
 Core parses a fixed list of pattern-file headers and ignores the rest, so `Origin:` is inert to WordPress and travels with the theme — which is the point. It sits beside the `Cloud:` header and is not the same thing: `Cloud:` names this pattern's own copy on the cloud and changes whenever the pattern goes up somewhere new, while an **origin** names whose work it started as and is never rewritten. A pattern installed from somebody else's collection and then shared again from yours carries both.
 
-The Pattern Source panel — which both the browse sidebar and the editor render — shows one line: *"Originally from studio-a/heroes/hero"*. By construction an origin never names your own account, so there is no display-time check and a pattern you authored shows nothing.
+The browse sidebar's Pattern Source panel, and in the editor the pattern's settings, carry one line: *"Originally from studio-a/heroes/hero"*. By construction an origin never names your own account, so there is no display-time check and a pattern you authored shows nothing.
 
 ## 6. What goes away
 

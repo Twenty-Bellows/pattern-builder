@@ -3,7 +3,13 @@ import {
 	PluginPostStatusInfo,
 	store as editorStore,
 } from '@wordpress/editor';
-import { DropdownMenu, MenuGroup, MenuItem } from '@wordpress/components';
+import {
+	DropdownMenu,
+	MenuGroup,
+	MenuItem,
+	// eslint-disable-next-line @wordpress/no-unsafe-wp-apis
+	__experimentalText as Text,
+} from '@wordpress/components';
 import { moreVertical } from '@wordpress/icons';
 import { __, _x } from '@wordpress/i18n';
 import { useDispatch, useSelect } from '@wordpress/data';
@@ -25,6 +31,7 @@ import {
 	usePatternCustomPhpSaveLock,
 } from './PatternPhpNotice';
 import { useThemeWriteSaveLock } from './ThemeWriteNotice';
+import { describeOrigin } from '../utils/origin';
 import { PATTERN_POST_TYPES, THEME_PATTERN } from '../utils/patternSettings';
 
 /**
@@ -346,9 +353,14 @@ export const PatternBuilderPanel = ( { patternPost, record, postType } ) => {
 	if ( inSidebar && postType === THEME_PATTERN ) {
 		return (
 			<>
-				{ hasCustomPhp && (
+				{ ( hasCustomPhp || !! record.origin ) && (
 					<PluginPostStatusInfo className="pattern-builder-settings__status">
-						<PatternPhpNotice hasCustomPhp />
+						<PatternPhpNotice hasCustomPhp={ hasCustomPhp } />
+						{ !! record.origin && (
+							<Text variant="muted">
+								{ describeOrigin( record.origin ) }
+							</Text>
+						) }
 					</PluginPostStatusInfo>
 				) }
 				<PatternActionsListener
