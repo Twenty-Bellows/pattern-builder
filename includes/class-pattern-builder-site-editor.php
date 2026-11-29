@@ -48,6 +48,13 @@ class Pattern_Builder_Site_Editor {
 	const SOURCE_PROPERTY = 'pattern_builder_source';
 
 	/**
+	 * Ids of the script modules registered in this request.
+	 *
+	 * @var array<string, true>
+	 */
+	private static $registered = array();
+
+	/**
 	 * Hooks the integration, on a WordPress that has the APIs it is made of.
 	 *
 	 * @param bool|null $available Whether to hook. Default null, what `is_available()` says.
@@ -95,6 +102,7 @@ class Pattern_Builder_Site_Editor {
 				$asset['version'] ?? PATTERN_BUILDER_VERSION
 			);
 			wp_set_script_module_translations( $id, 'pattern-builder' );
+			self::$registered[ $id ] = true;
 
 			add_filter( 'script_module_data_' . $id, array( self::class, 'module_data' ) );
 		}
@@ -107,7 +115,7 @@ class Pattern_Builder_Site_Editor {
 	 * @return bool Whether a definition can point at it.
 	 */
 	public static function has_module( string $id ): bool {
-		return null !== wp_script_modules()->get_registered( $id );
+		return isset( self::$registered[ $id ] );
 	}
 
 	/**
