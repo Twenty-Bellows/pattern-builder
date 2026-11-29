@@ -665,8 +665,8 @@ for the file's headers, which the dialog doesn't ask for.
 
 An agent does the same through the `create-pattern-from-page` ability
 ([`abilities.md`](abilities.md#a-theme-pattern-from-blocks-on-a-page)), which
-calls that method. It has no selection, so it names the blocks by their own
-markup, and `Pattern_Builder_Page_Blocks` is what an editor would otherwise
+calls that method, after reading the page with `get-page-blocks`. It has no
+selection, so it names the blocks by their own markup, and `Pattern_Builder_Page_Blocks` is what an editor would otherwise
 answer: where blocks start and end in a post's markup, whether a fragment is
 whole blocks side by side, whether a pattern may take their place there, and
 whether the post is open in someone's editor. The synced instance it writes
@@ -1115,7 +1115,11 @@ the save hooks fire for whatever caches the page. Two details matter there. The
 content is slashed first, because `wp_update_post()` unslashes an array and
 block attributes are full of `\u003c`. And kses is off for the duration: an
 administrator on multisite has no `unfiltered_html`, and moving one comment
-shouldn't cost a page the rest of its markup.
+shouldn't cost a page the rest of its markup. `unfiltered()` is what lifts it,
+and it puts the filters back as it found them rather than as WordPress would
+set them for the current user: those differ when something has turned the
+filters on for a user who may save unfiltered HTML, and a rewrite must not be
+what turns them off for the rest of the request.
 
 **User to theme rewrites everything it can reach**, the active theme's files
 included. A theme file that named a database ID ends up naming a slug, which is

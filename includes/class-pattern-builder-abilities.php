@@ -2499,23 +2499,23 @@ class Pattern_Builder_Abilities {
 				'output_schema'       => array(
 					'type'       => 'object',
 					'properties' => array(
-						'pattern'        => array( 'type' => 'object' ),
-						'editUrl'        => $this->edit_url_schema(),
-						'created'        => array(
+						'pattern'                => array( 'type' => 'object' ),
+						'editUrl'                => $this->edit_url_schema(),
+						'created'                => array(
 							'type'        => 'boolean',
 							'description' => 'False when the theme already carried a copy, which is the one returned.',
 						),
-						'copied'         => array(
+						'copied'                 => array(
 							'type'        => 'array',
 							'description' => 'The patterns written, leaves first: the copy and any it places that were not already here.',
 							'items'       => array( 'type' => 'string' ),
 						),
-						'categoriesLeft' => array(
+						'categoriesLeft'         => array(
 							'type'        => 'array',
 							'description' => 'Categories of the copied pattern that are still only the plugin\'s, because their names are not ones a theme file can carry.',
 							'items'       => array( 'type' => 'string' ),
 						),
-						'unresolved'     => array(
+						'unresolved'             => array(
 							'type'        => 'array',
 							'description' => 'References nothing on this site answers to, left as they are. The plugin\'s own pattern renders them no better.',
 							'items'       => array( 'type' => 'string' ),

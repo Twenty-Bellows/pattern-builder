@@ -25,7 +25,7 @@ is right.
 | Document | Covers |
 |---|---|
 | [`docs/architecture.md`](docs/architecture.md) | The shape of the plugin: the rowless `pb_pattern` entity, the file store, creating a theme pattern, what a theme write removes, editing surfaces, the browse grid and its tiles, the Site Editor's Patterns list on WordPress 7.2, previews and lab themes, the vendored runtime, the webpack bundles and script modules, the 1.x migration. |
-| [`docs/abilities.md`](docs/abilities.md) | The agent interface: the 36 abilities, how annotations pick the HTTP method, the markup checks, templates and template parts, the validator, the authoring guides, media and fonts. |
+| [`docs/abilities.md`](docs/abilities.md) | The agent interface: the 37 abilities, how annotations pick the HTTP method, the markup checks, templates and template parts, the validator, the authoring guides, media and fonts. |
 | [`docs/cloud.md`](docs/cloud.md) | patternbuilderwp.com: connecting, the proxy, the `pbp/1` porter, what travels with a pattern, `Safe_Css`, accounts and telemetry. |
 | [`docs/collections.md`](docs/collections.md) | Collections as the plugin sees them. |
 | [`docs/dependencies.md`](docs/dependencies.md) | Dependency trees and attribution. |

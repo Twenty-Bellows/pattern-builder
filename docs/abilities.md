@@ -1,7 +1,7 @@
 # Abilities — the agent interface
 
-Pattern Builder registers **36 abilities** with WordPress core's Abilities API:
-twenty-four in `Pattern_Builder_Abilities`, five for the theme's templates and
+Pattern Builder registers **37 abilities** with WordPress core's Abilities API:
+twenty-five in `Pattern_Builder_Abilities`, five for the theme's templates and
 template parts in `Pattern_Builder_Template_Abilities`
 ([below](#templates-and-template-parts)), and seven for the cloud in
 `Pattern_Builder_Cloud_Abilities` (see [`cloud.md`](cloud.md)). Core exposes the
@@ -30,7 +30,8 @@ and offers the one thing that still works there: a WordPress install, with
   POST. So `update-pattern` is deliberately not marked destructive — that word
   means delete-like here, not "changes data". `delete-template` and
   `delete-pattern` are the two abilities marked both, and core accepts them
-  over DELETE and nothing else.
+  over DELETE and nothing else. `create-pattern-from-page` is marked
+  destructive and not idempotent, which is true of it and leaves it a POST.
 - Input arrives under an `input` key, not at the top level: `input[key]=value`
   query args on a GET or a DELETE, `{"input":{…}}` in the body on a POST. A
   call with no input at all is given the schema's top-level `default`, and is
@@ -110,9 +111,9 @@ which is how `add-design-tokens` came to answer an all-skipped call with a
 `written` list where its schema promised an object. The calls cover every read
 that needs no input, everything an agent does to one pattern (on a user
 pattern, so nothing lands in a theme), a duplicate, a delete in its two calls,
-a page read through `create-pattern-from-page`, and the design-system writers
+a page read through `get-page-blocks`, and the design-system writers
 to Global Styles. The writers of theme files and the abilities that reach the
-network are not called there; `tests/php/test-agent-tools.php` calls the three
+network are not called there; `tests/php/test-agent-tools.php` calls the four
 newest through the run route and through `execute()` against a theme of its
 own, and holds each answer to its declared schema.
 
@@ -133,6 +134,7 @@ own, and holds each answer to its declared schema.
 | `get-editor-scripts` | The site's own editor script URLs, in load order. |
 | `list-templates` | Every template and template part that resolves here, and where each comes from; listing parts also returns the areas a part can fill. |
 | `get-template` | One template or template part with its markup and a `hash`. |
+| `get-page-blocks` | One post or page's block markup exactly as stored, a `hash` of it, and an outline of its top-level blocks: the read `create-pattern-from-page` needs ([below](#a-theme-pattern-from-blocks-on-a-page)). |
 
 Two of these need their shape explained.
 
@@ -179,7 +181,7 @@ name this site does not have comes back under `unknown`.
 | `copy-plugin-pattern` | Copies a plugin's pattern into the theme with everything it places, repointing its references at the copies, and declares in the theme the categories that plugin registered ([architecture](architecture.md#what-adds-a-category)); `categoriesLeft` names any whose name a theme file can't carry. The one way one of those becomes a pattern an agent can write. |
 | `duplicate-pattern` | Makes a second pattern from one: a theme pattern from a theme pattern, a user pattern from a user pattern ([below](#deleting-duplicating-and-renaming)). |
 | `delete-pattern` | Deletes a theme pattern's file or a user pattern, in two calls ([below](#deleting-duplicating-and-renaming)). |
-| `create-pattern-from-page` | Makes a theme pattern from blocks a post or page already has and, for a synced one, puts an instance where they were. The one ability that edits a post ([below](#a-theme-pattern-from-blocks-on-a-page)). |
+| `create-pattern-from-page` | Makes a theme pattern from blocks a post or page already has and, for a synced one, puts an instance where they were. The one ability that edits a post, and annotated `destructive` for it ([below](#a-theme-pattern-from-blocks-on-a-page)). |
 | `add-design-tokens` | Writes presets into the theme's `theme.json` or Global Styles. |
 | `set-global-styles` | Sets the `styles` a pattern inherits. |
 | `add-block-style-variation` | Registers a named look as a `styles/{slug}.json` partial. |
@@ -509,7 +511,14 @@ changed alone (a file with no `Title:` line, or one whose title sits on a `//`
 line): an agent is refused instead, with
 `pattern_builder_title_not_changed_alone` (409), because it asked for a rename
 and a whole write is more than that. A user pattern's title is updated on its
-post, and its markup, sync status and terms are left as they are. The pattern's
+post, and its markup, sync status and terms are left as they are. That takes
+care, because a save writes the whole row: for a caller whose saves WordPress
+filters (anyone without `unfiltered_html`, which is every administrator on
+multisite) the markup already there would go through the filters again, and
+`{"x":"a & b"}` would come back `a &amp; b` from a call that sent a title. So
+the title is filtered as that caller's and the row is then saved through
+`Pattern_Builder_References::unfiltered()`, which lifts those filters for one
+write and puts them back as it found them. The pattern's
 name, or its post ID, is its address and doesn't move, so nothing needs
 repointing. Any other input without `content` or `edits` is still
 `pb_nothing_to_write`.
@@ -522,15 +531,36 @@ editor and no selection
 ability that edits a post, so everything that could stop it is asked before
 anything is written, and the page is written last.
 
-**It reads as well as writes, so the count of abilities stays what the plan
-gave.** No ability returned a post's raw markup, and the write can't be used
-safely without one. A call with `postId` alone changes nothing and answers
-`created: false` with the post (`id`, `title`, `type`, `status`, `editUrl`,
-`viewUrl`), its `content` as stored, a `hash` of it, and `blocks`, an outline
-of the top-level blocks (index, name, the start of each one's text, its length).
-`postId` is the post's ID or its address on this site. The reading call is
-annotated as the write it shares an ability with, so a client that asks before
-writes asks before this read too; that errs the safe way.
+**The read is an ability of its own, `get-page-blocks`.** No ability returned a
+post's raw markup, and the write can't be used safely without one. It takes
+`postId`, the post's ID or its address on this site, and answers with the post
+(`id`, `title`, `type`, `status`, `editUrl`, `viewUrl`), its `content` as
+stored, a `hash` of it, and `blocks`, an outline of the top-level blocks (index,
+name, the start of each one's text, its length). It is a GET, annotated
+`readonly`, and asks for `edit_posts` and then `edit_post` on that post, since
+the raw markup is what that capability guards; it does not ask for the theme.
+The two are apart so that a client can allow one without the other. Folded into
+the write, as it first was, a client that lets reads through had to stop and
+ask about a harmless read, and one that had been told to allow that read had
+been told to allow the page edit. The cost is a count of 37 where the plan gave
+36.
+
+It answers from the row, which is not what WordPress's own REST route does: that
+route puts `content.raw` through the block hooks on its way out, which writes
+every block's attributes out again, so a `\\` in an attribute is read back as
+`\u005c`. A fragment copied from there may not match the page, which is why
+the tool's description says to read here.
+
+A page whose block comments don't pair up is still read: `content` and `hash`
+as stored, `blocks` empty, and a `note` saying why they can't be listed. Core
+parses such markup after its fashion and an agent may be the one asked to look
+at it. The write refuses it.
+
+**`create-pattern-from-page` always writes, and says so.** `postId`, `title`
+and `blocks` are required. It is annotated `destructive`, because for a synced
+pattern it replaces content a visitor may be reading and an MCP client should
+ask a person first; and not `idempotent`, which both is true (a second call
+makes a second pattern) and keeps it a POST.
 
 **The blocks are named by their own markup.** `blocks` is the exact text to
 take, and `Pattern_Builder_Page_Blocks::select()` holds it to the contract
@@ -542,22 +572,32 @@ has to be whole blocks next to each other in one container: it starts at a
 block's opening comment, ends at the closing comment of that block or a later
 sibling, and has nothing but whitespace between them. What is taken is what the
 post holds there, not what was sent. `expectedHash` is optional on top, for a
-caller that wants the whole page to be as it read it.
+caller that wants the whole page to be as it read it. Two of three identical
+blocks are found in both places they could be, and refused as ambiguous.
+
+The search is `fragment_matches()`, which `edits` uses too. Its second pass, the
+one that forgives whitespace, is made on copies of both texts with each run of
+whitespace written as one space, and the matches are carried back to where they
+are in the markup. It was one regular expression built from the whole fragment,
+which stops compiling at a few tens of kilobytes; the failure read as "no
+match", so an agent that read the page again and sent the same fragment was
+refused the same way for ever. A search that can't be made at all now answers
+`pb_fragment_not_searched` (500), which is not `pb_blocks_not_found`.
 
 | Refusal | When |
 |---|---|
-| `pb_post_not_found` (404), `pb_cannot_edit_post` (403) | No such post; or the caller may not edit it, whatever it may do to the theme. Reading takes the same permission, since the raw markup is what `edit_post` guards. |
+| `pb_post_not_found` (404), `pb_cannot_edit_post` (403) | No such post; or the caller may not edit it, whatever it may do to the theme. `get-page-blocks` answers both too, and the next two. |
 | `pb_not_a_page` (400) | A template or part, a pattern, a menu, an attachment, or any post type not edited in the block editor. Templates are pointed at `get-template` and `update-template`. |
 | `pb_post_not_editable` (409) | The post is in the Trash or was never saved. |
-| `pb_page_changed` (409) | `expectedHash` no longer matches; `currentHash` in the data. |
+| `pb_page_changed` (409) | `expectedHash` no longer matches, or the post was saved by someone else while the pattern was being written (below); `currentHash` in the data. |
 | `pb_blocks_not_found`, `pb_blocks_ambiguous`, `pb_blocks_cut` (400) | The fragment matches nothing, which is what a stale read looks like; more than once, with the `lines`; or is not whole sibling blocks. |
 | `pb_page_not_read` (409) | The post's block comments don't pair up, so no boundary in it can be trusted. |
-| `pb_already_a_pattern`, `pb_block_not_reusable`, `pb_pattern_not_allowed_here` (400), `pb_block_locked` (409) | The editor's own rules for offering the command (`placeable()`): not a lone `core/pattern`, `core/block` or block marked with a pattern's name; only registered blocks that support being reused and need no particular parent; not blocks locked against removal; and only where the container takes a `core/pattern`. |
+| `pb_already_a_pattern`, `pb_block_not_reusable`, `pb_pattern_not_allowed_here` (400), `pb_block_locked` (409) | The editor's own rules for offering the command (`placeable()`): not a lone `core/pattern`, `core/block` or block marked with a pattern's name; only registered blocks that support being reused and need no particular parent; not blocks locked against removal; and only where the container takes a `core/pattern`, and the post type does not lock its posts to their template (`template_lock`), unless a container around the blocks lifts the lock. |
 | `pb_post_locked` (409) | Synced only: the post is open in an editor. |
 | `pb_page_would_change` (409) | Synced only: see below. |
 | `pattern_builder_site_pattern_in_theme` (400) and the guard's codes | The store's, before it writes: a `core/block` among the blocks, or a theme that can't be written. |
 | `pb_category_unusable` | `newCategories`, as for `create-pattern`. |
-| `pb_page_not_updated` (500) | The pattern was written and the post then could not be saved. The pattern's file is deleted again through the store, and the message says so, or names the pattern when even that failed. Media already moved into the theme stays there. |
+| `pb_page_not_updated` (500) | The pattern was written and the post then could not be saved, because WordPress refused the save or something hooked to it threw. The pattern's file is deleted again through the store, and the message says so, or names the pattern when even that failed. Media already moved into the theme stays there. |
 
 **A post open in an editor is refused whoever has it open.** WordPress's own
 `wp_check_post_lock()` lets the lock's holder through, which is right for a
@@ -572,12 +612,28 @@ the answer says so (`post.status`, and a sentence in `note`). The undo is the
 page's revisions: before the update the content as it is is made sure of a
 revision (`keep_revision()`; WordPress saves one after an update, of what the
 update wrote, so a post with none would lose what it held), and the answer
-names it as `post.previousRevision`. It is null, and the note says the content
-from before is not kept, for a post that keeps no revisions. The post is
+names it as `post.previousRevision`. It is null when no revision holds that
+content, and the note says which of two things is true: the post keeps no
+revisions, or the site keeps so few that saving the new content dropped the one
+that held the old. The post is
 written with `wp_update_post()` from slashed data, with the content filters for
 callers without `unfiltered_html` lifted for that one write, as a conversion's
 rewrite lifts them: every byte but the instance's comment is what the post
-already stored.
+already stored. `Pattern_Builder_References::unfiltered()` does the lifting for
+both, and puts the filters back as it found them, on or off, rather than as
+WordPress would set them for the current user; the two differ when something
+has turned them on for a user who may save unfiltered HTML.
+
+**The post is read again just before it is written.** The match is made on the
+content read at the start of the call, and the write into the theme comes
+between that and the save: files are written, media is fetched and moved. A
+save of the post made meanwhile, by a person or another agent, would be written
+over with markup built from what the post held before it, and nothing would
+say so. So `place_instance()` clears the post's cache, reads the row, and
+compares it with what was matched; when they differ the pattern's file is
+deleted again and the answer is `pb_page_changed`. An exception thrown during
+the save is caught for the same rollback, and answered as `pb_page_not_updated`
+without passing on what was thrown.
 
 **What it does to the page follows the editor.** For a synced pattern, the
 default, the selected blocks are replaced by one
@@ -607,7 +663,7 @@ status, the match, the editor's rules, the lock, the removals and the category
 plan are all asked first. The store then runs its own refusals before its first
 write, and writes the file. The post is updated after that, and the categories
 `newCategories` named are declared last, so a page that could not be updated
-leaves neither a pattern nor a category. The answer is `created: true` with the
+leaves neither a pattern nor a category. The answer is the
 `pattern` and its `hash`, `editUrl`, the `post` (with `updated` and
 `previousRevision`), `replaced`, `note`, and where they apply `removed`,
 `addedCategories`, `unregisteredCategories` and `warnings` about the

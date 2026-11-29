@@ -92,19 +92,23 @@ retype it into `create-pattern`. `create-pattern-from-page` lifts the blocks
 out of the page as they are and, for a synced pattern, leaves one instance of
 the new pattern where they were, so the page reads the same.
 
-1. Call it with `postId` alone. Nothing changes; you get the page's `content`,
-   a `hash`, and an outline of its top-level blocks.
+1. Read the page with `get-page-blocks`. Nothing changes; you get the page's
+   `content` as it is stored, a `hash`, and an outline of its top-level blocks.
+   Read it there even if another tool has already shown you the page: only this
+   one answers with the bytes the next call has to match.
 2. Copy the blocks to take out of `content`: from a block's opening comment to
    the closing comment of that block, or of a later block beside it. Whole
    blocks, next to each other, in one container. Don't reformat them and don't
    fix anything on the way; the fragment has to match what the page holds.
-3. Call again with `title`, `blocks`, and a `description` as for any pattern.
+3. Call `create-pattern-from-page` with `postId`, `title`, `blocks`, the
+   `hash` as `expectedHash`, and a `description` as for any pattern.
 
 It edits the page, which may be published, so say what you are about to do
-before the second call when the person did not ask for exactly that. It is
+before that call when the person did not ask for exactly that. It is
 refused, with nothing changed, when the page is open in an editor (ask for it
 to be saved and closed), when you may not edit that page, and when the fragment
-no longer matches, which means the page changed after you read it: read again.
+no longer matches or the answer is `pb_page_changed`, either of which means
+the page changed after you read it: read it again with `get-page-blocks`.
 
 One refusal needs a person. A theme pattern can't carry what blocks take from
 this site's database: a Navigation block's menu, a Query Loop's category. When
