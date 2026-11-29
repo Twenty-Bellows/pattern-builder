@@ -140,6 +140,7 @@ class Test_Abilities extends WP_UnitTestCase {
 			'pattern-builder/duplicate-pattern',
 			'pattern-builder/delete-pattern',
 			'pattern-builder/create-pattern-from-page',
+			'pattern-builder/get-page-blocks',
 			'pattern-builder/add-design-tokens',
 			'pattern-builder/set-global-styles',
 			'pattern-builder/add-block-style-variation',
@@ -170,13 +171,13 @@ class Test_Abilities extends WP_UnitTestCase {
 	public function test_annotations_map_to_the_methods_we_intend() {
 		$this->require_abilities_api();
 
-		foreach ( array( 'get-design-system', 'list-block-types', 'list-patterns', 'get-pattern', 'list-pattern-usage', 'render-pattern', 'get-authoring-guide', 'get-validator', 'get-editor-scripts', 'find-media', 'list-fonts' ) as $read ) {
+		foreach ( array( 'get-design-system', 'list-block-types', 'list-patterns', 'get-pattern', 'list-pattern-usage', 'render-pattern', 'get-page-blocks', 'get-authoring-guide', 'get-validator', 'get-editor-scripts', 'find-media', 'list-fonts' ) as $read ) {
 			$meta = wp_get_ability( 'pattern-builder/' . $read )->get_meta();
 			$this->assertTrue( $meta['annotations']['readonly'], $read . ' should be readonly (GET).' );
 			$this->assertTrue( $meta['show_in_rest'], $read . ' must be reachable over REST.' );
 		}
 
-		foreach ( array( 'create-pattern', 'update-pattern', 'copy-plugin-pattern', 'duplicate-pattern', 'create-pattern-from-page', 'add-design-tokens', 'set-global-styles', 'add-block-style-variation', 'set-layout', 'add-asset', 'add-placeholder-image', 'add-font' ) as $write ) {
+		foreach ( array( 'create-pattern', 'update-pattern', 'copy-plugin-pattern', 'duplicate-pattern', 'add-design-tokens', 'set-global-styles', 'add-block-style-variation', 'set-layout', 'add-asset', 'add-placeholder-image', 'add-font' ) as $write ) {
 			$meta = wp_get_ability( 'pattern-builder/' . $write )->get_meta();
 			$this->assertFalse( $meta['annotations']['readonly'], $write . ' is not a read.' );
 			$this->assertFalse(

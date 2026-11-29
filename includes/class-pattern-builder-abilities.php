@@ -307,6 +307,7 @@ class Pattern_Builder_Abilities {
 		$this->register_copy_plugin_pattern();
 		$this->register_duplicate_pattern();
 		$this->register_delete_pattern();
+		$this->register_get_page_blocks();
 		$this->register_create_pattern_from_page();
 		$this->register_add_design_tokens();
 		$this->register_set_global_styles();
@@ -963,6 +964,19 @@ class Pattern_Builder_Abilities {
 		$answer['note']                   = isset( $answer['note'] ) ? $answer['note'] . ' ' . $note : $note;
 
 		return $answer;
+	}
+
+	/**
+	 * The shape of a write's unregisteredCategories.
+	 *
+	 * @return array
+	 */
+	private function unregistered_categories_schema() {
+		return array(
+			'type'        => 'array',
+			'description' => 'The categories the pattern is filed under that nothing on this site registers, so the inserter files it under Uncategorized; note says what to do. Absent when there are none.',
+			'items'       => array( 'type' => 'string' ),
+		);
 	}
 
 	/**
@@ -2383,11 +2397,16 @@ class Pattern_Builder_Abilities {
 				'output_schema'       => array(
 					'type'       => 'object',
 					'properties' => array(
-						'pattern'         => array( 'type' => 'object' ),
-						'editUrl'         => $this->edit_url_schema(),
-						'addedCategories' => $this->added_categories_schema(),
-						'warnings'        => $this->warnings_schema(),
-						'removed'         => $this->removed_schema(),
+						'pattern'                => array( 'type' => 'object' ),
+						'editUrl'                => $this->edit_url_schema(),
+						'addedCategories'        => $this->added_categories_schema(),
+						'unregisteredCategories' => $this->unregistered_categories_schema(),
+						'warnings'               => $this->warnings_schema(),
+						'removed'                => $this->removed_schema(),
+						'note'                   => array(
+							'type'        => 'string',
+							'description' => 'What a person should be told about this write that the rest of the answer does not say.',
+						),
 					),
 				),
 				'execute_callback'    => array( $this, 'execute_create_pattern' ),
@@ -2420,15 +2439,20 @@ class Pattern_Builder_Abilities {
 				'output_schema'       => array(
 					'type'       => 'object',
 					'properties' => array(
-						'pattern'         => array( 'type' => 'object' ),
-						'changed'         => array(
+						'pattern'                => array( 'type' => 'object' ),
+						'changed'                => array(
 							'type'        => 'boolean',
 							'description' => 'False when the stored pattern is exactly what it was before this write, which usually means the change you meant did not happen.',
 						),
-						'editUrl'         => $this->edit_url_schema(),
-						'addedCategories' => $this->added_categories_schema(),
-						'warnings'        => $this->warnings_schema(),
-						'removed'         => $this->removed_schema(),
+						'editUrl'                => $this->edit_url_schema(),
+						'addedCategories'        => $this->added_categories_schema(),
+						'unregisteredCategories' => $this->unregistered_categories_schema(),
+						'warnings'               => $this->warnings_schema(),
+						'removed'                => $this->removed_schema(),
+						'note'                   => array(
+							'type'        => 'string',
+							'description' => 'What a person should be told about this write that the rest of the answer does not say.',
+						),
 					),
 				),
 				'execute_callback'    => array( $this, 'execute_update_pattern' ),
@@ -2881,6 +2905,103 @@ class Pattern_Builder_Abilities {
 	}
 
 	/**
+	 * Read a page's blocks.
+	 */
+	private function register_get_page_blocks() {
+		$this->register(
+			'pattern-builder/get-page-blocks',
+			array(
+				'label'               => __( 'Get a page\'s blocks', 'pattern-builder' ),
+				'description'         => __( 'Returns the block markup of one post or page exactly as it is stored, a hash of it, and an outline of its top-level blocks. It changes nothing. This is the read create-pattern-from-page needs: copy the blocks to make a pattern from out of content, from a block\'s opening comment to a closing comment, and send the hash back as expectedHash. Read the markup here rather than from another tool: WordPress\'s own REST route writes block attributes out again as it answers, and a fragment copied from there may not match what the page holds. For any post type edited in the block editor that you may edit; a template or template part is read with get-template, and a pattern with get-pattern.', 'pattern-builder' ),
+				'category'            => self::CATEGORY,
+				'input_schema'        => array(
+					'type'                 => 'object',
+					'properties'           => array(
+						'postId' => array(
+							'type'        => array( 'string', 'integer' ),
+							'description' => 'The post or page: its ID, or its address on this site.',
+							'minLength'   => 1,
+						),
+					),
+					'required'             => array( 'postId' ),
+					'additionalProperties' => false,
+					'default'              => array(),
+				),
+				'output_schema'       => array(
+					'type'       => 'object',
+					'properties' => array(
+						'post'    => array(
+							'type'        => 'object',
+							'description' => 'The page.',
+							'properties'  => array(
+								'id'      => array( 'type' => 'integer' ),
+								'title'   => array( 'type' => 'string' ),
+								'type'    => array( 'type' => 'string' ),
+								'status'  => array(
+									'type'        => 'string',
+									'description' => 'The post\'s status. "publish" means this content is what visitors see.',
+								),
+								'editUrl' => array( 'type' => 'string' ),
+								'viewUrl' => array( 'type' => 'string' ),
+							),
+						),
+						'content' => array(
+							'type'        => 'string',
+							'description' => 'The page\'s block markup as stored.',
+						),
+						'hash'    => array(
+							'type'        => 'string',
+							'description' => 'A hash of that markup, to send to create-pattern-from-page as expectedHash.',
+						),
+						'blocks'  => array(
+							'type'        => 'array',
+							'description' => 'The page\'s top-level blocks in order, each with index, name, the start of its text as preview, and its length in bytes. Empty when the page has none, or when its block comments do not pair up, which note then says.',
+							'items'       => array( 'type' => 'object' ),
+						),
+						'note'    => array(
+							'type'        => 'string',
+							'description' => 'Present when the blocks could not be listed.',
+						),
+					),
+				),
+				'execute_callback'    => array( $this, 'execute_get_page_blocks' ),
+				'permission_callback' => array( $this, 'can_read' ),
+				'meta'                => $this->read_annotations(),
+			)
+		);
+	}
+
+	/**
+	 * Read a page's markup and outline its blocks.
+	 *
+	 * @param array $input Ability input.
+	 * @return array|\WP_Error
+	 */
+	public function execute_get_page_blocks( $input ) {
+		$post = Pattern_Builder_Page_Blocks::post_for( isset( $input['postId'] ) ? $input['postId'] : '' );
+		if ( is_wp_error( $post ) ) {
+			return $post;
+		}
+
+		$content = (string) $post->post_content;
+		$answer  = array(
+			'post'    => $this->describe_post( $post ),
+			'content' => $content,
+			'hash'    => hash( 'sha256', $content ),
+			'blocks'  => array(),
+		);
+
+		$outline = Pattern_Builder_Page_Blocks::outline( $content );
+		if ( is_wp_error( $outline ) ) {
+			$answer['note'] = __( 'The blocks could not be listed: a block comment in this markup is opened and never closed, or closed without being opened. The content is as stored. create-pattern-from-page will refuse this page until that is put right in the editor.', 'pattern-builder' );
+		} else {
+			$answer['blocks'] = $outline;
+		}
+
+		return $answer;
+	}
+
+	/**
 	 * Make a theme pattern from blocks a page already has.
 	 */
 	private function register_create_pattern_from_page() {
@@ -2890,23 +3011,25 @@ class Pattern_Builder_Abilities {
 			'pattern-builder/create-pattern-from-page',
 			array(
 				'label'               => __( 'Create a theme pattern from blocks on a page', 'pattern-builder' ),
-				'description'         => __( 'Makes a theme pattern out of blocks that are already on a post or page, as Create theme pattern does in the editor, and edits that page: for a synced pattern, which is the default, the blocks are replaced by one instance of the new pattern, so the page reads the same and the blocks now live in the theme. Two calls. The first sends postId alone: nothing is changed, and the answer is the page\'s block markup as stored, a hash of it, and an outline of its top-level blocks. The second sends title and blocks: the exact markup of the blocks to take, copied from that answer. It has to occur once in the page, and has to be whole blocks next to each other in one container, from a block\'s opening comment to a closing comment; a fragment that matches nothing (the page changed since you read it), matches twice, or cuts through a block is refused and nothing is changed. Everything is checked before anything is written: you must be allowed to edit that post; a post open in the editor, by anyone, is refused, since a save from that editor would undo the change; a block that is already a pattern, that cannot be reused, or that sits where a pattern cannot be placed is refused; and so is a site pattern (core/block) among the blocks, which a theme file cannot carry. The pattern is written as every theme pattern is, so images move into the theme and what names a row of this site\'s database is removed: an image\'s attachment ID, a navigation\'s menu, a query\'s category filter. When something removed decides what a block shows, the instance would not show what the blocks did, so a synced call is refused, naming what would go, unless allowChanges is true. This edits live content when the page is published. The page\'s content from before is kept as a revision, named in the answer, which is how to undo it; the pattern stays in the theme until delete-pattern removes it. With synced false the page is left exactly as it is and the pattern is a starting point for other pages. Templates and template parts are not pages: use get-template and update-template. Whether the blocks are valid in the editor is not checked here, since only a browser can. The answer carries links to the pattern and the page in the editor: pass them on.', 'pattern-builder' ),
+				'description'         => __( 'Makes a theme pattern out of blocks that are already on a post or page, as Create theme pattern does in the editor, and edits that page: for a synced pattern, which is the default, the blocks are replaced by one instance of the new pattern, so the page reads the same and the blocks now live in the theme. Read the page first with get-page-blocks, then send title and blocks: the exact markup of the blocks to take, copied from the content that read returned. It has to occur once in the page, and has to be whole blocks next to each other in one container, from a block\'s opening comment to a closing comment; a fragment that matches nothing (the page changed since you read it), matches twice, or cuts through a block is refused and nothing is changed. Everything is checked before anything is written: you must be allowed to edit that post; a post open in the editor, by anyone, is refused, since a save from that editor would undo the change; a block that is already a pattern, that cannot be reused, or that sits where a pattern cannot be placed is refused; and so is a site pattern (core/block) among the blocks, which a theme file cannot carry. The pattern is written as every theme pattern is, so images move into the theme and what names a row of this site\'s database is removed: an image\'s attachment ID, a navigation\'s menu, a query\'s category filter. When something removed decides what a block shows, the instance would not show what the blocks did, so a synced call is refused, naming what would go, unless allowChanges is true. This replaces live content when the page is published, so say what you are about to do first. The page\'s content from before is kept as a revision, named in the answer, which is how to undo it; the pattern stays in the theme until delete-pattern removes it. With synced false the page is left exactly as it is and the pattern is a starting point for other pages. Templates and template parts are not pages: use get-template and update-template. Whether the blocks are valid in the editor is not checked here, since only a browser can. The answer carries links to the pattern and the page in the editor: pass them on.', 'pattern-builder' ),
 				'category'            => self::CATEGORY,
 				'input_schema'        => array(
 					'type'                 => 'object',
 					'properties'           => array(
 						'postId'        => array(
 							'type'        => array( 'string', 'integer' ),
-							'description' => 'The post or page: its ID, or its address on this site. Any post type edited in the block editor. Sent alone, the call reads the page and changes nothing.',
+							'description' => 'The post or page: its ID, or its address on this site. Any post type edited in the block editor.',
 							'minLength'   => 1,
 						),
 						'blocks'        => array(
 							'type'        => 'string',
-							'description' => 'The block markup to make the pattern from, exactly as the page holds it: whole blocks next to each other, copied from the content a call with postId alone returned. Differences in whitespace are forgiven; nothing else is.',
+							'description' => 'The block markup to make the pattern from, exactly as the page holds it: whole blocks next to each other, copied from the content get-page-blocks returned. Differences in whitespace are forgiven; nothing else is.',
+							'minLength'   => 1,
 						),
 						'title'         => array(
 							'type'        => 'string',
-							'description' => 'The pattern\'s title. Its name is made from it, in the active theme\'s namespace, numbered when the theme already has that name. Required with blocks.',
+							'description' => 'The pattern\'s title. Its name is made from it, in the active theme\'s namespace, numbered when the theme already has that name.',
+							'minLength'   => 1,
 						),
 						'synced'        => array(
 							'type'        => 'boolean',
@@ -2918,25 +3041,21 @@ class Pattern_Builder_Abilities {
 						),
 						'expectedHash'  => array(
 							'type'        => 'string',
-							'description' => 'The hash a call with postId alone returned. When the page\'s content no longer matches it, nothing is changed. Optional: blocks already has to match the page as it is now.',
+							'description' => 'The hash get-page-blocks returned. When the page\'s content no longer matches it, nothing is changed. Optional: blocks already has to match the page as it is now.',
 						),
 						'description'   => $write['description'],
 						'categories'    => $write['categories'],
 						'newCategories' => $write['newCategories'],
 						'keywords'      => $write['keywords'],
 					),
-					'required'             => array( 'postId' ),
+					'required'             => array( 'postId', 'title', 'blocks' ),
 					'additionalProperties' => false,
 					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',
 					'properties' => array(
-						'created'         => array(
-							'type'        => 'boolean',
-							'description' => 'Whether a pattern was made. False for a call with postId alone, which only reads.',
-						),
-						'post'            => array(
+						'post'                   => array(
 							'type'        => 'object',
 							'description' => 'The page.',
 							'properties'  => array(
@@ -2955,36 +3074,24 @@ class Pattern_Builder_Abilities {
 								),
 								'previousRevision' => array(
 									'type'        => array( 'integer', 'null' ),
-									'description' => 'The revision that holds the page\'s content from before this call, to restore from the page\'s revisions. Null when the page was not changed, or when this post keeps no revisions.',
+									'description' => 'The revision that holds the page\'s content from before this call, to restore from the page\'s revisions. Null when the page was not changed, or when no revision holds that content; note says which.',
 								),
 							),
 						),
-						'content'         => array(
-							'type'        => 'string',
-							'description' => 'Reading only: the page\'s block markup as stored.',
-						),
-						'hash'            => array(
-							'type'        => 'string',
-							'description' => 'Reading only: a hash of that markup, to send back as expectedHash.',
-						),
-						'blocks'          => array(
-							'type'        => 'array',
-							'description' => 'Reading only: the page\'s top-level blocks in order, each with index, name, the start of its text as preview, and its length in bytes.',
-							'items'       => array( 'type' => 'object' ),
-						),
-						'pattern'         => array(
+						'pattern'                => array(
 							'type'        => 'object',
 							'description' => 'The new pattern, with the hash update-pattern takes as expectedHash.',
 						),
-						'editUrl'         => $this->edit_url_schema(),
-						'replaced'        => array(
+						'editUrl'                => $this->edit_url_schema(),
+						'replaced'               => array(
 							'type'        => 'integer',
 							'description' => 'How many blocks on the page, counted at the level they were selected, one instance of the pattern replaced. 0 for an unsynced pattern.',
 						),
-						'addedCategories' => $this->added_categories_schema(),
-						'warnings'        => $this->warnings_schema(),
-						'removed'         => $this->removed_schema(),
-						'note'            => array( 'type' => 'string' ),
+						'addedCategories'        => $this->added_categories_schema(),
+						'unregisteredCategories' => $this->unregistered_categories_schema(),
+						'warnings'               => $this->warnings_schema(),
+						'removed'                => $this->removed_schema(),
+						'note'                   => array( 'type' => 'string' ),
 					),
 				),
 				'execute_callback'    => array( $this, 'execute_create_pattern_from_page' ),
@@ -2992,8 +3099,10 @@ class Pattern_Builder_Abilities {
 				'meta'                => array(
 					'show_in_rest' => true,
 					'annotations'  => array(
+						// It replaces content a visitor may be reading, which is what a client
+						// should stop and ask a person about. Without idempotent it stays a POST.
 						'readonly'    => false,
-						'destructive' => false,
+						'destructive' => true,
 						'idempotent'  => false,
 					),
 				),
@@ -3009,20 +3118,18 @@ class Pattern_Builder_Abilities {
 	 */
 	private function describe_post( $post ) {
 		return array(
-			'id'               => (int) $post->ID,
-			'title'            => (string) $post->post_title,
-			'type'             => (string) $post->post_type,
-			'status'           => (string) $post->post_status,
-			'editUrl'          => (string) get_edit_post_link( $post->ID, 'raw' ),
-			'viewUrl'          => (string) get_permalink( $post ),
-			'updated'          => false,
-			'previousRevision' => null,
+			'id'      => (int) $post->ID,
+			'title'   => (string) $post->post_title,
+			'type'    => (string) $post->post_type,
+			'status'  => (string) $post->post_status,
+			'editUrl' => (string) get_edit_post_link( $post->ID, 'raw' ),
+			'viewUrl' => (string) get_permalink( $post ),
 		);
 	}
 
 	/**
-	 * Read a page's blocks, or make a theme pattern from some of them and put an instance
-	 * of it where they were.
+	 * Make a theme pattern from some of a page's blocks and put an instance of it where they
+	 * were.
 	 *
 	 * Every refusal comes before the pattern's file is written, and the page is written
 	 * last: a page that could not be updated leaves no pattern behind.
@@ -3038,23 +3145,10 @@ class Pattern_Builder_Abilities {
 
 		$content = (string) $post->post_content;
 		$hash    = hash( 'sha256', $content );
-		$page    = $this->describe_post( $post );
-
-		if ( ! isset( $input['blocks'] ) || '' === trim( (string) $input['blocks'] ) ) {
-			$outline = Pattern_Builder_Page_Blocks::outline( $content );
-			if ( is_wp_error( $outline ) ) {
-				return $outline;
-			}
-
-			return array(
-				'created' => false,
-				'post'    => $page,
-				'content' => $content,
-				'hash'    => $hash,
-				'blocks'  => $outline,
-				'note'    => __( 'Nothing was changed. To make a pattern, call again with title and blocks: the markup of the blocks to take, copied from content, from a block\'s opening comment to a closing comment.', 'pattern-builder' ),
-			);
-		}
+		$page    = $this->describe_post( $post ) + array(
+			'updated'          => false,
+			'previousRevision' => null,
+		);
 
 		if ( ! isset( $input['title'] ) || '' === trim( (string) $input['title'] ) ) {
 			return new \WP_Error(
@@ -3065,14 +3159,7 @@ class Pattern_Builder_Abilities {
 		}
 
 		if ( isset( $input['expectedHash'] ) && '' !== (string) $input['expectedHash'] && ! hash_equals( $hash, (string) $input['expectedHash'] ) ) {
-			return new \WP_Error(
-				'pb_page_changed',
-				__( 'The page has changed since the version you read, so nothing was changed. Read it again by calling with postId alone, and copy the blocks from what is there now.', 'pattern-builder' ),
-				array(
-					'status'      => 409,
-					'currentHash' => $hash,
-				)
-			);
+			return self::page_changed( $hash );
 		}
 
 		$selection = Pattern_Builder_Page_Blocks::select( $content, (string) $input['blocks'] );
@@ -3080,7 +3167,7 @@ class Pattern_Builder_Abilities {
 			return $selection;
 		}
 
-		$placeable = Pattern_Builder_Page_Blocks::placeable( $selection );
+		$placeable = Pattern_Builder_Page_Blocks::placeable( $selection, (string) $post->post_type );
 		if ( is_wp_error( $placeable ) ) {
 			return $placeable;
 		}
@@ -3146,19 +3233,24 @@ class Pattern_Builder_Abilities {
 
 			if ( is_wp_error( $updated ) ) {
 				$deleted = $store->delete_theme_pattern( $pattern );
+				$changed = 'pb_page_changed' === $updated->get_error_code();
+
+				if ( $changed && ! is_wp_error( $deleted ) ) {
+					return $updated;
+				}
 
 				if ( is_wp_error( $deleted ) ) {
 					/* translators: 1: why the page could not be updated, 2: the pattern's name. */
-					$message = __( 'The page could not be updated: %1$s The page is as it was. The pattern %2$s had already been written and could not be removed again; delete it with delete-pattern.', 'pattern-builder' );
+					$message = __( 'The page could not be updated: %1$s The page was not changed by this call. The pattern %2$s had already been written and could not be removed again; delete it with delete-pattern.', 'pattern-builder' );
 				} else {
 					/* translators: 1: why the page could not be updated, 2: the pattern's name. */
 					$message = __( 'The page could not be updated: %1$s The page is as it was, and the pattern %2$s, which had been written for it, has been removed again.', 'pattern-builder' );
 				}
 
 				return new \WP_Error(
-					'pb_page_not_updated',
+					$changed ? 'pb_page_changed' : 'pb_page_not_updated',
 					sprintf( $message, $updated->get_error_message(), (string) $pattern->name ),
-					array( 'status' => 500 )
+					$changed ? $updated->get_error_data() : array( 'status' => 500 )
 				);
 			}
 
@@ -3186,14 +3278,17 @@ class Pattern_Builder_Abilities {
 			);
 		} else {
 			$note = sprintf(
-				/* translators: %d: how many blocks. */
+				/* translators: 1: how many blocks, 2: why no revision holds the content from before. */
 				_n(
-					'The pattern was created and %d block on the page was replaced by an instance of it. This post keeps no revisions, so the page\'s content from before is not kept: the pattern\'s own content is what the blocks were.',
-					'The pattern was created and %d blocks on the page were replaced by one instance of it. This post keeps no revisions, so the page\'s content from before is not kept: the pattern\'s own content is what the blocks were.',
+					'The pattern was created and %1$d block on the page was replaced by an instance of it. %2$s The pattern\'s own content is what the blocks were.',
+					'The pattern was created and %1$d blocks on the page were replaced by one instance of it. %2$s The pattern\'s own content is what the blocks were.',
 					$count,
 					'pattern-builder'
 				),
-				$count
+				$count,
+				wp_revisions_enabled( $post )
+					? __( 'This site keeps too few revisions of a post for the one holding the page\'s content from before to have been kept, so that content is gone.', 'pattern-builder' )
+					: __( 'This post keeps no revisions, so the page\'s content from before is not kept.', 'pattern-builder' )
 			);
 		}
 
@@ -3208,7 +3303,6 @@ class Pattern_Builder_Abilities {
 		}
 
 		$answer = array(
-			'created'  => true,
 			'pattern'  => $summary,
 			'editUrl'  => Pattern_Builder_Admin::edit_url( $pattern ),
 			'post'     => $page,
@@ -3223,36 +3317,68 @@ class Pattern_Builder_Abilities {
 	}
 
 	/**
+	 * The refusal for a page that is not what was read.
+	 *
+	 * @param string $current The hash of the page's content as it is now.
+	 * @return \WP_Error
+	 */
+	private static function page_changed( $current ) {
+		return new \WP_Error(
+			'pb_page_changed',
+			__( 'The page has changed since it was read, so nothing was changed. Read it again with get-page-blocks, and copy the blocks from what is there now.', 'pattern-builder' ),
+			array(
+				'status'      => 409,
+				'currentHash' => $current,
+			)
+		);
+	}
+
+	/**
 	 * Replace the selected blocks of a post with an instance of a pattern, keeping the
 	 * content from before as a revision.
+	 *
+	 * The post is read again just before it is written. The theme write that comes between
+	 * the match and this takes time, and a save made meanwhile would otherwise be written
+	 * over with markup built from what the post held before it.
 	 *
 	 * @param \WP_Post         $post The post, as read.
 	 * @param string           $content Its markup, as read.
 	 * @param array            $selection What Pattern_Builder_Page_Blocks::select() answered.
 	 * @param Abstract_Pattern $pattern The pattern taking the blocks' place.
 	 * @return int|null|\WP_Error The revision holding the content from before, or null when
-	 * this post keeps none.
+	 * none does; `pb_page_changed` when the post is no longer what was read; or why the
+	 * save failed, an exception thrown during it included.
 	 */
 	private function place_instance( $post, $content, $selection, $pattern ) {
-		$revision = Pattern_Builder_Page_Blocks::keep_revision( $post );
-		$markup   = Pattern_Builder_Page_Blocks::with_instance( $content, $selection, (string) $pattern->name );
+		$markup = Pattern_Builder_Page_Blocks::with_instance( $content, $selection, (string) $pattern->name );
 
-		// Every byte but the instance's comment is what the post already stored: a caller
-		// without unfiltered_html must not have the whole page filtered as the price of it.
-		kses_remove_filters();
 		try {
-			$updated = wp_update_post(
-				// wp_update_post() takes slashed data, and block attributes are full of backslashes.
-				wp_slash(
-					array(
-						'ID'           => $post->ID,
-						'post_content' => $markup,
-					)
-				),
-				true
+			$revision = Pattern_Builder_Page_Blocks::keep_revision( $post );
+
+			clean_post_cache( $post->ID );
+			$now = (string) get_post_field( 'post_content', $post->ID, 'raw' );
+			if ( $now !== $content ) {
+				return self::page_changed( hash( 'sha256', $now ) );
+			}
+
+			// Every byte but the instance's comment is what the post already stored: a caller
+			// without unfiltered_html must not have the whole page filtered as the price of it.
+			$updated = Pattern_Builder_References::unfiltered(
+				static function () use ( $post, $markup ) {
+					return wp_update_post(
+						// wp_update_post() takes slashed data, and block attributes are full of backslashes.
+						wp_slash(
+							array(
+								'ID'           => $post->ID,
+								'post_content' => $markup,
+							)
+						),
+						true
+					);
+				}
 			);
-		} finally {
-			kses_init();
+		} catch ( \Throwable $thrown ) {
+			return new \WP_Error( 'pb_page_not_updated', __( 'Saving the post stopped with an error.', 'pattern-builder' ) );
 		}
 
 		if ( is_wp_error( $updated ) ) {
@@ -3515,6 +3641,15 @@ class Pattern_Builder_Abilities {
 			);
 		}
 
+		// A user pattern is a post, and may be someone else's.
+		if ( 'user' === $existing->source && ! current_user_can( 'edit_post', (int) $existing->id ) ) {
+			return new \WP_Error(
+				'insufficient_permissions',
+				__( 'You do not have permission to edit this pattern. Nothing was changed.', 'pattern-builder' ),
+				array( 'status' => 403 )
+			);
+		}
+
 		$before = $this->pattern_hash( $existing );
 		if ( isset( $input['expectedHash'] ) && '' !== (string) $input['expectedHash'] && ! hash_equals( $before, (string) $input['expectedHash'] ) ) {
 			return new \WP_Error(
@@ -3602,9 +3737,6 @@ class Pattern_Builder_Abilities {
 	private function is_rename( $input ) {
 		$sent = array_diff( array_keys( $input ), array( 'id', 'expectedHash' ) );
 
-		if ( isset( $input['content'] ) && '' === (string) $input['content'] ) {
-			$sent = array_diff( $sent, array( 'content' ) );
-		}
 		if ( isset( $input['edits'] ) && ! $input['edits'] ) {
 			$sent = array_diff( $sent, array( 'edits' ) );
 		}
@@ -3616,7 +3748,8 @@ class Pattern_Builder_Abilities {
 	 * Rename a pattern: its title changes and nothing else does. A theme pattern's file has
 	 * its `Title:` line rewritten where it is, so its markup is not rendered and written
 	 * again, which is what lets a file with localized strings, or one that is a program,
-	 * be renamed. A pattern's name and a user pattern's post ID are its address, and stay.
+	 * be renamed. A user pattern's row is saved with a new title and the markup it had. A
+	 * pattern's name and a user pattern's post ID are its address, and stay.
 	 *
 	 * @param Abstract_Pattern $existing The pattern as it is.
 	 * @param array            $input Ability input.
@@ -3625,14 +3758,22 @@ class Pattern_Builder_Abilities {
 	 */
 	private function rename( $existing, $input, $before ) {
 		if ( 'user' === $existing->source ) {
-			$post_id = wp_update_post(
-				wp_slash(
-					array(
-						'ID'         => (int) $existing->id,
-						'post_title' => (string) $input['title'],
-					)
-				),
-				true
+			// The title is this caller's and is filtered as theirs. The markup is not theirs
+			// to have filtered: the save writes the whole row, and would otherwise put the
+			// content it found there through the filters again.
+			$title   = Pattern_Builder_References::filters_saves() ? wp_kses( (string) $input['title'], 'title_save_pre' ) : (string) $input['title'];
+			$post_id = Pattern_Builder_References::unfiltered(
+				static function () use ( $existing, $title ) {
+					return wp_update_post(
+						wp_slash(
+							array(
+								'ID'         => (int) $existing->id,
+								'post_title' => $title,
+							)
+						),
+						true
+					);
+				}
 			);
 
 			if ( is_wp_error( $post_id ) ) {
@@ -3806,6 +3947,10 @@ class Pattern_Builder_Abilities {
 
 			$matches = self::fragment_matches( $markup, $old );
 
+			if ( is_wp_error( $matches ) ) {
+				return $matches;
+			}
+
 			if ( ! $matches ) {
 				return self::edit_error(
 					$index,
@@ -3841,32 +3986,82 @@ class Pattern_Builder_Abilities {
 	 * Where a fragment occurs: exactly, or failing that with any run of whitespace standing for
 	 * any other.
 	 *
+	 * The second search is made on copies of both texts with each run of whitespace written
+	 * as one space, and its matches carried back to where they are in the markup. A pattern
+	 * built from the fragment would stop compiling at a few tens of kilobytes.
+	 *
 	 * @param string $markup Markup to search.
 	 * @param string $fragment What to find.
-	 * @return array List of [ offset, length ].
+	 * @param bool   $overlapping Whether a match may begin inside the one before it, which
+	 * is what tells a caller that must find one place that there are two.
+	 * @return array|\WP_Error List of [ offset, length ]; or `pb_fragment_not_searched` when
+	 * the markup could not be searched, which is not the same as finding nothing.
 	 */
-	public static function fragment_matches( $markup, $fragment ) {
+	public static function fragment_matches( $markup, $fragment, $overlapping = false ) {
+		$markup   = (string) $markup;
+		$fragment = (string) $fragment;
+
+		if ( '' === $fragment ) {
+			return array();
+		}
+
 		$matches = array();
+		$length  = strlen( $fragment );
 		$offset  = strpos( $markup, $fragment );
 		while ( false !== $offset ) {
-			$matches[] = array( $offset, strlen( $fragment ) );
-			$offset    = strpos( $markup, $fragment, $offset + strlen( $fragment ) );
+			$matches[] = array( $offset, $length );
+			$offset    = strpos( $markup, $fragment, $offset + ( $overlapping ? 1 : $length ) );
 		}
 		if ( $matches ) {
 			return $matches;
 		}
 
-		$words = preg_split( '/\s+/', trim( $fragment ) );
-		if ( ! $words || array( '' ) === $words ) {
-			return array();
-		}
-		$pattern = '/' . implode( '\s+', array_map( 'preg_quote', $words, array_fill( 0, count( $words ), '/' ) ) ) . '/';
+		$wanted = preg_split( '/\s+/', $fragment, -1, PREG_SPLIT_NO_EMPTY );
+		$words  = preg_split( '/\s+/', $markup, -1, PREG_SPLIT_NO_EMPTY | PREG_SPLIT_OFFSET_CAPTURE );
 
-		if ( ! preg_match_all( $pattern, $markup, $found, PREG_OFFSET_CAPTURE ) ) {
+		if ( ! is_array( $wanted ) || ! is_array( $words ) ) {
+			return new \WP_Error(
+				'pb_fragment_not_searched',
+				__( 'The markup could not be searched for that fragment, so nothing was changed. This says nothing about whether the fragment is there: send it exactly as it was read, whitespace included.', 'pattern-builder' ),
+				array( 'status' => 500 )
+			);
+		}
+
+		if ( ! $wanted || ! $words ) {
 			return array();
 		}
-		foreach ( $found[0] as $match ) {
-			$matches[] = array( $match[1], strlen( $match[0] ) );
+
+		// Where each word starts in the copy, beside where it starts in the markup.
+		$starts = array();
+		$flat   = '';
+		foreach ( $words as $word ) {
+			$starts[] = strlen( $flat );
+			$flat    .= $word[0] . ' ';
+		}
+
+		$needle = implode( ' ', $wanted );
+		$length = strlen( $needle );
+		$last   = count( $starts ) - 1;
+		$place  = static function ( $position ) use ( $starts, $words, $last ) {
+			$low  = 0;
+			$high = $last;
+			while ( $low < $high ) {
+				$middle = intdiv( $low + $high + 1, 2 );
+				if ( $starts[ $middle ] <= $position ) {
+					$low = $middle;
+				} else {
+					$high = $middle - 1;
+				}
+			}
+
+			return $words[ $low ][1] + ( $position - $starts[ $low ] );
+		};
+
+		$offset = strpos( $flat, $needle );
+		while ( false !== $offset ) {
+			$from      = $place( $offset );
+			$matches[] = array( $from, $place( $offset + $length - 1 ) + 1 - $from );
+			$offset    = strpos( $flat, $needle, $offset + ( $overlapping ? 1 : $length ) );
 		}
 
 		return $matches;

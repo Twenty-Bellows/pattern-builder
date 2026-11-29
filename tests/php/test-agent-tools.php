@@ -254,7 +254,8 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 		$expected = array(
 			'delete-pattern'           => array( 'DELETE', true, true ),
 			'duplicate-pattern'        => array( 'POST', false, false ),
-			'create-pattern-from-page' => array( 'POST', false, false ),
+			// It replaces live content, which a client should ask about; not idempotent, so a POST.
+			'create-pattern-from-page' => array( 'POST', true, false ),
 		);
 
 		foreach ( $expected as $name => $wanted ) {
@@ -278,6 +279,34 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 
 		$this->assertSame( array( 'string', 'integer' ), wp_get_ability( 'pattern-builder/delete-pattern' )->get_input_schema()['properties']['id']['type'] );
 		$this->assertSame( array( 'string', 'integer' ), wp_get_ability( 'pattern-builder/create-pattern-from-page' )->get_input_schema()['properties']['postId']['type'] );
+		$this->assertSame( array( 'postId', 'title', 'blocks' ), wp_get_ability( 'pattern-builder/create-pattern-from-page' )->get_input_schema()['required'] );
+	}
+
+	/**
+	 * The read is an ability of its own, so allowing it allows no write.
+	 */
+	public function test_the_read_of_a_page_is_read_only() {
+		$ability = wp_get_ability( 'pattern-builder/get-page-blocks' );
+		$meta    = $ability->get_meta();
+
+		$this->assertTrue( $meta['show_in_rest'] );
+		$this->assertTrue( $meta['annotations']['readonly'] );
+		$this->assertFalse( $meta['annotations']['destructive'] );
+		$this->assertTrue( $meta['annotations']['idempotent'] );
+		$this->assertSame( array(), $ability->get_input_schema()['default'] );
+		$this->assertSame( array( 'postId' ), $ability->get_input_schema()['required'] );
+		$this->assertSame( array( 'string', 'integer' ), $ability->get_input_schema()['properties']['postId']['type'] );
+
+		foreach ( array( 'POST', 'DELETE' ) as $wrong ) {
+			$this->assertSame( 405, $this->run_ability( $wrong, 'get-page-blocks', array( 'postId' => '1' ) )->get_status(), $wrong );
+		}
+
+		// Anyone who may edit a page may read it; making a pattern from it takes the theme.
+		$landing = $this->landing_page();
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->assertSame( 200, $this->run_ability( 'GET', 'get-page-blocks', array( 'postId' => (string) $landing['page'] ) )->get_status() );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
+		$this->assertSame( 403, $this->run_ability( 'GET', 'get-page-blocks', array( 'postId' => (string) $landing['page'] ) )->get_status() );
 	}
 
 	public function test_they_need_edit_theme_options() {
@@ -285,7 +314,18 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 
 		$this->assertSame( 403, $this->run_ability( 'DELETE', 'delete-pattern', array( 'id' => 'x' ) )->get_status() );
 		$this->assertSame( 403, $this->run_ability( 'POST', 'duplicate-pattern', array( 'id' => 'x' ) )->get_status() );
-		$this->assertSame( 403, $this->run_ability( 'POST', 'create-pattern-from-page', array( 'postId' => 1 ) )->get_status() );
+		$this->assertSame(
+			403,
+			$this->run_ability(
+				'POST',
+				'create-pattern-from-page',
+				array(
+					'postId' => 1,
+					'title'  => 'Card',
+					'blocks' => 'x',
+				)
+			)->get_status()
+		);
 	}
 
 	// Delete.
@@ -770,27 +810,29 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 
 	// Create a theme pattern from blocks on a page: reading.
 
-	public function test_a_call_with_the_post_alone_reads_the_page_and_changes_nothing() {
+	public function test_reading_a_page_answers_with_its_markup_as_stored_and_changes_nothing() {
 		$landing = $this->landing_page();
 
 		foreach ( array( $landing['page'], (string) $landing['page'], get_permalink( $landing['page'] ) ) as $id ) {
-			$response = $this->run_ability( 'POST', 'create-pattern-from-page', array( 'postId' => $id ) );
+			// A query carries the ID as a string; execute() is handed the number.
+			$response = $this->run_ability( 'GET', 'get-page-blocks', array( 'postId' => (string) $id ) );
 			$data     = $response->get_data();
 
 			$this->assertSame( 200, $response->get_status(), wp_json_encode( $id ) . ' ' . wp_json_encode( $data ) );
-			$this->assertFalse( $data['created'] );
+			$this->assertSame( $data, $this->execute( 'get-page-blocks', array( 'postId' => $id ) ) );
+			$this->assertArrayNotHasKey( 'note', $data );
 			$this->assertSame( $landing['content'], $data['content'] );
 			$this->assertSame( hash( 'sha256', $landing['content'] ), $data['hash'] );
 			$this->assertSame( $landing['page'], $data['post']['id'] );
 			$this->assertSame( 'page', $data['post']['type'] );
 			$this->assertSame( 'publish', $data['post']['status'] );
-			$this->assertFalse( $data['post']['updated'] );
+			$this->assertArrayNotHasKey( 'updated', $data['post'] );
 			$this->assertStringContainsString( 'post.php?post=' . $landing['page'] . '&action=edit', $data['post']['editUrl'] );
 			$this->assertSame( get_permalink( $landing['page'] ), $data['post']['viewUrl'] );
 			$this->assertSame( array( 'core/paragraph', 'core/group', 'core/paragraph' ), wp_list_pluck( $data['blocks'], 'name' ) );
 			$this->assertSame( 'One Two', $data['blocks'][1]['preview'] );
 			$this->assertSame( strlen( $landing['card'] ), $data['blocks'][1]['length'] );
-			$this->assertDeclaredShape( 'create-pattern-from-page', $data );
+			$this->assertDeclaredShape( 'get-page-blocks', $data );
 		}
 
 		$this->assertSame( $landing['content'], get_post( $landing['page'] )->post_content );
@@ -801,7 +843,7 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 
 	public function test_a_synced_pattern_takes_the_blocks_place_and_the_page_keeps_a_revision() {
 		$landing = $this->landing_page();
-		$read    = $this->execute( 'create-pattern-from-page', array( 'postId' => $landing['page'] ) );
+		$read    = $this->execute( 'get-page-blocks', array( 'postId' => $landing['page'] ) );
 
 		$response = $this->run_ability(
 			'POST',
@@ -818,7 +860,7 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 		$data     = $response->get_data();
 
 		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $data ) );
-		$this->assertTrue( $data['created'] );
+		$this->assertArrayNotHasKey( 'created', $data );
 		$this->assertSame( 'pb-template-test/card', $data['pattern']['name'] );
 		$this->assertSame( 'Card', $data['pattern']['title'] );
 		$this->assertTrue( $data['pattern']['synced'] );
@@ -935,7 +977,6 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 			$data     = $response->get_data();
 
 			$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $data ) );
-			$this->assertTrue( $data['created'] );
 			$this->assertFalse( $data['pattern']['synced'] );
 			$this->assertFalse( $data['post']['updated'] );
 			$this->assertNull( $data['post']['previousRevision'] );
@@ -1089,7 +1130,7 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 
 	public function test_a_stale_read_is_refused() {
 		$landing = $this->landing_page();
-		$read    = $this->execute( 'create-pattern-from-page', array( 'postId' => $landing['page'] ) );
+		$read    = $this->execute( 'get-page-blocks', array( 'postId' => $landing['page'] ) );
 
 		$changed = str_replace( 'One', 'One, edited since', $landing['content'] );
 		wp_update_post(
@@ -1103,7 +1144,7 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 		$now = array_merge( $landing, array( 'content' => $changed ) );
 
 		$data = $this->assertRefused( $now, array( 'blocks' => $landing['card'] ), 'pb_blocks_not_found', 400 );
-		$this->assertStringContainsString( 'read it again', $data['message'] );
+		$this->assertStringContainsString( 'read it again with get-page-blocks', $data['message'] );
 
 		// A block the edit did not touch still matches, and the hash still says the page moved.
 		$data = $this->assertRefused(
@@ -1116,6 +1157,7 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 			409
 		);
 		$this->assertSame( hash( 'sha256', $changed ), $data['data']['currentHash'] );
+		$this->assertStringContainsString( 'get-page-blocks', $data['message'] );
 	}
 
 	public function test_a_fragment_that_matches_twice_is_refused() {
@@ -1164,7 +1206,18 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 		);
 
 		$this->assertRefused( $landing, array( 'blocks' => $this->paragraph( 'One' ) ), 'pb_page_not_read', 409 );
-		$this->assertSame( 'pb_page_not_read', $this->execute( 'create-pattern-from-page', array( 'postId' => $landing['page'] ) )->get_error_code() );
+
+		// Reading it still answers with what is stored: only the outline needs the pairs.
+		foreach ( array( $content, $this->paragraph( 'a' ) . "\n<!-- /wp:group -->\n" . $this->paragraph( 'b' ) ) as $unpaired ) {
+			$read = $this->execute( 'get-page-blocks', array( 'postId' => $this->page( $unpaired ) ) );
+
+			$this->assertNotWPError( $read );
+			$this->assertSame( $unpaired, $read['content'] );
+			$this->assertSame( hash( 'sha256', $unpaired ), $read['hash'] );
+			$this->assertSame( array(), $read['blocks'] );
+			$this->assertStringContainsString( 'could not be listed', $read['note'] );
+			$this->assertDeclaredShape( 'get-page-blocks', $read );
+		}
 	}
 
 	public function test_a_title_is_needed_to_make_a_pattern() {
@@ -1191,7 +1244,7 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 
 		$this->assertRefused( $landing, array( 'blocks' => $landing['card'] ), 'pb_cannot_edit_post', 403 );
 
-		$read = $this->run_ability( 'POST', 'create-pattern-from-page', array( 'postId' => $landing['page'] ) );
+		$read = $this->run_ability( 'GET', 'get-page-blocks', array( 'postId' => (string) $landing['page'] ) );
 		$this->assertSame( 403, $read->get_status(), 'reading the raw markup takes the same permission' );
 		$this->assertArrayNotHasKey( 'content', $read->get_data() );
 	}
@@ -1234,8 +1287,18 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 			array( $image, 'attachment' ),
 			array( $menu, 'wp_navigation' ),
 		) as $case ) {
-			foreach ( array( array(), array( 'title' => 'Card', 'blocks' => $this->paragraph( 'Customized' ) ) ) as $more ) {
-				$refused = $this->run_ability( 'POST', 'create-pattern-from-page', array_merge( array( 'postId' => $case[0] ), $more ) );
+			foreach ( array( 'read', 'write' ) as $call ) {
+				$refused = 'read' === $call
+					? $this->run_ability( 'GET', 'get-page-blocks', array( 'postId' => (string) $case[0] ) )
+					: $this->run_ability(
+						'POST',
+						'create-pattern-from-page',
+						array(
+							'postId' => $case[0],
+							'title'  => 'Card',
+							'blocks' => $this->paragraph( 'Customized' ),
+						)
+					);
 
 				$this->assertSame( 400, $refused->get_status(), $case[1] );
 				$this->assertSame( 'pb_not_a_page', $refused->get_data()['code'], $case[1] );
@@ -1246,7 +1309,7 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 		$this->assertSame( array( 'hero.php' ), $this->pattern_files() );
 
 		foreach ( array( 999999, 'https://elsewhere.example/landing/', 'pb-template-test/hero' ) as $nothing ) {
-			$missing = $this->run_ability( 'POST', 'create-pattern-from-page', array( 'postId' => $nothing ) );
+			$missing = $this->run_ability( 'GET', 'get-page-blocks', array( 'postId' => (string) $nothing ) );
 			$this->assertSame( 404, $missing->get_status(), (string) $nothing );
 			$this->assertSame( 'pb_post_not_found', $missing->get_data()['code'] );
 		}
@@ -1257,7 +1320,7 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 		wp_trash_post( $landing['page'] );
 
 		$this->assertRefused( $landing, array( 'blocks' => $landing['card'] ), 'pb_post_not_editable', 409 );
-		$this->assertSame( 409, $this->run_ability( 'POST', 'create-pattern-from-page', array( 'postId' => $landing['page'] ) )->get_status() );
+		$this->assertSame( 409, $this->run_ability( 'GET', 'get-page-blocks', array( 'postId' => (string) $landing['page'] ) )->get_status() );
 	}
 
 	public function test_a_site_pattern_among_the_blocks_is_refused() {
@@ -1471,9 +1534,15 @@ class Test_Agent_Tools extends Pattern_Test_Case {
 		$landing = $this->landing_page();
 		$cases   = array(
 			array( 'POST', 'create-pattern-from-page', array( 'title' => 'No post' ) ),
-			array( 'POST', 'create-pattern-from-page', array( 'postId' => $landing['page'], 'blocks' => array( 'not markup' ) ) ),
-			array( 'POST', 'create-pattern-from-page', array( 'postId' => $landing['page'], 'index' => 1 ) ),
-			array( 'POST', 'create-pattern-from-page', array( 'postId' => 1.5 ) ),
+			array( 'POST', 'create-pattern-from-page', array( 'postId' => $landing['page'], 'title' => 'Card', 'blocks' => array( 'not markup' ) ) ),
+			array( 'POST', 'create-pattern-from-page', array( 'postId' => $landing['page'], 'title' => 'Card', 'blocks' => 'x', 'index' => 1 ) ),
+			array( 'POST', 'create-pattern-from-page', array( 'postId' => 1.5, 'title' => 'Card', 'blocks' => 'x' ) ),
+			array( 'POST', 'create-pattern-from-page', array( 'postId' => $landing['page'] ) ),
+			array( 'POST', 'create-pattern-from-page', array( 'postId' => $landing['page'], 'title' => 'No blocks' ) ),
+			array( 'POST', 'create-pattern-from-page', array( 'postId' => $landing['page'], 'title' => 'Empty blocks', 'blocks' => '' ) ),
+			array( 'POST', 'create-pattern-from-page', array( 'postId' => $landing['page'], 'blocks' => 'x' ) ),
+			array( 'GET', 'get-page-blocks', array() ),
+			array( 'GET', 'get-page-blocks', array( 'postId' => '1', 'blocks' => 'x' ) ),
 			array( 'POST', 'duplicate-pattern', array( 'title' => 'No id' ) ),
 			array( 'DELETE', 'delete-pattern', array( 'id' => 'x', 'force' => 'true' ) ),
 			array( 'DELETE', 'delete-pattern', array( 'id' => 'x', 'expectedInstances' => 'many' ) ),

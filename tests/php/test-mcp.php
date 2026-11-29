@@ -149,10 +149,11 @@ class Test_Mcp extends WP_UnitTestCase {
 		sort( $expected );
 		sort( $served );
 
-		$this->assertCount( 36, $expected );
+		$this->assertCount( 37, $expected );
 		$this->assertContains( 'pattern-builder-delete-pattern', $served );
 		$this->assertContains( 'pattern-builder-duplicate-pattern', $served );
 		$this->assertContains( 'pattern-builder-create-pattern-from-page', $served );
+		$this->assertContains( 'pattern-builder-get-page-blocks', $served );
 		$this->assertSame( $expected, $served );
 		$this->assertSame( count( $expected ), count( Pattern_Builder_Mcp::tool_names() ) );
 	}
@@ -179,12 +180,23 @@ class Test_Mcp extends WP_UnitTestCase {
 		$this->assertTrue( $delete->idempotentHint );
 		$this->assertFalse( $delete->openWorldHint );
 
-		foreach ( array( 'pattern-builder-duplicate-pattern', 'pattern-builder-create-pattern-from-page' ) as $name ) {
-			$this->assertFalse( $tools[ $name ]->annotations->readOnlyHint, $name );
-			$this->assertFalse( $tools[ $name ]->annotations->destructiveHint, $name );
-			$this->assertFalse( $tools[ $name ]->annotations->idempotentHint, $name );
-			$this->assertFalse( $tools[ $name ]->annotations->openWorldHint, $name );
-		}
+		$duplicate = $tools['pattern-builder-duplicate-pattern']->annotations;
+		$this->assertFalse( $duplicate->readOnlyHint );
+		$this->assertFalse( $duplicate->destructiveHint );
+		$this->assertFalse( $duplicate->idempotentHint );
+
+		// Replacing blocks on a page a visitor may be reading is asked about too; reading
+		// that page is a tool of its own, so allowing the read allows no edit.
+		$from_page = $tools['pattern-builder-create-pattern-from-page']->annotations;
+		$this->assertFalse( $from_page->readOnlyHint );
+		$this->assertTrue( $from_page->destructiveHint );
+		$this->assertFalse( $from_page->idempotentHint );
+		$this->assertFalse( $from_page->openWorldHint );
+
+		$read = $tools['pattern-builder-get-page-blocks']->annotations;
+		$this->assertTrue( $read->readOnlyHint );
+		$this->assertFalse( $read->destructiveHint );
+		$this->assertFalse( $read->openWorldHint );
 	}
 
 	/**
@@ -205,7 +217,9 @@ class Test_Mcp extends WP_UnitTestCase {
 		$this->assertSame( array( 'id', 'title' ), array_keys( get_object_vars( $duplicate->properties ) ) );
 
 		$from_page = $tools['pattern-builder-create-pattern-from-page']->inputSchema;
-		$this->assertSame( array( 'postId' ), $from_page->required );
+		$this->assertSame( array( 'postId', 'title', 'blocks' ), $from_page->required );
+		$this->assertSame( array( 'postId' ), $tools['pattern-builder-get-page-blocks']->inputSchema->required );
+		$this->assertSame( array( 'postId' ), array_keys( get_object_vars( $tools['pattern-builder-get-page-blocks']->inputSchema->properties ) ) );
 		$this->assertSame( array( 'string', 'integer' ), $from_page->properties->postId->type );
 		$this->assertSame(
 			array( 'postId', 'blocks', 'title', 'synced', 'allowChanges', 'expectedHash', 'description', 'categories', 'newCategories', 'keywords' ),
@@ -249,10 +263,10 @@ class Test_Mcp extends WP_UnitTestCase {
 			)
 		);
 
-		$read = $this->call( 'pattern-builder-create-pattern-from-page', array( 'postId' => $page ) );
-		$this->assertFalse( $read->created );
+		$read = $this->call( 'pattern-builder-get-page-blocks', array( 'postId' => $page ) );
 		$this->assertSame( 'core/block', $read->blocks[0]->name );
-		$this->assertNull( $read->post->previousRevision );
+		$this->assertSame( $page, $read->post->id );
+		$this->assertSame( hash( 'sha256', $read->content ), $read->hash );
 
 		$asked = $this->call( 'pattern-builder-delete-pattern', array( 'id' => $copy->pattern->id ) );
 		$this->assertFalse( $asked->deleted );

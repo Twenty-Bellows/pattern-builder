@@ -294,12 +294,17 @@ class Pattern_Builder_Page_Blocks {
 	 */
 	public static function select( $content, $fragment ) {
 		$content = (string) $content;
-		$matches = '' === trim( (string) $fragment ) ? array() : Pattern_Builder_Abilities::fragment_matches( $content, (string) $fragment );
+		// Overlapping, so that two of three identical blocks are found in both places they are.
+		$matches = '' === trim( (string) $fragment ) ? array() : Pattern_Builder_Abilities::fragment_matches( $content, trim( (string) $fragment ), true );
+
+		if ( is_wp_error( $matches ) ) {
+			return $matches;
+		}
 
 		if ( ! $matches ) {
 			return new WP_Error(
 				'pb_blocks_not_found',
-				__( 'The fragment matches nothing in the post’s content as it is now, even ignoring whitespace, so nothing was changed. The post may have changed since you read it: read it again, by calling with postId alone, and copy the blocks from what comes back.', 'pattern-builder' ),
+				__( 'The fragment matches nothing in the post’s content as it is now, even ignoring whitespace, so nothing was changed. The post may have changed since you read it: read it again with get-page-blocks, and copy the blocks from what comes back.', 'pattern-builder' ),
 				array( 'status' => 400 )
 			);
 		}
@@ -392,10 +397,11 @@ class Pattern_Builder_Page_Blocks {
 	 * Whether each block is valid is not among them. That is decided by a block's save(),
 	 * which only a browser runs.
 	 *
-	 * @param array $selection What select() answered.
+	 * @param array  $selection What select() answered.
+	 * @param string $post_type The post's type, which can lock what its posts hold.
 	 * @return true|WP_Error
 	 */
-	public static function placeable( array $selection ) {
+	public static function placeable( array $selection, $post_type = '' ) {
 		$blocks   = $selection['blocks'];
 		$registry = \WP_Block_Type_Registry::get_instance();
 
@@ -472,8 +478,22 @@ class Pattern_Builder_Page_Blocks {
 
 			// A lock a container sets stops at a container that unsets it.
 			if ( false === $lock ) {
-				break;
+				return true;
 			}
+		}
+
+		$type = '' !== $post_type ? get_post_type_object( $post_type ) : null;
+
+		if ( $type && in_array( $type->template_lock, array( 'all', 'insert', 'contentOnly' ), true ) ) {
+			return new WP_Error(
+				'pb_pattern_not_allowed_here',
+				sprintf(
+					/* translators: %s: a post type's name. */
+					__( 'Posts of the type %s are locked to the blocks their template gives them, so a pattern cannot take the place of these. Nothing was changed. Make an unsynced pattern from them elsewhere, or with create-pattern.', 'pattern-builder' ),
+					$post_type
+				),
+				array( 'status' => 400 )
+			);
 		}
 
 		return true;
