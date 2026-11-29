@@ -65,8 +65,7 @@ class Pattern_Builder_Site_Editor {
 		}
 
 		add_action( 'init', array( $this, 'register_script_modules' ) );
-		// Core registers its own actions at priority 0; Edit comes before them.
-		add_action( 'wp_entity_actions_api_init', array( $this, 'register_actions' ), -1 );
+		add_action( 'wp_entity_actions_api_init', array( $this, 'register_actions' ) );
 		// After Editor_Support has added the entries that insert a synced pattern.
 		add_filter( 'rest_request_after_callbacks', array( $this, 'mark_theme_patterns' ), 20, 3 );
 	}
@@ -101,7 +100,9 @@ class Pattern_Builder_Site_Editor {
 				$asset['module_dependencies'] ?? array(),
 				$asset['version'] ?? PATTERN_BUILDER_VERSION
 			);
-			wp_set_script_module_translations( $id, 'pattern-builder' );
+			if ( function_exists( 'wp_set_script_module_translations' ) ) {
+				wp_set_script_module_translations( $id, 'pattern-builder' );
+			}
 			self::$registered[ $id ] = true;
 
 			add_filter( 'script_module_data_' . $id, array( self::class, 'module_data' ) );
@@ -134,8 +135,9 @@ class Pattern_Builder_Site_Editor {
 			self::ENTITY_NAME,
 			array(
 				array(
-					'id'    => 'pattern-builder-edit',
-					'label' => __( 'Edit', 'pattern-builder' ),
+					'id'        => 'pattern-builder-edit',
+					'label'     => __( 'Edit', 'pattern-builder' ),
+					'isPrimary' => true,
 				),
 			),
 			self::ACTIONS_MODULE
@@ -176,10 +178,7 @@ class Pattern_Builder_Site_Editor {
 			return $response;
 		}
 
-		$theme_slugs = array();
-		foreach ( ( new Pattern_File_Store() )->get_theme_patterns() as $pattern ) {
-			$theme_slugs[ $pattern->name ] = true;
-		}
+		$theme_slugs = array_flip( ( new Pattern_File_Store() )->get_theme_pattern_slugs() );
 
 		$patterns      = $response->get_data();
 		$suffix_length = strlen( Synced_Patterns::INSERTER_SUFFIX );

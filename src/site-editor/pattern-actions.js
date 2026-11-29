@@ -6,18 +6,33 @@
 
 import { pencil } from '@wordpress/icons';
 
-import { navigateToPattern } from '../utils/patternNavigation';
+import { getAdminEditorUrl } from '../utils/patternEditorUrl';
 import { getThemePattern, isThemePatternItem } from './pattern-item';
+import { getSettings } from './settings';
+
+/**
+ * Where Edit takes a row.
+ *
+ * @param {Object} item A row of the Patterns list.
+ * @return {string} The editor's URL for a theme pattern, or an empty string.
+ */
+export function getEditUrl( item ) {
+	const pattern = getThemePattern( item );
+
+	return pattern
+		? getAdminEditorUrl( pattern, getSettings().adminEditorUrl )
+		: '';
+}
 
 const actions = {
 	'pattern-builder-edit': {
 		icon: pencil,
 		isEligible: isThemePatternItem,
 		callback: ( items ) => {
-			const pattern = getThemePattern( items[ 0 ] );
+			const url = getEditUrl( items[ 0 ] );
 
-			if ( pattern ) {
-				navigateToPattern( pattern );
+			if ( url ) {
+				window.location.href = url;
 			}
 		},
 	},

@@ -11,12 +11,7 @@ import {
 	isThemePatternItem,
 } from '../../src/site-editor/pattern-item';
 import { getSettings, resetSettings } from '../../src/site-editor/settings';
-import actions from '../../src/site-editor/pattern-actions';
-import { navigateToPattern } from '../../src/utils/patternNavigation';
-
-jest.mock( '../../src/utils/patternNavigation', () => ( {
-	navigateToPattern: jest.fn(),
-} ) );
+import actions, { getEditUrl } from '../../src/site-editor/pattern-actions';
 
 const themeRow = {
 	type: 'pattern',
@@ -120,8 +115,17 @@ describe( 'getSettings', () => {
 
 describe( 'the actions module', () => {
 	const edit = actions[ 'pattern-builder-edit' ];
+	const here = encodeURIComponent( window.location.href );
 
-	beforeEach( () => navigateToPattern.mockClear() );
+	beforeEach( () => {
+		delete window.patternBuilderSettings;
+		resetSettings();
+	} );
+
+	afterEach( () => {
+		document.body.innerHTML = '';
+		resetSettings();
+	} );
 
 	it( 'gives Edit a callback, which WordPress requires of an action', () => {
 		expect( typeof edit.callback ).toBe( 'function' );
@@ -134,17 +138,26 @@ describe( 'the actions module', () => {
 		expect( edit.isEligible( userRow ) ).toBe( false );
 	} );
 
-	it( 'opens the pattern a synced row stands for', () => {
-		edit.callback( [ syncedRow ] );
+	it( 'opens the pattern a synced row stands for, at the address the server gave the module', () => {
+		document.body.innerHTML =
+			'<script type="application/json" id="wp-script-module-data-@pattern-builder/pattern-actions">{"adminEditorUrl":"http://example.org/wp-admin/themes.php?page=pattern-builder"}</script>';
 
-		expect( navigateToPattern ).toHaveBeenCalledWith(
-			expect.objectContaining( { id: 'acme/hero', source: 'theme' } )
+		expect( getEditUrl( syncedRow ) ).toBe(
+			'http://example.org/wp-admin/themes.php?page=pattern-builder' +
+				'&pattern=acme%2Fhero&back=' +
+				here
 		);
 	} );
 
-	it( 'does nothing for a row that is not a theme pattern', () => {
-		edit.callback( [ pluginRow ] );
+	it( 'needs nothing a classic bundle leaves on the window', () => {
+		expect( getEditUrl( themeRow ) ).toBe(
+			'themes.php?page=pattern-builder&pattern=acme%2Fhero&back=' + here
+		);
+	} );
 
-		expect( navigateToPattern ).not.toHaveBeenCalled();
+	it( 'goes nowhere for a row that is not a theme pattern', () => {
+		expect( getEditUrl( pluginRow ) ).toBe( '' );
+		expect( getEditUrl( userRow ) ).toBe( '' );
+		expect( () => edit.callback( [ pluginRow ] ) ).not.toThrow();
 	} );
 } );
