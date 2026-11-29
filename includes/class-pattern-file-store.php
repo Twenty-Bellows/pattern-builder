@@ -511,6 +511,153 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * Deletes a theme pattern's file or a user pattern's post, once the caller knows where
+	 * the pattern is used. Nothing that placed it is rewritten.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern to delete.
+	 * @param bool             $confirmed Whether the caller has been shown the pattern's
+	 * instances and goes ahead. A pattern with none is deleted either way.
+	 * @return true|WP_Error `pattern_builder_pattern_in_use`, carrying the instances, for a
+	 * pattern that is placed somewhere and not confirmed.
+	 */
+	public function delete_pattern( Abstract_Pattern $pattern, $confirmed = false ) {
+		if ( 'plugin' === $pattern->source ) {
+			return new WP_Error(
+				'pattern_builder_plugin_pattern_is_read_only',
+				__( 'A pattern a plugin registered cannot be deleted. It lives in that plugin, not in this site’s theme or database.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$is_user = 'user' === $pattern->source;
+		$allowed = $is_user ? current_user_can( 'delete_post', (int) $pattern->id ) : current_user_can( 'edit_theme_options' );
+
+		if ( ! $allowed ) {
+			return new WP_Error(
+				'insufficient_permissions',
+				__( 'You do not have permission to delete this pattern.', 'pattern-builder' ),
+				array( 'status' => 403 )
+			);
+		}
+
+		if ( ! $confirmed ) {
+			$places = Pattern_Builder_References::places( Pattern_Builder_References::token_of( $pattern ) );
+
+			if ( Pattern_Builder_References::count_of( $places ) > 0 ) {
+				return Pattern_Builder_References::in_use_error( $places );
+			}
+		}
+
+		if ( ! $is_user ) {
+			$deleted = $this->delete_theme_pattern( $pattern );
+
+			return is_wp_error( $deleted ) ? $deleted : true;
+		}
+
+		if ( ! wp_delete_post( (int) $pattern->id, true ) ) {
+			return new WP_Error(
+				'pattern_builder_pattern_not_deleted',
+				__( 'The pattern could not be deleted.', 'pattern-builder' ),
+				array( 'status' => 500 )
+			);
+		}
+
+		return true;
+	}
+
+	/**
+	 * Makes a second pattern out of one: a theme pattern from a theme pattern, a user pattern
+	 * from a user pattern. The copy carries everything the pattern does but what names the
+	 * pattern itself: its slug, its `Cloud:` reference, and an `Origin:` that says it is this
+	 * theme's copy of a plugin's pattern.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern to duplicate.
+	 * @param string           $title The copy's title, or '' for the one WordPress gives a
+	 * duplicate.
+	 * @return Abstract_Pattern|WP_Error The new pattern.
+	 */
+	public function duplicate_pattern( Abstract_Pattern $pattern, $title = '' ) {
+		if ( 'plugin' === $pattern->source ) {
+			return new WP_Error(
+				'pattern_builder_plugin_pattern_is_copied',
+				__( 'A pattern a plugin registered is copied into the theme rather than duplicated. Create a pattern with fromPlugin set to its name.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		if ( ! is_string( $title ) || '' === trim( $title ) ) {
+			/* translators: %s: Existing pattern title */
+			$title = sprintf( _x( '%s (Copy)', 'pattern' ), $pattern->title ); // phpcs:ignore WordPress.WP.I18n.MissingArgDomain -- WordPress's own string for a duplicated pattern, so it reads as WordPress translates it.
+		}
+
+		$copy        = clone $pattern;
+		$copy->title = $title;
+		$copy->cloud = '';
+
+		if ( 'user' === $pattern->source ) {
+			if ( ! current_user_can( get_post_type_object( 'wp_block' )->cap->create_posts ) ) {
+				return new WP_Error(
+					'insufficient_permissions',
+					__( 'You do not have permission to create patterns.', 'pattern-builder' ),
+					array( 'status' => 403 )
+				);
+			}
+
+			$copy->id = null;
+
+			return $this->create_user_pattern( $copy );
+		}
+
+		// The pattern in hand is the output of one run of such a file, not the file.
+		if ( $pattern->hasCustomPhp ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+			return new WP_Error(
+				'pattern_file_has_custom_php',
+				__( 'This pattern’s file contains PHP, so Pattern Builder will not duplicate it. The copy would hold the output of a single run in place of that code. Copy the file in the theme instead.', 'pattern-builder' ),
+				array( 'status' => 409 )
+			);
+		}
+
+		$source_path = $this->get_pattern_filepath( $pattern );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file, read as text.
+		$source = is_wp_error( $source_path ) ? '' : (string) file_get_contents( $source_path );
+
+		if ( ! self::is_cloud_origin( $copy->origin ) ) {
+			$copy->origin = '';
+		}
+
+		$copy->name     = $this->unused_copy_name( $pattern->name );
+		$copy->id       = $copy->name;
+		$copy->filePath = null; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+
+		return $this->update_theme_pattern(
+			$copy,
+			array(
+				// As is: an image the pattern points at elsewhere is not brought into the theme.
+				'import_images' => false,
+				'localize'      => 1 === preg_match( '/<\?php\s+echo\s+(?:' . implode( '|', Abstract_Pattern::LOCALIZED_STRING_FUNCTIONS ) . ')\s*\(/', $source ),
+			)
+		);
+	}
+
+	/**
+	 * A name for a copy of a theme pattern that no pattern has and no file is in the way of.
+	 *
+	 * @param string $name The namespaced name of the pattern being copied.
+	 * @return string
+	 */
+	private function unused_copy_name( $name ) {
+		$wanted = $name . '-copy';
+		$suffix = 1;
+
+		do {
+			$candidate = 1 === $suffix ? $wanted : $wanted . '-' . $suffix;
+			++$suffix;
+		} while ( null !== $this->find_theme_pattern( $candidate ) || file_exists( $this->path_for_name( $candidate ) ) );
+
+		return $candidate;
+	}
+
+	/**
 	 * Every cloud name a local pattern answers to, with the pattern it names.
 	 *
 	 * @return array name => { type: string, id: string|int, title: string }

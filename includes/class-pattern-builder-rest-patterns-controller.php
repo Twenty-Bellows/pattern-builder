@@ -97,6 +97,13 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 					'methods'             => WP_REST_Server::DELETABLE,
 					'callback'            => array( $this, 'delete_item' ),
 					'permission_callback' => array( $this, 'update_items_permissions_check' ),
+					'args'                => array(
+						'confirmed' => array(
+							'description' => __( 'Whether to delete a pattern that is in use. Without it, a pattern placed anywhere is not deleted and the answer is its instances, under the error code pattern_builder_pattern_in_use; a pattern nothing places is deleted either way. Every place that used a deleted pattern shows nothing from then on.', 'pattern-builder' ),
+							'type'        => 'boolean',
+							'default'     => false,
+						),
+					),
 				),
 				'schema' => array( $this, 'get_public_item_schema' ),
 			)
@@ -184,6 +191,10 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 	 */
 	public function create_item( $request ) {
 		$from_post = null;
+
+		if ( ! empty( $request['duplicateOf'] ) ) {
+			return $this->duplicate_pattern( $request );
+		}
 
 		if ( ! empty( $request['fromPlugin'] ) ) {
 			return $this->copy_plugin_pattern( $request );
@@ -295,7 +306,8 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 	}
 
 	/**
-	 * Deletes a theme pattern's file.
+	 * Deletes a theme pattern's file. One that is placed somewhere is deleted only when the
+	 * request says `confirmed`; otherwise the answer is where it is placed.
 	 *
 	 * @param WP_REST_Request $request The request.
 	 * @return WP_REST_Response|WP_Error
@@ -308,7 +320,7 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 		}
 
 		$previous = $this->prepare_pattern_for_response( $pattern, $request );
-		$deleted  = $this->store->delete_theme_pattern( $pattern );
+		$deleted  = $this->store->delete_pattern( $pattern, rest_sanitize_boolean( $request['confirmed'] ) );
 
 		if ( is_wp_error( $deleted ) ) {
 			return $this->as_rest_error( $deleted );
@@ -320,6 +332,50 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 				'previous' => $previous,
 			)
 		);
+	}
+
+	/**
+	 * Duplicates a pattern: a theme pattern into a theme pattern, a user pattern into a user
+	 * pattern.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error The new pattern.
+	 */
+	protected function duplicate_pattern( WP_REST_Request $request ) {
+		$id      = (string) $request['duplicateOf'];
+		$pattern = $this->store->find_theme_pattern( $id );
+
+		if ( null === $pattern && ctype_digit( $id ) && 'wp_block' === get_post_type( (int) $id ) ) {
+			$pattern = Abstract_Pattern::from_post( get_post( (int) $id ) );
+		}
+
+		if ( null === $pattern ) {
+			$pattern = $this->store->find_plugin_pattern( $id );
+		}
+
+		if ( null === $pattern ) {
+			return new WP_Error(
+				'pattern_builder_pattern_not_found',
+				__( 'No pattern was found to duplicate.', 'pattern-builder' ),
+				array( 'status' => 404 )
+			);
+		}
+
+		$title = $request['title'];
+		if ( is_array( $title ) && isset( $title['raw'] ) ) {
+			$title = $title['raw'];
+		}
+
+		$copy = $this->store->duplicate_pattern( $pattern, is_string( $title ) ? $title : '' );
+
+		if ( is_wp_error( $copy ) ) {
+			return $this->as_rest_error( $copy );
+		}
+
+		$response = rest_ensure_response( $this->prepare_pattern_for_response( $copy, $request ) );
+		$response->set_status( 201 );
+
+		return $response;
 	}
 
 	/**
@@ -749,6 +805,10 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 				'fromWpBlock'        => array(
 					'description' => __( 'On creation, the ID of a wp_block post to convert into this theme pattern.', 'pattern-builder' ),
 					'type'        => 'integer',
+				),
+				'duplicateOf'        => array(
+					'description' => __( 'On creation, the pattern to duplicate: a theme pattern’s namespaced name, which makes another theme pattern, or a user pattern’s post ID, which makes another user pattern. The copy carries everything but the slug and the cloud reference, and is titled as WordPress titles a duplicate unless a title is sent. Only the title is read from the rest of the request. A plugin pattern is copied with fromPlugin instead.', 'pattern-builder' ),
+					'type'        => array( 'string', 'integer' ),
 				),
 				'fromPlugin'         => array(
 					'description' => __( 'On creation, the registered name of a plugin pattern to copy into the theme, with every pattern it places. The plugin keeps its own. A plugin pattern the theme already carries a copy of is answered with that copy rather than copied again, so the request is safe to repeat.', 'pattern-builder' ),

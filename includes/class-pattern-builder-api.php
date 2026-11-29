@@ -69,6 +69,29 @@ class Pattern_Builder_API {
 
 		register_rest_route(
 			'pattern-builder/v1',
+			'/instances',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( $this, 'get_instances' ),
+				'permission_callback' => array( $this, 'convert_permission_callback' ),
+				'args'                => array(
+					'type' => array(
+						'description' => __( 'What the pattern is.', 'pattern-builder' ),
+						'type'        => 'string',
+						'enum'        => array( 'theme', 'user' ),
+						'required'    => true,
+					),
+					'id'   => array(
+						'description' => __( 'A theme pattern\'s namespaced name, or a user pattern\'s post ID.', 'pattern-builder' ),
+						'type'        => 'string',
+						'required'    => true,
+					),
+				),
+			)
+		);
+
+		register_rest_route(
+			'pattern-builder/v1',
 			'/binding-fields',
 			array(
 				'methods'             => 'GET',
@@ -161,6 +184,31 @@ class Pattern_Builder_API {
 				'postTotal' => count( $places['posts'] ),
 			)
 		);
+	}
+
+	/**
+	 * Where a pattern is placed: what would show nothing if it were deleted.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error As Pattern_Builder_References::instances() describes.
+	 */
+	public function get_instances( $request ) {
+		$is_theme = 'theme' === $request['type'];
+		$exists   = $is_theme
+			? null !== $this->store->find_theme_pattern( (string) $request['id'] )
+			: 'wp_block' === get_post_type( (int) $request['id'] );
+
+		if ( ! $exists ) {
+			return new WP_Error(
+				'pattern_builder_pattern_not_found',
+				__( 'No pattern with that name or ID exists.', 'pattern-builder' ),
+				array( 'status' => 404 )
+			);
+		}
+
+		$places = Pattern_Builder_References::places( $is_theme ? 'slug:' . $request['id'] : 'ref:' . (int) $request['id'] );
+
+		return rest_ensure_response( Pattern_Builder_References::instances( $places ) );
 	}
 
 	/**
