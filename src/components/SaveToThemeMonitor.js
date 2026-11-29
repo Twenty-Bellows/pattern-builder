@@ -26,6 +26,7 @@ import {
 	BASE_HEADER,
 	EDITOR_FIELD,
 	EVERYTHING_HEADER,
+	MENUS_PARAM,
 	READ_PARAM,
 	STYLES_ENTITY,
 	TEMPLATE_POST_TYPES,
@@ -658,6 +659,9 @@ async function withEvidence( options ) {
 			// When the template was read says which menus were changed since, whether
 			// or not it holds a pattern.
 			...( read ? { [ READ_PARAM ]: read } : {} ),
+			...( menusChanged.size
+				? { [ MENUS_PARAM ]: [ ...menusChanged ] }
+				: {} ),
 			...( slugs.length
 				? {
 						[ WITNESSES_PARAM ]: witnessesOf(
@@ -688,6 +692,14 @@ const templateSaveSent = new Map();
 const menusJustSaved = new Map();
 
 let followingMenus = false;
+
+/**
+ * Every menu saved in the editor since the page loaded. The editor reads a template again
+ * after each save, so when it last read one says nothing of a menu changed before that.
+ *
+ * @type {Set<number>}
+ */
+const menusChanged = new Set();
 
 /**
  * How far before a menu's save a template's can have been sent and still be of the same
@@ -727,7 +739,16 @@ function followMenus() {
 		const root = TEMPLATE_POST_TYPES.includes( postType )
 			? { postType, id: editor.getCurrentPostId() }
 			: { postType: 'wp_template', id: editor?.getCurrentTemplateId?.() };
-		const blocks = select( 'core/block-editor' )?.getBlocks?.() ?? [];
+		// A template part's blocks are a list of the part's own, which the template's
+		// tree does not hold: each block is asked for the blocks inside it.
+		const inside = ( clientId ) =>
+			(
+				select( 'core/block-editor' )?.getBlocks?.( clientId ) ?? []
+			).map( ( block ) => ( {
+				...block,
+				innerBlocks: inside( block.clientId ),
+			} ) );
+		const blocks = inside();
 		const theme = core.getCurrentTheme?.()?.stylesheet ?? '';
 		let saved = false;
 
@@ -845,6 +866,9 @@ export function installSaveToThemeMonitor() {
 			const sent = Date.now();
 
 			return next( options ).then( ( body ) => {
+				if ( body?.id ) {
+					menusChanged.add( body.id );
+				}
 				if (
 					body?.id &&
 					canSaveToTheme( window.patternBuilderSettings )

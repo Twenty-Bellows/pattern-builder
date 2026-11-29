@@ -2326,9 +2326,12 @@ against the Navigation block in its own place in the file with every reference
 followed. A block stays bare when all of this holds: the block in its place in
 the file held no links; it comes back naming the menu that block would show
 anyway; and nobody has built or changed that menu since the editor read the
-template (`menu_is_untouched()`: the menu was last modified before the `read`
-time the editor sends back, or it is the list of pages WordPress makes for a
-site with no menu). So a theme that means "the site's menu" keeps meaning it,
+template (`menu_is_untouched()`: the menu was not modified after the `read`
+time the editor sends back and is not among the menus the editor says it saved
+since its page loaded, `pattern_builder_menus`; or it is the list of pages
+WordPress makes for a site with no menu). The list is needed because the editor
+reads a template again after every save, so a menu changed before its last
+reading is older than the reading. So a theme that means "the site's menu" keeps meaning it,
 and a menu someone built for that block in this session goes into the theme.
 When the file's Navigation blocks and the saved ones don't line up one to one,
 or the editor did not say when it read the template, nothing is known and every

@@ -481,6 +481,20 @@ test.describe( 'Saving several things at once in the Site Editor', () => {
 			'simple-theme//page'
 		);
 
+		// Each Navigation block takes the site's menu for itself once it is shown, which
+		// the editor records as an edit of the part around it: one made after the
+		// edit below would take its place.
+		await page.waitForFunction( () => {
+			const { getBlocksByName, getBlockAttributes } =
+				window.wp.data.select( 'core/block-editor' );
+			const menus = getBlocksByName( 'core/navigation' );
+
+			return (
+				menus.length === 2 &&
+				menus.every( ( id ) => getBlockAttributes( id ).ref )
+			);
+		} );
+
 		// The template, edited in the canvas; and a part and a site setting, edited beside it.
 		await editor.insertBlock( {
 			name: 'core/paragraph',
@@ -1065,41 +1079,34 @@ test.describe( 'A pattern nobody touched', () => {
 async function addMenuLink( page, label ) {
 	await page.evaluate( async () => {
 		const { select, dispatch } = window.wp.data;
-		const navigation = select( 'core/block-editor' )
-			.getBlocks()
-			.find( ( block ) => block.name === 'core/navigation' );
+		const [ navigation ] =
+			select( 'core/block-editor' ).getBlocksByName( 'core/navigation' );
 
-		await dispatch( 'core/block-editor' ).selectBlock(
-			navigation.clientId
-		);
+		await dispatch( 'core/block-editor' ).selectBlock( navigation );
 	} );
 	// The block shows links: a menu of the site's, whose blocks are a list of the
 	// block's own, or the links the file gave it, which are the template's.
 	await page.waitForFunction( () => {
 		const { select } = window.wp.data;
-		const navigation = select( 'core/block-editor' )
-			.getBlocks()
-			.find( ( block ) => block.name === 'core/navigation' );
-
-		if ( ! navigation.attributes.ref ) {
-			return navigation.innerBlocks.length > 0;
-		}
+		const { getBlocksByName, getBlockAttributes, getBlocks } =
+			select( 'core/block-editor' );
+		const [ navigation ] = getBlocksByName( 'core/navigation' );
+		const ref = getBlockAttributes( navigation ).ref;
 
 		return (
-			select( 'core' ).getEntityRecord(
-				'postType',
-				'wp_navigation',
-				navigation.attributes.ref
-			) &&
-			select( 'core/block-editor' ).getBlocks( navigation.clientId )
-				.length > 0
+			getBlocks( navigation ).length > 0 &&
+			( ! ref ||
+				select( 'core' ).getEntityRecord(
+					'postType',
+					'wp_navigation',
+					ref
+				) )
 		);
 	} );
 	await page.evaluate( ( text ) => {
 		const { select, dispatch } = window.wp.data;
-		const navigation = select( 'core/block-editor' )
-			.getBlocks()
-			.find( ( block ) => block.name === 'core/navigation' );
+		const { getBlocksByName, getBlocks } = select( 'core/block-editor' );
+		const [ navigation ] = getBlocksByName( 'core/navigation' );
 
 		dispatch( 'core/block-editor' ).insertBlock(
 			window.wp.blocks.createBlock( 'core/navigation-link', {
@@ -1107,9 +1114,8 @@ async function addMenuLink( page, label ) {
 				url: '/' + text.toLowerCase() + '/',
 				kind: 'custom',
 			} ),
-			select( 'core/block-editor' ).getBlocks( navigation.clientId )
-				.length,
-			navigation.clientId,
+			getBlocks( navigation ).length,
+			navigation,
 			false
 		);
 	}, label );
@@ -1117,16 +1123,16 @@ async function addMenuLink( page, label ) {
 	// when there was none, and there is something to save.
 	await page.waitForFunction( ( text ) => {
 		const { select } = window.wp.data;
-		const navigation = select( 'core/block-editor' )
-			.getBlocks()
-			.find( ( block ) => block.name === 'core/navigation' );
-		const ref = navigation.attributes.ref;
+		const { getBlocksByName, getBlockAttributes, getBlocks } =
+			select( 'core/block-editor' );
+		const [ navigation ] = getBlocksByName( 'core/navigation' );
+		const ref = getBlockAttributes( navigation ).ref;
 
 		return (
 			ref &&
-			select( 'core/block-editor' )
-				.getBlocks( navigation.clientId )
-				.some( ( block ) => block.attributes.label === text ) &&
+			getBlocks( navigation ).some(
+				( block ) => block.attributes.label === text
+			) &&
 			select( 'core' ).getEditedEntityRecord(
 				'postType',
 				'wp_navigation',
@@ -1161,6 +1167,44 @@ test.describe( 'A menu built from a Navigation block', () => {
 		await expect(
 			notice( page, /was written into its Navigation block/ )
 		).toBeVisible();
+	} );
+
+	test( 'is written into the part that shows it, from the template around the part', async ( {
+		admin,
+		page,
+		site,
+	} ) => {
+		const pageBefore = await site.themeFile( PAGE_FILE );
+
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template',
+			'simple-theme//page'
+		);
+		// The header's Navigation block and the footer's, each inside its part.
+		await page.waitForFunction(
+			() =>
+				window.wp.data
+					.select( 'core/block-editor' )
+					.getBlocksByName( 'core/navigation' ).length === 2
+		);
+		await addMenuLink( page, 'Shop' );
+		await saveInSiteEditor( page );
+
+		// Both parts show the one menu the site has, so both now carry it; the
+		// template around them was not changed and is not written.
+		await expect(
+			snackbar( page, /Saved to theme · parts\// )
+		).toBeVisible();
+		const link =
+			'<!-- wp:navigation-link {"label":"Shop","url":"/shop/","kind":"custom"} /-->';
+		for ( const file of [ HEADER_FILE, 'parts/footer.html' ] ) {
+			await expect
+				.poll( () => site.themeFile( file ), { message: file } )
+				.toContain( link );
+		}
+		expect( await site.themeFile( PAGE_FILE ) ).toBe( pageBefore );
+		expect( await site.posts( 'wp_template_part' ) ).toEqual( [] );
 	} );
 
 	test( 'is written again each time links are added to a menu the file carries', async ( {

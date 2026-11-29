@@ -632,6 +632,24 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	}
 
 	/**
+	 * A group's background picture is in an attribute and nowhere in its HTML.
+	 */
+	public function test_a_background_image_moves_with_its_block() {
+		$id    = $this->upload();
+		$group = '<!-- wp:group {"style":{"background":{"backgroundImage":{"url":"' . wp_get_attachment_url( $id ) . '","id":' . $id . ',"source":"file","title":"canola"}}}} -->' . "\n" . '<div class="wp-block-group"><!-- wp:site-title /--></div>' . "\n" . '<!-- /wp:group -->';
+
+		$response = $this->save( $group );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( array( 'template-media-header-background.php' ), $this->patterns() );
+		$pattern = $this->file( 'patterns/template-media-header-background.php' );
+		$this->assertStringContainsString( 'get_theme_file_uri(', $pattern );
+		$this->assertStringNotContainsString( 'uploads', $pattern );
+		$this->assertStringNotContainsString( '"id":', $pattern );
+		$this->assertStringContainsString( 'wp:site-title', $pattern );
+	}
+
+	/**
 	 * A pattern that was written over goes back as it was when the save then fails, and
 	 * the file brought in for it goes back out.
 	 */
@@ -703,6 +721,37 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	}
 
 	/**
+	 * A menu made in the second before the editor opened is as untouched as an old one.
+	 */
+	public function test_a_menu_made_in_the_second_the_editor_read_the_template_is_untouched() {
+		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:navigation /-->\n" );
+		$now  = time();
+		$menu = $this->menu( '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->', gmdate( 'Y-m-d H:i:s', $now ) );
+
+		$this->save( '<!-- wp:navigation {"ref":' . $menu . '} /-->', array( Pattern_Builder_Save_To_Theme::READ_AT => $now ) );
+		$this->assertSame( "<!-- wp:navigation /-->\n", $this->file( 'parts/header.html' ) );
+
+		$this->save( '<!-- wp:navigation {"ref":' . $menu . '} /-->', array( Pattern_Builder_Save_To_Theme::READ_AT => $now - 1 ) );
+		$this->assertStringContainsString( '"label":"Shop"', $this->file( 'parts/header.html' ) );
+	}
+
+	/**
+	 * The editor reads a template again after every save, so a menu changed before its
+	 * last reading is older than the reading. The editor says which menus it saved.
+	 */
+	public function test_a_menu_the_editor_saved_in_its_session_is_changed_whatever_the_times_say() {
+		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:navigation /-->\n" );
+		$menu = $this->menu( '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->' );
+		$with = array( Pattern_Builder_Save_To_Theme::READ_AT => time() );
+
+		$this->save( '<!-- wp:navigation {"ref":' . $menu . '} /-->', $with + array( Pattern_Builder_Save_To_Theme::CHANGED_MENUS => array( $menu + 1 ) ) );
+		$this->assertSame( "<!-- wp:navigation /-->\n", $this->file( 'parts/header.html' ) );
+
+		$this->save( '<!-- wp:navigation {"ref":' . $menu . '} /-->', $with + array( Pattern_Builder_Save_To_Theme::CHANGED_MENUS => array( $menu ) ) );
+		$this->assertStringContainsString( '"label":"Shop"', $this->file( 'parts/header.html' ) );
+	}
+
+	/**
 	 * One block carried its links in the file and one named no menu. Each is decided by
 	 * itself: the first is never written bare for the second's sake.
 	 */
@@ -755,6 +804,45 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 
 		$this->assertStringNotContainsString( 'wp:pattern', $this->file( 'parts/header.html' ) );
 		$this->assertStringContainsString( '"label":"Shop"', $this->file( 'parts/header.html' ) );
+	}
+
+	/**
+	 * A menu that is gone leaves its block naming none, and that is said. A draft is a
+	 * menu like any other: the editor makes one of a block's links before anyone saves.
+	 */
+	public function test_a_menu_that_is_gone_leaves_the_block_bare_and_a_draft_is_written() {
+		$response = $this->save( '<!-- wp:navigation {"ref":999999} /-->' );
+
+		$this->assertSame( "<!-- wp:navigation /-->\n", $this->file( 'parts/header.html' ) );
+		$this->assertNotSame( '', $this->said( $response ) );
+
+		$draft = self::factory()->post->create(
+			array(
+				'post_type'    => 'wp_navigation',
+				'post_status'  => 'draft',
+				'post_content' => '<!-- wp:navigation-link {"label":"Draft","url":"/d/"} /-->',
+			)
+		);
+		$this->save( '<!-- wp:navigation {"ref":' . $draft . '} /-->' );
+
+		$this->assertStringContainsString( '"label":"Draft"', $this->file( 'parts/header.html' ) );
+	}
+
+	/**
+	 * A long menu is written whole.
+	 */
+	public function test_a_menu_of_three_hundred_links_is_written_whole() {
+		$links = '';
+		for ( $index = 0; $index < 300; $index++ ) {
+			$links .= '<!-- wp:navigation-link {"label":"Item ' . $index . '","url":"' . home_url( '/i' . $index . '/' ) . '"} /-->' . "\n";
+		}
+
+		$this->save( '<!-- wp:navigation {"ref":' . $this->menu( $links ) . '} /-->' );
+
+		$file = $this->file( 'parts/header.html' );
+		$this->assertSame( 300, substr_count( $file, 'wp:navigation-link' ) );
+		$this->assertStringContainsString( '"url":"/i299/"', $file );
+		$this->assertStringNotContainsString( home_url(), $file );
 	}
 
 	/**

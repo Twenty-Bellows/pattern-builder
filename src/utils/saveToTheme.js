@@ -501,6 +501,11 @@ export const WITNESSES_PARAM = 'pattern_builder_witnesses';
 export const READ_PARAM = 'pattern_builder_read';
 
 /**
+ * The request parameter that lists the menus saved in the editor since the page loaded.
+ */
+export const MENUS_PARAM = 'pattern_builder_menus';
+
+/**
  * The field of a template's REST response that says which patterns its file references
  * and when it was read.
  */

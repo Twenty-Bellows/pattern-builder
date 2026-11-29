@@ -80,6 +80,13 @@ class Pattern_Builder_Save_To_Theme {
 	const READ_AT = 'pattern_builder_read';
 
 	/**
+	 * The request parameter that lists the menus saved in the editor since its page was
+	 * loaded, by ID. The editor reads a template again after every save, so by the time
+	 * alone a menu changed before the last reading would look untouched.
+	 */
+	const CHANGED_MENUS = 'pattern_builder_menus';
+
+	/**
 	 * The field of a template's REST response that tells the editor what it needs for a
 	 * save: the patterns the file references, and when it was read.
 	 */
@@ -136,6 +143,13 @@ class Pattern_Builder_Save_To_Theme {
 	 * @var int
 	 */
 	private static $read_at = 0;
+
+	/**
+	 * The menus the editor said were saved in its session, by ID.
+	 *
+	 * @var int[]
+	 */
+	private static $changed_menus = array();
 
 	/**
 	 * Hooks the interception and the switch's route.
@@ -227,6 +241,9 @@ class Pattern_Builder_Save_To_Theme {
 		self::$by_witness = false;
 		self::$read_at    = is_numeric( $request[ self::READ_AT ] ) ? (int) $request[ self::READ_AT ] : 0;
 
+		$menus               = $request[ self::CHANGED_MENUS ];
+		self::$changed_menus = is_array( $menus ) ? array_slice( array_map( 'intval', array_filter( $menus, 'is_numeric' ) ), 0, self::MOST_WITNESSES ) : array();
+
 		$sent = $request[ self::WITNESSES ];
 		if ( ! is_array( $sent ) ) {
 			return;
@@ -254,9 +271,10 @@ class Pattern_Builder_Save_To_Theme {
 	 * @return void
 	 */
 	private static function forget_editor_evidence() {
-		self::$witnesses  = array();
-		self::$by_witness = false;
-		self::$read_at    = 0;
+		self::$witnesses     = array();
+		self::$by_witness    = false;
+		self::$read_at       = 0;
+		self::$changed_menus = array();
 	}
 
 	/**
@@ -2357,6 +2375,7 @@ class Pattern_Builder_Save_To_Theme {
 	 * changed it in the session that is saving. The menu WordPress makes for a site that
 	 * has none, a list of its pages, is nobody's work whenever it was made.
 	 *
+	 * A menu the editor says it saved in this session was changed, whatever the times say.
 	 * When the editor did not say when it read the template, nothing is known, and the
 	 * answer is no.
 	 *
@@ -2374,7 +2393,9 @@ class Pattern_Builder_Save_To_Theme {
 
 		$modified = strtotime( $post->post_modified_gmt . ' UTC' );
 
-		return self::$read_at > 0 && false !== $modified && $modified < self::$read_at;
+		// Times are whole seconds, and nobody changes a menu in the second the editor
+		// read the template in; a menu made just before it opened is in that second.
+		return self::$read_at > 0 && ! in_array( (int) $id, self::$changed_menus, true ) && false !== $modified && $modified <= self::$read_at;
 	}
 
 	/**
