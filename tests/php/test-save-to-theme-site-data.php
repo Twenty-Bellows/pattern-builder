@@ -1177,6 +1177,22 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	}
 
 	/**
+	 * A file of WordPress's own folders, or of a plugin's, is in neither the media library
+	 * nor a theme, and no theme can carry it.
+	 */
+	public function test_a_file_of_the_site_in_neither_the_media_library_nor_a_theme_refuses_the_save() {
+		foreach ( array( includes_url( 'images/w-logo-blue.png' ), plugins_url( 'some-plugin/assets/logo.png' ), admin_url( 'images/wordpress-logo.png' ) ) as $url ) {
+			$before = $this->snapshot();
+
+			$response = $this->save( '<!-- wp:image -->' . "\n" . '<figure class="wp-block-image"><img src="' . $url . '" alt=""/></figure>' . "\n" . '<!-- /wp:image -->' );
+
+			$this->assertSame( 400, $response->get_status(), $url . ': ' . $this->said( $response ) );
+			$this->assertStringContainsString( 'A core/image block points at a file on this site, ' . $url . ', which is in neither the media library nor the theme', $this->said( $response ) );
+			$this->assertSame( $before, $this->snapshot(), $url );
+		}
+	}
+
+	/**
 	 * @dataProvider addresses_that_cannot_move
 	 *
 	 * @param string $content The markup, with the file's address to be filled in.

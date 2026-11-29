@@ -161,9 +161,10 @@ The things that bite. Each is expanded in the document beside it.
   ([architecture](docs/architecture.md#save-goes-to-the-theme))
 - **A save to the theme writes over a pattern only if it made it.** A pattern
   made of a template's media is named `template-media-…` and its header names
-  the template; it is written over for that template alone, while nothing else
-  places it. Anything else gets a new pattern; a pattern someone wrote is never
-  written over, and an untouched one stays the reference it was.
+  the template; it is written over or reused for that template alone, while its
+  header is still exactly the one written for it and nothing else places it.
+  Anything else gets a new pattern; a pattern someone wrote or made their own is
+  never written over, and an untouched one stays the reference it was.
   ([architecture](docs/architecture.md#nothing-of-this-sites-is-written))
 - **A template shows a picture by way of a pattern.** A template file cannot
   load a file from the theme, so a save never writes this site's address for a
@@ -173,7 +174,9 @@ The things that bite. Each is expanded in the document beside it.
   Save and the agent's `create-template` and `update-template` do this by the
   same code. A picture refuses a save only when it cannot be moved: its file is
   not on this site's disk, belongs to another theme, is of a kind the media
-  library does not accept, or the theme's `assets` folder would not take it.
+  library does not accept, or the theme's `assets` folder would not take it; or
+  it is under `wp-content`, `wp-includes` or `wp-admin` and in neither the media
+  library nor a theme, as a plugin's file is.
   ([architecture](docs/architecture.md#nothing-of-this-sites-is-written))
 - **The vendored runtime must stay logic-identical** to
   [synced-patterns-for-themes](https://github.com/Twenty-Bellows/synced-patterns-for-themes):
