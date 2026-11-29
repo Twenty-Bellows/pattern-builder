@@ -138,7 +138,12 @@ PHP;
 	 * @return string
 	 */
 	private static function one_line( $value ) {
-		$value = wp_check_invalid_utf8( (string) $value, true );
+		$value = (string) $value;
+
+		// Bytes that are not text are dropped: wp_check_invalid_utf8() raises a notice over them before WordPress 6.9.
+		if ( 1 !== preg_match( '//u', $value ) ) {
+			$value = function_exists( 'mb_scrub' ) ? mb_scrub( $value, 'UTF-8' ) : (string) preg_replace( '/[\x80-\xFF]/', '', $value );
+		}
 
 		return trim( (string) preg_replace( '/[\x00-\x20\x7F]+/', ' ', $value ) );
 	}
@@ -385,6 +390,14 @@ PHP;
 	 * @return array|WP_Error What plan() answers, as it was carried out.
 	 */
 	public static function add( array $categories ) {
+		if ( ! current_user_can( 'edit_theme_options' ) ) {
+			return new WP_Error(
+				'insufficient_permissions',
+				__( 'You do not have permission to change the theme’s pattern categories.', 'pattern-builder' ),
+				array( 'status' => 403 )
+			);
+		}
+
 		$plan = self::plan( $categories );
 		if ( is_wp_error( $plan ) ) {
 			return $plan;

@@ -439,6 +439,17 @@ PHP;
 		$this->assertNull( $this->label_of( 'pricing' ) );
 	}
 
+	public function test_only_someone_who_may_edit_the_theme_adds_a_category() {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+
+		$added = Categories::add( array( 'pricing' => 'Pricing' ) );
+
+		$this->assertWPError( $added );
+		$this->assertSame( 'insufficient_permissions', $added->get_error_code() );
+		$this->assertNull( $this->generated() );
+		$this->assertNull( $this->functions_php() );
+	}
+
 	public function test_a_functions_php_that_cannot_be_written_stops_the_add_before_the_file_is_written() {
 		if ( function_exists( 'posix_geteuid' ) && 0 === posix_geteuid() ) {
 			$this->markTestSkipped( 'The superuser can write to a read-only file, so there is nothing to refuse.' );
