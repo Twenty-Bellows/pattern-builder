@@ -30,6 +30,10 @@ module.exports = [
 		entry: {
 			'site-editor/pattern-actions':
 				'./src/site-editor/pattern-actions.js',
+			'site-editor/pattern-settings-fields':
+				'./src/site-editor/pattern-settings-fields.js',
+			'site-editor/theme-pattern-actions':
+				'./src/site-editor/theme-pattern-actions.js',
 			'site-editor/pattern-fields': './src/site-editor/pattern-fields.js',
 			'site-editor/core-pattern-actions':
 				'./src/site-editor/core-pattern-actions.js',

@@ -29,6 +29,57 @@ class Pattern_Builder_Admin {
 		add_action( 'admin_menu', array( $this, 'create_admin_menu' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_filter( 'block_editor_settings_all', array( $this, 'allow_block_bindings_editing' ), 10, 2 );
+		add_filter( 'admin_body_class', array( $this, 'mark_edit_mode' ) );
+		// The first runs where WordPress turns the address away, the second where it does not.
+		add_action( 'admin_page_access_denied', array( $this, 'redirect_theme_pattern_list' ) );
+		add_action( 'load-edit.php', array( $this, 'redirect_theme_pattern_list' ) );
+	}
+
+	/**
+	 * Marks the edit-mode screen for its styles: that a theme pattern is the one being
+	 * edited, and whether this WordPress shows a pattern's settings in the editor's own
+	 * settings sidebar. Said here as well as by the editor's script, so that what the styles
+	 * put away stays away if that script does not run.
+	 *
+	 * @param string $classes The body's classes, space-separated.
+	 * @return string The classes.
+	 */
+	public function mark_edit_mode( $classes ) {
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+
+		if ( ! $screen || ! $this->page_hook || $screen->id !== $this->page_hook || ! $this->get_requested_pattern() ) {
+			return $classes;
+		}
+
+		if ( 'theme' === $this->get_requested_pattern_type() ) {
+			$classes .= ' pattern-builder-is-editing-theme-pattern';
+		}
+		if ( Pattern_Builder_Site_Editor::shows_pattern_settings() ) {
+			$classes .= ' pattern-builder-settings-in-sidebar';
+		}
+
+		return $classes;
+	}
+
+	/**
+	 * Sends someone who lands on the list table of theme patterns, which does not exist, to
+	 * the screen that lists them, at its Theme tab. WordPress's editor goes there after it deletes a post of
+	 * any type.
+	 *
+	 * @return void
+	 */
+	public function redirect_theme_pattern_list(): void {
+		global $pagenow;
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$post_type = isset( $_GET['post_type'] ) ? sanitize_key( wp_unslash( $_GET['post_type'] ) ) : '';
+
+		if ( 'edit.php' !== $pagenow || Pattern_Builder_Entity::POST_TYPE !== $post_type || ! current_user_can( 'edit_theme_options' ) ) {
+			return;
+		}
+
+		wp_safe_redirect( admin_url( 'themes.php?page=' . self::PAGE_SLUG . '&tab=theme' ) );
+		exit;
 	}
 
 	/**
@@ -223,16 +274,17 @@ class Pattern_Builder_Admin {
 				'window.patternBuilderAdmin = %s;',
 				wp_json_encode(
 					array(
-						'editorSettings'   => $settings,
-						'pattern'          => $pattern ? $pattern : null,
-						'patternType'      => $this->get_requested_pattern_type(),
-						'adminUrl'         => $browse_url,
-						'backUrl'          => $back_url ? $back_url : $browse_url,
-						'telemetry'        => Pattern_Builder_Telemetry::client_state(),
-						'wordPressVersion' => Pattern_Builder_Cloud_Porter::wordpress_version(),
-						'tileBase'         => $pattern ? '' : Pattern_Builder_Preview::tile_base(),
-						'designVersion'    => $pattern ? '' : Pattern_Builder_Preview::design_version(),
-						'agents'           => $pattern ? null : Pattern_Builder_Mcp::client_state(),
+						'editorSettings'    => $settings,
+						'settingsInSidebar' => Pattern_Builder_Site_Editor::shows_pattern_settings(),
+						'pattern'           => $pattern ? $pattern : null,
+						'patternType'       => $this->get_requested_pattern_type(),
+						'adminUrl'          => $browse_url,
+						'backUrl'           => $back_url ? $back_url : $browse_url,
+						'telemetry'         => Pattern_Builder_Telemetry::client_state(),
+						'wordPressVersion'  => Pattern_Builder_Cloud_Porter::wordpress_version(),
+						'tileBase'          => $pattern ? '' : Pattern_Builder_Preview::tile_base(),
+						'designVersion'     => $pattern ? '' : Pattern_Builder_Preview::design_version(),
+						'agents'            => $pattern ? null : Pattern_Builder_Mcp::client_state(),
 					) + ( $pattern ? array() : self::browse_state() )
 				)
 			),

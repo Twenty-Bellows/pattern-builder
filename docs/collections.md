@@ -62,7 +62,7 @@ Every route stays nonce- and capability-gated and answers 401 disconnected, as t
 - **Collection header**: Rename, Describe, Visibility (for a publisher, or to take an inherited public collection private; Personal offers only Describe), **Delete**, which says plainly that the collection's patterns go with it and offers no alternative — a move would rewrite the middle segment of a permanent name (D38), so the work is downloaded first or not at all.
 - **Over policy** (a lapsed Pro): a banner from `/me` saying what is locked and the way out — delete, or go Pro — matching the service's rule.
 
-## 5. Upload (`PatternCloudPanel`, inside the Pattern Source panel)
+## 5. Upload (`PatternCloudPanel`)
 
 - With only Personal, nothing is asked. With more, a **collection picker** defaulting to the last one used, with **New collection…** inline.
 - When the target is public: "This collection is public. The pattern will be listed once it passes the checks."

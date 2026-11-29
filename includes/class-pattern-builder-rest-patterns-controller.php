@@ -91,7 +91,16 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 					'methods'             => WP_REST_Server::EDITABLE,
 					'callback'            => array( $this, 'update_item' ),
 					'permission_callback' => array( $this, 'update_items_permissions_check' ),
-					'args'                => $this->get_endpoint_args_for_item_schema( WP_REST_Server::EDITABLE ),
+					'args'                => array_merge(
+						$this->get_endpoint_args_for_item_schema( WP_REST_Server::EDITABLE ),
+						array(
+							'confirmedOverrides' => array(
+								'description' => __( 'Whether to save a change that turns off or renames overrides other places fill. Without it such a change is not saved and the answer is those places, under the error code pattern_builder_overrides_in_use; any other change is saved either way.', 'pattern-builder' ),
+								'type'        => 'boolean',
+								'default'     => false,
+							),
+						)
+					),
 				),
 				array(
 					'methods'             => WP_REST_Server::DELETABLE,
@@ -335,6 +344,13 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 			$pattern->id       = $pattern->name;
 		}
 
+		if ( 'user' !== $request['source'] && ! rest_sanitize_boolean( $request['confirmedOverrides'] ) ) {
+			$stranded = self::overrides_in_use_error( $original, (string) $pattern->content );
+			if ( $stranded ) {
+				return $stranded;
+			}
+		}
+
 		$options = $this->get_save_options( $request );
 
 		// A rename: the one header line changes and the rest of the file is not rewritten.
@@ -382,6 +398,50 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 		$data['removed'] = Pattern_Builder_Site_Data::report( $removed );
 
 		return rest_ensure_response( $data );
+	}
+
+	/**
+	 * The refusal of an update that would take a name away from places that fill it: a block's
+	 * overrides turned off, or the block renamed. Each such place would show the pattern's own
+	 * content again with nothing to say so, so the update is made only once someone has been
+	 * shown them.
+	 *
+	 * @param Abstract_Pattern $original The pattern as it is stored.
+	 * @param string           $content  The markup about to be stored.
+	 * @return WP_Error|null The refusal, carrying `removed`, `added` and `places`; null when
+	 * nothing fills a name that goes.
+	 */
+	protected static function overrides_in_use_error( Abstract_Pattern $original, $content ) {
+		if ( (string) $original->content === $content ) {
+			return null;
+		}
+
+		$lost = Pattern_Builder_Usage::overrides_lost( $original, $content );
+		if ( ! $lost['places'] ) {
+			return null;
+		}
+
+		$places = array();
+		foreach ( $lost['places'] as $place ) {
+			$place['names'] = $place['keys'];
+			unset( $place['keys'] );
+			$places[] = $place;
+		}
+
+		return new WP_Error(
+			'pattern_builder_overrides_in_use',
+			sprintf(
+				/* translators: %s: the names of blocks, e.g. "Title, Price". */
+				__( 'The pattern was not saved. These blocks no longer allow overrides under the name other places fill: %s. Each of those places would show the pattern’s own content instead. To go ahead, save the pattern on its own, and confirm when asked.', 'pattern-builder' ),
+				implode( ', ', array_values( array_unique( array_merge( ...array_column( $places, 'names' ) ) ) ) )
+			),
+			array(
+				'status'  => 409,
+				'removed' => $lost['removed'],
+				'added'   => $lost['added'],
+				'places'  => $places,
+			)
+		);
 	}
 
 	/**
@@ -619,7 +679,8 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 			$pattern->synced = rest_sanitize_boolean( $request['synced'] );
 		}
 
-		if ( null !== $request['viewportWidth'] ) {
+		// Sent as null to take the width away, which is not the same as not being sent.
+		if ( $request->has_param( 'viewportWidth' ) ) {
 			$width                  = (int) $request['viewportWidth'];
 			$pattern->viewportWidth = $width > 0 ? $width : null;
 		}

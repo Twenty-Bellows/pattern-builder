@@ -92,7 +92,7 @@ Yes. Theme patterns (the PHP files in your theme's patterns directory) and user 
 
 = Does it work with Advanced Custom Fields? =
 
-Yes, and with no code to write. Choose a post type in the Pattern Bindings panel and the ACF fields attached to it are offered alongside that post type's own custom fields. One ACF setting has to be on first: open the field, and under Presentation switch on "Allow Access to Value in Editor UI". ACF leaves that off for any field created since its 6.3.6, and a field without it renders nothing wherever it is bound, so Pattern Builder doesn't offer one until it's on.
+Yes, and with no code to write. Select the block, open one of its Attributes and choose a post type: the ACF fields attached to it are offered alongside that post type's own custom fields. One ACF setting has to be on first: open the field, and under Presentation switch on "Allow Access to Value in Editor UI". ACF leaves that off for any field created since its 6.3.6, and a field without it renders nothing wherever it is bound, so Pattern Builder doesn't offer one until it's on.
 
 = Can I bind a block to my own data? =
 

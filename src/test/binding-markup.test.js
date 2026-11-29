@@ -11,16 +11,33 @@ import { parse, serialize } from '@wordpress/blocks';
 
 import {
 	FALLBACK_SUPPORTED_ATTRIBUTES,
-	MODE,
 	OVERRIDES_SOURCE,
 	applyRows,
-	bindEverything,
-	collectBindableBlocks,
 	expandBindings,
-	getBindingMode,
-	needsRows,
 	withBindings,
 } from '../utils/bindings';
+import {
+	allowsOverrides,
+	overrideNames,
+	withOverrides,
+	withoutOverrides,
+} from '../utils/overrides';
+
+/**
+ * Every block of a tree the panel is shown for, in document order.
+ *
+ * @param {Object[]} blocks              The blocks to walk.
+ * @param {Object}   supportedAttributes Bindable attributes by block name.
+ * @return {Array<{block: Object, supported: string[]}>} The bindable blocks.
+ */
+function collectBindableBlocks( blocks, supportedAttributes ) {
+	return ( blocks || [] ).flatMap( ( block ) => [
+		...( supportedAttributes[ block.name ]?.length
+			? [ { block, supported: supportedAttributes[ block.name ] } ]
+			: [] ),
+		...collectBindableBlocks( block.innerBlocks, supportedAttributes ),
+	] );
+}
 
 beforeAll( () => {
 	/*
@@ -84,7 +101,7 @@ function editBindings( markup, change, index = 0 ) {
 	return serialize( blocks );
 }
 
-describe( 'collectBindableBlocks', () => {
+describe( 'the blocks the panel is shown for', () => {
 	it( 'finds bindable blocks nested inside layout blocks', () => {
 		expect(
 			bindableIn( NESTED ).map( ( { block } ) => block.name )
@@ -154,7 +171,7 @@ describe( 'markup the panel writes', () => {
 		expect( after ).toContain( '"metadata":{"name":"headline"}' );
 	} );
 
-	it( 'binds everything the way the panel always has', () => {
+	it( 'allows overrides the way WordPress writes them', () => {
 		const plain = `<!-- wp:heading {"metadata":{"name":"headline"}} -->
 <h2 class="wp-block-heading">A headline</h2>
 <!-- /wp:heading -->`;
@@ -169,7 +186,7 @@ describe( 'markup the panel writes', () => {
 			...block.attributes,
 			metadata: withBindings(
 				block.attributes.metadata,
-				bindEverything( undefined, supported )
+				withOverrides( undefined, supported )
 			),
 		};
 
@@ -177,41 +194,47 @@ describe( 'markup the panel writes', () => {
 	} );
 } );
 
-describe( 'what the panel shows for that markup', () => {
-	const stateOf = ( markup, index = 0 ) => {
+describe( 'Allow overrides on that markup', () => {
+	const bindingsOf = ( markup, index = 0 ) => {
 		const { block, supported } = bindableIn( markup )[ index ];
-		const bindings = block.attributes?.metadata?.bindings;
 
-		return {
-			rows: needsRows( bindings, supported ),
-			mode: getBindingMode( bindings, supported ),
-		};
+		return { bindings: block.attributes?.metadata?.bindings, supported };
 	};
 
-	it( 'shows an overridden block on the radio, not per attribute', () => {
-		expect( stateOf( OVERRIDDEN_HEADING ) ).toEqual( {
-			rows: false,
-			mode: MODE.OVERRIDES,
-		} );
+	it( 'reads an overridden block as allowing overrides', () => {
+		expect(
+			allowsOverrides( bindingsOf( OVERRIDDEN_HEADING ).bindings )
+		).toBe( true );
+		expect( overrideNames( parse( OVERRIDDEN_HEADING ) ) ).toEqual( [
+			'headline',
+		] );
 	} );
 
-	it( 'shows a named but unbound block as static', () => {
-		expect( stateOf( NESTED ) ).toEqual( {
-			rows: false,
-			mode: MODE.STATIC,
-		} );
+	it( 'reads a named but unconnected block as not allowing them', () => {
+		expect( allowsOverrides( bindingsOf( NESTED ).bindings ) ).toBe(
+			false
+		);
+		expect( overrideNames( parse( NESTED ) ) ).toEqual( [] );
 	} );
 
-	it( 'forces rows for a block bound to another source', () => {
+	it( 'keeps a connection to a field when overrides are turned on and off', () => {
+		const field = { source: 'acme/field', args: { key: 'hero_link' } };
 		const markup = editBindings(
 			NESTED,
-			( rows ) => ( {
-				...rows,
-				url: { source: 'acme/field', args: { key: 'hero_link' } },
-			} ),
+			( rows ) => ( { ...rows, url: field } ),
 			1
 		);
+		const { bindings, supported } = bindingsOf( markup, 1 );
+		const on = withOverrides( bindings, supported );
 
-		expect( stateOf( markup, 1 ).rows ).toBe( true );
+		expect( on.url ).toEqual( field );
+		expect( on.text ).toEqual( { source: OVERRIDES_SOURCE } );
+		expect( withoutOverrides( on, supported ) ).toEqual( { url: field } );
+	} );
+
+	it( 'leaves nothing behind when the only connections were overrides', () => {
+		const { bindings, supported } = bindingsOf( OVERRIDDEN_HEADING );
+
+		expect( withoutOverrides( bindings, supported ) ).toBeUndefined();
 	} );
 } );
