@@ -848,13 +848,22 @@ class Pattern_Builder_Save_To_Theme {
 		// Said only of a pattern the file referenced and now does not reference anywhere.
 		$lost_now = array_diff( self::references_in( array( $file ) ), self::references_in( array( $markup ) ) );
 		foreach ( array_diff( array_unique( $unclaimed ), $kept ) as $lost ) {
-			if ( in_array( $lost, $lost_now, true ) ) {
-				$notes[] = sprintf(
+			if ( ! in_array( $lost, $lost_now, true ) ) {
+				continue;
+			}
+			// Where the save made patterns, the notes about them say what became of the
+			// pictures, and what is here is not blocks alone.
+			$notes[] = $work['written']
+				? sprintf(
+					/* translators: %s: pattern slug. */
+					__( 'The file no longer references %s: the blocks saved here are not the pattern’s, or the pattern is not here any more.', 'pattern-builder' ),
+					$lost
+				)
+				: sprintf(
 					/* translators: %s: pattern slug. */
 					__( 'The file no longer references %s: the blocks saved here are not the pattern’s, or the pattern is not here any more. What is here is written as blocks.', 'pattern-builder' ),
 					$lost
 				);
-			}
 		}
 
 		return array(
@@ -1131,7 +1140,23 @@ class Pattern_Builder_Save_To_Theme {
 	 * @return string
 	 */
 	private static function media_word( $block ) {
-		$words = array(
+		$words = self::media_words();
+
+		if ( isset( $words[ $block['blockName'] ] ) ) {
+			return $words[ $block['blockName'] ];
+		}
+
+		return isset( $block['attrs']['style']['background']['backgroundImage'] ) ? $words['background'] : $words['media'];
+	}
+
+	/**
+	 * The words the title of a pattern made of a template's media ends in, by the block
+	 * that holds the media; `background` and `media` for any other block.
+	 *
+	 * @return string[]
+	 */
+	private static function media_words() {
+		return array(
 			'core/image'      => _x( 'image', 'in a pattern title', 'pattern-builder' ),
 			'core/cover'      => _x( 'cover', 'in a pattern title', 'pattern-builder' ),
 			'core/video'      => _x( 'video', 'in a pattern title', 'pattern-builder' ),
@@ -1139,13 +1164,9 @@ class Pattern_Builder_Save_To_Theme {
 			'core/file'       => _x( 'file', 'in a pattern title', 'pattern-builder' ),
 			'core/gallery'    => _x( 'gallery', 'in a pattern title', 'pattern-builder' ),
 			'core/media-text' => _x( 'media', 'in a pattern title', 'pattern-builder' ),
+			'background'      => _x( 'background', 'in a pattern title', 'pattern-builder' ),
+			'media'           => _x( 'media', 'in a pattern title', 'pattern-builder' ),
 		);
-
-		if ( isset( $words[ $block['blockName'] ] ) ) {
-			return $words[ $block['blockName'] ];
-		}
-
-		return isset( $block['attrs']['style']['background']['backgroundImage'] ) ? _x( 'background', 'in a pattern title', 'pattern-builder' ) : _x( 'media', 'in a pattern title', 'pattern-builder' );
 	}
 
 	/**
@@ -1779,14 +1800,42 @@ class Pattern_Builder_Save_To_Theme {
 			return false;
 		}
 
+		// The title is the template's and the word, exactly, and the number the name has.
 		$store = new Pattern_File_Store();
 		$base  = self::MEDIA_PATTERN_PREFIX . $owner['slug'] . '-';
 		$word  = substr( $lines['title'], strlen( $lead ) );
-		if ( $store->theme_name_for( $base . $word ) === $slug ) {
-			return true;
+		$reads = array( array( $word, '' ) );
+		if ( preg_match( '/^(.+) (\d+)$/', $word, $numbered ) ) {
+			$reads[] = array( $numbered[1], '-' . $numbered[2] );
+		}
+		foreach ( $reads as $read ) {
+			if ( self::is_made_word( $read[0] ) && $store->theme_name_for( $base . $read[0] ) . $read[1] === $slug ) {
+				return true;
+			}
 		}
 
-		return 1 === preg_match( '/^(.+) (\d+)$/', $word, $numbered ) && $store->theme_name_for( $base . $numbered[1] ) . '-' . $numbered[2] === $slug;
+		return false;
+	}
+
+	/**
+	 * Whether a word is one a pattern made of a template's media is titled with: the word
+	 * for the block that holds the media, or the title of the pattern a copy was placed
+	 * from, as it is written, letter for letter.
+	 *
+	 * @param string $word The title's end.
+	 * @return bool
+	 */
+	private static function is_made_word( $word ) {
+		if ( in_array( $word, self::media_words(), true ) ) {
+			return true;
+		}
+		foreach ( WP_Block_Patterns_Registry::get_instance()->get_all_registered() as $pattern ) {
+			if ( isset( $pattern['title'] ) && $word === (string) $pattern['title'] ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
