@@ -1463,7 +1463,11 @@ class Pattern_Builder_Save_To_Theme {
 			}
 		}
 
-		$work['orphans'] = self::orphaned_media_patterns( $blocks, $work );
+		$moves = false;
+		foreach ( self::every_block( $blocks ) as $block ) {
+			$moves = $moves || ! empty( $block['pbMedia'] );
+		}
+		$work['orphans'] = $moves ? self::orphaned_media_patterns( $blocks, $work ) : array();
 
 		return self::media_as_patterns_in( $blocks, $work );
 	}
