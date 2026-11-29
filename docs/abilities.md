@@ -751,8 +751,10 @@ theme, becomes a pattern made for the template, with its file in the theme's
 answer carries a `template_media_moved` warning for each, `get-template` then
 returns the reference, and writing that back makes nothing more. A file that is
 not on this site's disk refuses the write, as `pattern_builder_site_data`, and
-when the store then refuses the template, what was made for it is taken back
-(`undo_media_patterns()`). Nothing else of the Site Editor's save is applied to
+when the store then refuses the template or throws, what was made for it is
+taken back (`undo_media_patterns()`), unless the template's file was written
+before the store failed: the file references those patterns then, and they
+stay. Nothing else of the Site Editor's save is applied to
 an agent's markup: references are not restored, menus are not written in and
 links are not rewritten, since an agent writes the markup it means.
 
