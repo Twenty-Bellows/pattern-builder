@@ -398,6 +398,12 @@ class Pattern_Builder_Abilities {
 				'label'               => __( 'Get the design system', 'pattern-builder' ),
 				'description'         => __( 'Returns this site’s resolved design system — the color palette and gradients, the spacing scale, typography, layout widths, the global styles already applied to the root, elements and blocks, and the block style variations registered here — as WordPress merges them from core, the parent theme, the child theme and the active style variation. Read this before writing markup: a pattern should reference these values rather than invent them, and should leave alone anything the site already styles.', 'pattern-builder' ),
 				'category'            => self::CATEGORY,
+				'input_schema'        => array(
+					'type'                 => 'object',
+					'properties'           => array(),
+					'additionalProperties' => false,
+					'default'              => array(),
+				),
 				'output_schema'       => array(
 					'type'       => 'object',
 					'properties' => array(
@@ -634,7 +640,7 @@ class Pattern_Builder_Abilities {
 	public function execute_block_types( $input = array() ) {
 		$namespace     = isset( $input['namespace'] ) ? (string) $input['namespace'] : '';
 		$wanted        = isset( $input['blocks'] ) ? array_map( 'strval', (array) $input['blocks'] ) : array();
-		$with_supports = isset( $input['supports'] ) ? (bool) $input['supports'] : ! empty( $wanted );
+		$with_supports = isset( $input['supports'] ) ? rest_sanitize_boolean( $input['supports'] ) : ! empty( $wanted );
 
 		$registry = \WP_Block_Type_Registry::get_instance();
 		$blocks   = array();
@@ -962,7 +968,7 @@ class Pattern_Builder_Abilities {
 					'type'                 => 'object',
 					'properties'           => array(
 						'id' => array(
-							'type'        => 'string',
+							'type'        => array( 'string', 'integer' ),
 							'description' => 'Namespaced pattern name, or a user pattern\'s post ID.',
 							'minLength'   => 1,
 						),
@@ -1017,7 +1023,7 @@ class Pattern_Builder_Abilities {
 					'type'                 => 'object',
 					'properties'           => array(
 						'id' => array(
-							'type'        => 'string',
+							'type'        => array( 'string', 'integer' ),
 							'description' => 'Namespaced pattern name, or a user pattern\'s post ID.',
 							'minLength'   => 1,
 						),
@@ -1086,7 +1092,7 @@ class Pattern_Builder_Abilities {
 					'type'                 => 'object',
 					'properties'           => array(
 						'id' => array(
-							'type'        => 'string',
+							'type'        => array( 'string', 'integer' ),
 							'description' => 'Namespaced pattern name, or a user pattern\'s post ID.',
 							'minLength'   => 1,
 						),
@@ -2513,11 +2519,12 @@ class Pattern_Builder_Abilities {
 				'properties'           => $properties,
 				'required'             => array( 'title', 'content' ),
 				'additionalProperties' => false,
+				'default'              => array(),
 			);
 		}
 
 		$properties['id']           = array(
-			'type'        => 'string',
+			'type'        => array( 'string', 'integer' ),
 			'description' => 'Namespaced pattern name, or a user pattern\'s post ID.',
 			'minLength'   => 1,
 		);
@@ -2854,7 +2861,7 @@ class Pattern_Builder_Abilities {
 		foreach ( array_values( $edits ) as $index => $edit ) {
 			$old = isset( $edit['old'] ) ? (string) $edit['old'] : '';
 			$new = isset( $edit['new'] ) ? (string) $edit['new'] : '';
-			$all = ! empty( $edit['replaceAll'] );
+			$all = isset( $edit['replaceAll'] ) && rest_sanitize_boolean( $edit['replaceAll'] );
 
 			if ( '' === $old ) {
 				return self::edit_error(
@@ -3565,7 +3572,7 @@ class Pattern_Builder_Abilities {
 
 		$root_padding = null;
 		if ( isset( $input['useRootPaddingAwareAlignments'] ) ) {
-			$root_padding = (bool) $input['useRootPaddingAwareAlignments'];
+			$root_padding = rest_sanitize_boolean( $input['useRootPaddingAwareAlignments'] );
 			$written[]    = 'useRootPaddingAwareAlignments';
 		}
 
@@ -4182,7 +4189,7 @@ class Pattern_Builder_Abilities {
 						'weights'     => array(
 							'type'        => 'array',
 							'description' => 'Weights to install, e.g. ["400","700"]. Defaults to 400 and 700. A variable font covering the weight is installed once and serves the range.',
-							'items'       => array( 'type' => 'string' ),
+							'items'       => array( 'type' => array( 'string', 'integer' ) ),
 						),
 						'styles'      => array(
 							'type'        => 'array',
@@ -4268,7 +4275,7 @@ class Pattern_Builder_Abilities {
 	 */
 	private function write_user_pattern_meta( $post_id, $input, $existing = null ) {
 		if ( isset( $input['synced'] ) ) {
-			$synced = (bool) $input['synced'];
+			$synced = rest_sanitize_boolean( $input['synced'] );
 		} elseif ( $existing ) {
 			$synced = (bool) $existing->synced;
 		} else {
@@ -4288,7 +4295,7 @@ class Pattern_Builder_Abilities {
 		if ( isset( $input['keywords'] ) ) {
 			$keywords = array_filter( array_map( 'sanitize_text_field', (array) $input['keywords'] ) );
 			if ( $keywords ) {
-				update_post_meta( $post_id, 'wp_pattern_keywords', implode( ', ', $keywords ) );
+				update_post_meta( $post_id, 'wp_pattern_keywords', wp_slash( implode( ', ', $keywords ) ) );
 			} else {
 				delete_post_meta( $post_id, 'wp_pattern_keywords' );
 			}
@@ -4316,7 +4323,7 @@ class Pattern_Builder_Abilities {
 			'description' => isset( $input['description'] ) ? (string) $input['description'] : $fallback( 'description', '' ),
 			'categories'  => isset( $input['categories'] ) ? array_map( 'sanitize_title', (array) $input['categories'] ) : $fallback( 'categories', array() ),
 			'keywords'    => isset( $input['keywords'] ) ? array_map( 'sanitize_text_field', (array) $input['keywords'] ) : $fallback( 'keywords', array() ),
-			'synced'      => isset( $input['synced'] ) ? (bool) $input['synced'] : $fallback( 'synced', false ),
+			'synced'      => isset( $input['synced'] ) ? rest_sanitize_boolean( $input['synced'] ) : $fallback( 'synced', false ),
 			'source'      => 'theme',
 		);
 
@@ -4332,7 +4339,7 @@ class Pattern_Builder_Abilities {
 		}
 
 		if ( isset( $input['inserter'] ) ) {
-			$args['inserter'] = (bool) $input['inserter'];
+			$args['inserter'] = rest_sanitize_boolean( $input['inserter'] );
 		} else {
 			$args['inserter'] = (bool) $fallback( 'inserter', true );
 		}

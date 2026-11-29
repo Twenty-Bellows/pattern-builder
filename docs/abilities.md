@@ -15,7 +15,7 @@ Registration is conditional on `function_exists( 'wp_register_ability' )`: the
 API postdates the plugin's 6.8 floor and nothing depends on it, so the REST
 controller remains the baseline.
 
-## Four behaviors of core's that are load-bearing
+## Six behaviors of core's that are load-bearing
 
 - `meta.show_in_rest` must be true, or the ability registers but is
   unreachable over REST.
@@ -27,16 +27,25 @@ controller remains the baseline.
 - Input arrives under an `input` key, not at the top level: `input[key]=value`
   query args on a GET or a DELETE, `{"input":{…}}` in the body on a POST. A
   call with no input at all is given the schema's top-level `default`, and is
-  refused as not an object where there is none, so every ability that can be
-  called bare declares an empty one.
-- From WordPress 7.2 core sanitizes the input against the schema once it has
-  validated, and the callback gets the result: `"false"` and `"2"` from a query
-  string arrive as a boolean and an integer, where before they arrived as the
-  strings they were. A string is left alone unless its schema names a `format`,
-  and none here does — a format on `content` would rewrite markup on its way
-  in. The REST route also answers `{}` for an empty array the output schema
-  types as an object; MCP does not, so a callback whose object can be empty
-  still casts it.
+  refused as not an object where there is none, so every ability declares an
+  empty one — the ones that take nothing included, or a client that sends an
+  empty input is refused for the ability having no schema to check it against.
+- What a callback receives depends on the WordPress it runs on. Input is
+  validated against the schema everywhere, and validation is lenient about a
+  query string: `"false"` passes for a boolean and `"2"` for an integer. On 6.9
+  and 7.0 the callback then gets those strings as they came. 7.1 casts them to
+  the schema's types, but only on the REST route; 7.2 casts for every caller,
+  MCP included, and refuses input that does not survive the cast. So a callback
+  reads a boolean with `rest_sanitize_boolean()` and casts an integer itself,
+  and no schema here names a string `format`, which is what would let that cast
+  rewrite markup on its way in.
+- Validation comes before any cast, so a type the schema does not name is
+  refused outright: a pattern's `id` is typed as a string or an integer,
+  because a user pattern's id is its post ID and every answer carries it as a
+  number, and `add-font` takes its weights as either.
+- From 7.2 the REST route answers `{}` for an empty array the output schema
+  types as an object. Earlier versions do not and MCP never does, so a callback
+  whose object can be empty still casts it.
 
 Agents authenticate with an Application Password, which core only offers over
 HTTPS or when `WP_ENVIRONMENT_TYPE` is `local` (which is why `.wp-env.json`
@@ -84,9 +93,10 @@ as before.
 
 `tests/php/test-abilities-rest.php` calls the abilities through core's run
 route, as a REST client does, which is where the method, the query-string
-types and core's handling of input and output are. `tests/php/test-mcp.php` talks to the server over its REST route, as a client
-does, so it runs where the adapter plugin is installed — wp-env installs a
-pinned release — and skips elsewhere. Every tool call it makes checks the
+types and core's handling of input and output are. `tests/php/test-mcp.php`
+talks to the server over its REST route, as a client does, so it runs where
+the adapter plugin is installed — wp-env installs a pinned release — and skips
+elsewhere. Every tool call it makes checks the
 answer against the `outputSchema` its tool declares, because a client may
 check `structuredContent` that way and an empty PHP array encodes as a list —
 which is how `add-design-tokens` came to answer an all-skipped call with a
@@ -164,10 +174,12 @@ name this site does not have comes back under `unknown`.
 | `add-asset`, `add-placeholder-image`, `add-font` | Put a file where a pattern can reach it. |
 | `create-template`, `update-template`, `delete-template` | Write, change and remove the active theme's templates and template parts. |
 
-A user pattern is a post, and WordPress writes a post from slashed data, so
-both writes slash what they store: block attributes are JSON, where `&`, `<` and
-`"` are written as backslash escapes, and an unslashed write stores them with
-the backslash gone.
+A user pattern is a post, and WordPress writes a post and its meta from slashed
+data, so everything that stores one slashes it first — these two writes, an
+install from the cloud, a conversion from a theme pattern, and the 1.x
+migration's rewrite of post content. Block attributes are JSON, where `&`, `<`
+and `"` are written as backslash escapes, and an unslashed write stores them
+with the backslash gone.
 
 Every asset answer carries a **`reference`** — the string to put in the markup —
 because the right string is not guessable: a theme pattern is a PHP file whose

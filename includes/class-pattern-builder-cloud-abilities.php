@@ -271,6 +271,7 @@ class Pattern_Builder_Cloud_Abilities {
 						),
 					),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',
@@ -420,6 +421,7 @@ class Pattern_Builder_Cloud_Abilities {
 					),
 					'required'             => array( 'owner', 'slug' ),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',
@@ -491,6 +493,7 @@ class Pattern_Builder_Cloud_Abilities {
 					),
 					'required'             => array( 'id' ),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',
@@ -549,7 +552,7 @@ class Pattern_Builder_Cloud_Abilities {
 					'type'                 => 'object',
 					'properties'           => array(
 						'id'         => array(
-							'type'        => 'string',
+							'type'        => array( 'string', 'integer' ),
 							'description' => 'A local pattern: a namespaced theme pattern name, or a user pattern’s post id.',
 						),
 						'title'      => array( 'type' => 'string' ),
@@ -563,6 +566,7 @@ class Pattern_Builder_Cloud_Abilities {
 						),
 					),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',
@@ -682,6 +686,7 @@ class Pattern_Builder_Cloud_Abilities {
 					),
 					'required'             => array( 'name', 'slug' ),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',
