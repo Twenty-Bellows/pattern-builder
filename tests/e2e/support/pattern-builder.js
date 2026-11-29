@@ -353,12 +353,19 @@ class PatternBuilder {
 	 * Saves the pattern in the editor and waits for the save to land.
 	 */
 	async save() {
-		const save = this.page
-			.getByRole( 'region', { name: 'Editor top bar' } )
-			.getByRole( 'button', { name: 'Save', exact: true } );
+		await this.pressSave();
+		await this.waitForSaved();
+	}
 
-		await save.click();
-		// A save that failed leaves the button as it was; one that worked says so.
+	/**
+	 * Waits for a save to land. A save that failed leaves the button as it
+	 * was; one that worked says so.
+	 *
+	 * Wait for this before reading the theme: a request made while the file is
+	 * being written finds half a file, and WordPress logs that it could not
+	 * register it.
+	 */
+	async waitForSaved() {
 		await this.page
 			.getByRole( 'button', { name: 'Dismiss this notice' } )
 			.filter( { hasText: /saved|updated/i } )

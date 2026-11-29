@@ -503,10 +503,15 @@ test.describe( 'A block in a theme pattern', () => {
 
 		// Renaming the block now would strand what the page holds, so Save asks.
 		await patternBuilder.edit( SYNCED );
-		// A save that asks nothing first, so that its notice is up when the next is cancelled.
-		const panel = await showSettings( patternBuilder, site );
-		await panel.getByLabel( 'Show in inserter' ).uncheck();
-		await patternBuilder.save();
+		// An earlier save's notice is still up, as it is in any session that has saved:
+		// it has the id of the notice a failed save raises, and is not that notice.
+		await page.evaluate( () =>
+			window.wp.data
+				.dispatch( 'core/notices' )
+				.createSuccessNotice( 'Pattern updated.', {
+					id: 'editor-save',
+				} )
+		);
 
 		await patternBuilder.selectBlock( 'Block: Heading' );
 		await settings.getByLabel( 'Name', { exact: true } ).fill( 'Headline' );
@@ -523,6 +528,14 @@ test.describe( 'A block in a theme pattern', () => {
 		// Cancel saves nothing, and is not reported as a failure.
 		await dialog.getByRole( 'button', { name: 'Cancel' } ).click();
 		await expect( dialog ).toBeHidden();
+		expect(
+			await page.evaluate( () =>
+				window.wp.data
+					.select( 'core/notices' )
+					.getNotices()
+					.map( ( notice ) => notice.status )
+			)
+		).not.toContain( 'error' );
 		await expect( page.getByText( /Updating failed/ ) ).toHaveCount( 0 );
 		expect( await site.themeFile( SYNCED_FILE ) ).toContain(
 			'"name":"Title"'
@@ -530,6 +543,14 @@ test.describe( 'A block in a theme pattern', () => {
 
 		await patternBuilder.pressSave();
 		await dialog.getByRole( 'button', { name: 'Save' } ).click();
+		await expect( dialog ).toBeHidden();
+		await expect
+			.poll( () =>
+				page.evaluate( () =>
+					window.wp.data.select( 'core/editor' ).isEditedPostDirty()
+				)
+			)
+			.toBe( false );
 		await expect
 			.poll( () => site.themeFile( SYNCED_FILE ) )
 			.toContain( '"name":"Headline"' );
@@ -751,9 +772,36 @@ test.describe( 'A save that would strand what a page holds', () => {
 				'Headline'
 			);
 
-			// Saved again, it asks again, and a yes is sent with the save.
+			// With nothing else left to save, saved again, it asks again, and a yes is
+			// sent with the save.
+			await page.evaluate( async () => {
+				const { dispatch, resolveSelect } = window.wp.data;
+				const saved = await resolveSelect( 'core' ).getEntityRecord(
+					'root',
+					'site'
+				);
+
+				dispatch( 'core' ).editEntityRecord(
+					'root',
+					'site',
+					undefined,
+					{
+						title: saved.title,
+					}
+				);
+			} );
 			await patternBuilder.pressSave();
 			await dialog.getByRole( 'button', { name: 'Save' } ).click();
+			await expect( dialog ).toBeHidden();
+			await expect
+				.poll( () =>
+					page.evaluate( () =>
+						window.wp.data
+							.select( 'core/editor' )
+							.isEditedPostDirty()
+					)
+				)
+				.toBe( false );
 			await expect
 				.poll( () => site.themeFile( SAMPLE_FILE ) )
 				.toContain( '"name":"Headline"' );
