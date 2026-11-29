@@ -2327,27 +2327,30 @@ test.describe( 'A pattern that holds a picture, edited in a template part', () =
 			'simple-theme//headed'
 		);
 		// The pattern's copy goes, and a picture is placed in the header group.
-		await page.evaluate( ( { id, url } ) => {
-			const { select, dispatch } = window.wp.data;
-			const blocks = select( 'core/block-editor' );
-			const [ headerGroup ] = blocks.getBlocks();
-			const inside = blocks.getBlocks( headerGroup.clientId );
+		await page.evaluate(
+			( { id, url } ) => {
+				const { select, dispatch } = window.wp.data;
+				const blocks = select( 'core/block-editor' );
+				const [ headerGroup ] = blocks.getBlocks();
+				const inside = blocks.getBlocks( headerGroup.clientId );
 
-			dispatch( 'core/block-editor' ).removeBlock(
-				inside[ inside.length - 1 ].clientId,
-				false
-			);
-			dispatch( 'core/block-editor' ).insertBlock(
-				window.wp.blocks.createBlock( 'core/image', {
-					id,
-					url,
-					alt: 'Logo',
-				} ),
-				blocks.getBlocks( headerGroup.clientId ).length,
-				headerGroup.clientId,
-				false
-			);
-		}, { id: media.id, url: media.source_url } );
+				dispatch( 'core/block-editor' ).removeBlock(
+					inside[ inside.length - 1 ].clientId,
+					false
+				);
+				dispatch( 'core/block-editor' ).insertBlock(
+					window.wp.blocks.createBlock( 'core/image', {
+						id,
+						url,
+						alt: 'Logo',
+					} ),
+					blocks.getBlocks( headerGroup.clientId ).length,
+					headerGroup.clientId,
+					false
+				);
+			},
+			{ id: media.id, url: media.source_url }
+		);
 		await saveInSiteEditor( page );
 		await expect(
 			snackbar( page, 'Saved to theme · parts/headed.html' )
@@ -2363,7 +2366,9 @@ test.describe( 'A pattern that holds a picture, edited in a template part', () =
 		const made = ( await site.themeFiles() ).filter( ( path ) =>
 			path.startsWith( 'patterns/template-media-' )
 		);
-		expect( made ).toEqual( [ 'patterns/template-media-headed-image.php' ] );
+		expect( made ).toEqual( [
+			'patterns/template-media-headed-image.php',
+		] );
 		expect(
 			await site.themeFile( 'patterns/template-media-headed-image.php' )
 		).not.toContain( 'Tagline' );

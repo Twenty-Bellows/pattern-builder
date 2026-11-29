@@ -1444,7 +1444,7 @@ class Pattern_Builder_Save_To_Theme {
 		$work['own']    = array();
 		$work['copied'] = array();
 		$lost           = array_values( array_diff( $unclaimed, $work['restored'] ) );
-		$blocks      = self::media_by_lost_pattern( self::media_by_copy( $blocks ), $lost, $work['baselines'] );
+		$blocks         = self::media_by_lost_pattern( self::media_by_copy( $blocks ), $lost, $work['baselines'] );
 
 		foreach ( array_unique( $unclaimed ) as $slug ) {
 			if ( in_array( $slug, $work['restored'], true ) ) {
