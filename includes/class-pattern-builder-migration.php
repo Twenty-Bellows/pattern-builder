@@ -16,6 +16,12 @@ class Pattern_Builder_Migration {
 	const REPORT_OPTION = 'pattern_builder_migration_report';
 
 	/**
+	 * The first version in which a collection's category is declared in the theme rather
+	 * than registered by this plugin.
+	 */
+	const CATEGORIES_IN_THEME = '2.4.0';
+
+	/**
 	 * Capabilities v1 granted (including the misspelled grants it checked).
 	 */
 	const V1_CAPABILITIES = array(
@@ -45,6 +51,15 @@ class Pattern_Builder_Migration {
 		if ( version_compare( $stored, '2.0.0', '>=' ) ) {
 			if ( version_compare( $stored, PATTERN_BUILDER_VERSION, '<' ) ) {
 				delete_option( 'pattern_builder_cloud_links' );
+
+				if ( version_compare( $stored, self::CATEGORIES_IN_THEME, '<' ) ) {
+					// It writes to the theme, so it waits for someone who may.
+					if ( ! current_user_can( 'edit_theme_options' ) ) {
+						return;
+					}
+					Pattern_Builder_Cloud::move_collection_categories_into_theme();
+				}
+
 				update_option( self::VERSION_OPTION, PATTERN_BUILDER_VERSION );
 			}
 			return;

@@ -938,12 +938,72 @@ class Pattern_Builder_Abilities {
 			return $answer;
 		}
 
-		$answer['unregisteredCategories'] = $unregistered;
-		$answer['note']                   = sprintf(
-			/* translators: %s: category slugs, comma separated. */
-			__( 'Stored, but no pattern category named %s is registered on this site, so the inserter files this pattern under Uncategorized. Use a category list-patterns reports, or have the theme register this one with register_block_pattern_category().', 'pattern-builder' ),
+		$is_theme = isset( $pattern['source'] ) && 'theme' === $pattern['source'];
+		$note     = sprintf(
+			$is_theme
+				/* translators: %s: category slugs, comma separated. */
+				? __( 'Stored, but no pattern category named %s is registered on this site, so the inserter files this pattern under Uncategorized. Use a category list-patterns reports, or add this one to the theme: send it again in newCategories, as a name and a label.', 'pattern-builder' )
+				/* translators: %s: category slugs, comma separated. */
+				: __( 'Stored, but no pattern category named %s is registered on this site, so the inserter files this pattern under Uncategorized. Use a category list-patterns reports.', 'pattern-builder' ),
 			implode( ', ', $unregistered )
 		);
+
+		$answer['unregisteredCategories'] = $unregistered;
+		$answer['note']                   = isset( $answer['note'] ) ? $answer['note'] . ' ' . $note : $note;
+
+		return $answer;
+	}
+
+	/**
+	 * Add the categories a write names as new to the active theme, and file the pattern
+	 * under them.
+	 *
+	 * @param array                 $input Ability input; its categories gain the new ones.
+	 * @param string                $source Where the pattern is stored: "theme" or "user".
+	 * @param Abstract_Pattern|null $existing The pattern being replaced, on an update.
+	 * @return array|\WP_Error What to add to the write's answer: addedCategories, and a note
+	 * when the theme's functions.php was left for a person to change.
+	 */
+	private function add_new_categories( &$input, $source, $existing = null ) {
+		if ( empty( $input['newCategories'] ) || ! is_array( $input['newCategories'] ) ) {
+			return array();
+		}
+
+		if ( 'theme' !== $source ) {
+			return new \WP_Error(
+				'pb_categories_are_terms',
+				__( 'newCategories adds pattern categories to the active theme, for theme patterns. A user pattern\'s categories are terms, created as they are named: name this one in categories and leave newCategories out.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$wanted = Pattern_Builder_Theme_Categories::clean( $input['newCategories'] );
+		$new    = array_intersect_key( $wanted, array_flip( Pattern_Builder_Theme_Categories::lacking( array_keys( $wanted ) ) ) );
+		$answer = array();
+
+		if ( $new ) {
+			$added = Pattern_Builder_Theme_Categories::add( $new );
+			if ( is_wp_error( $added ) ) {
+				return $added;
+			}
+
+			foreach ( $added['added'] as $name => $label ) {
+				$answer['addedCategories'][] = array(
+					'name'  => (string) $name,
+					'label' => $label,
+				);
+			}
+			if ( '' !== $added['notice'] ) {
+				$answer['note'] = $added['notice'];
+			}
+		}
+
+		if ( isset( $input['categories'] ) ) {
+			$filed = array_map( 'sanitize_title', (array) $input['categories'] );
+		} else {
+			$filed = $existing && is_array( $existing->categories ) ? $existing->categories : array();
+		}
+		$input['categories'] = array_values( array_unique( array_merge( $filed, array_map( 'strval', array_keys( $wanted ) ) ) ) );
 
 		return $answer;
 	}
@@ -2470,6 +2530,25 @@ class Pattern_Builder_Abilities {
 				'description' => 'Pattern category slugs.',
 				'items'       => array( 'type' => 'string' ),
 			),
+			'newCategories'      => array(
+				'type'        => 'array',
+				'description' => 'Pattern categories to add to the active theme before the pattern is stored, for when none that list-patterns reports fits. Each is a name (the slug) and a label (the words the inserter shows). They are declared in inc/pattern-categories.php in the theme, which its functions.php loads, so they stay registered with this plugin gone. The pattern is filed under them as well as under categories. Theme patterns only; a name already registered is left as it is.',
+				'items'       => array(
+					'type'                 => 'object',
+					'properties'           => array(
+						'name'  => array(
+							'type'      => 'string',
+							'minLength' => 1,
+						),
+						'label' => array(
+							'type'      => 'string',
+							'minLength' => 1,
+						),
+					),
+					'required'             => array( 'name', 'label' ),
+					'additionalProperties' => false,
+				),
+			),
 			'keywords'           => array(
 				'type'  => 'array',
 				'items' => array( 'type' => 'string' ),
@@ -2579,6 +2658,11 @@ class Pattern_Builder_Abilities {
 			return $checked;
 		}
 
+		$categorized = $this->add_new_categories( $input, $source );
+		if ( is_wp_error( $categorized ) ) {
+			return $categorized;
+		}
+
 		if ( 'user' === $source ) {
 			$post_id = wp_insert_post(
 				array(
@@ -2615,7 +2699,7 @@ class Pattern_Builder_Abilities {
 		$summary         = $this->summarize( $result );
 		$summary['hash'] = $this->pattern_hash( $result );
 
-		return $this->with_category_note( $this->with_warnings( array( 'pattern' => $summary ), array_merge( $this->description_warnings( $result->description ), Pattern_Builder_Composition_Checks::warnings( $result->content ) ) ), $summary );
+		return $this->with_category_note( $this->with_warnings( array( 'pattern' => $summary ) + $categorized, array_merge( $this->description_warnings( $result->description ), Pattern_Builder_Composition_Checks::warnings( $result->content ) ) ), $summary );
 	}
 
 	/**
@@ -2673,6 +2757,11 @@ class Pattern_Builder_Abilities {
 			return $reverted;
 		}
 
+		$categorized = $this->add_new_categories( $input, (string) $existing->source, $existing );
+		if ( is_wp_error( $categorized ) ) {
+			return $categorized;
+		}
+
 		if ( 'user' === $existing->source ) {
 			$post_id = wp_update_post(
 				array(
@@ -2704,7 +2793,7 @@ class Pattern_Builder_Abilities {
 			return $result;
 		}
 
-		return $this->updated( $result, $existing, $input, $before, $reverted );
+		return $this->updated( $result, $existing, $input, $before, $reverted, $categorized );
 	}
 
 	/**
@@ -2955,16 +3044,17 @@ class Pattern_Builder_Abilities {
 	 * @param array            $input Ability input.
 	 * @param string           $before The hash it had before the write.
 	 * @param array            $reverted Places that filled a slot dropSlots let go.
+	 * @param array            $categorized What add_new_categories() answered.
 	 * @return array
 	 */
-	private function updated( $stored, $existing, $input, $before, $reverted = array() ) {
+	private function updated( $stored, $existing, $input, $before, $reverted = array(), $categorized = array() ) {
 		$summary         = $this->summarize( $stored );
 		$summary['hash'] = $this->pattern_hash( $stored );
 
 		$answer = array(
 			'pattern' => $summary,
 			'changed' => $before !== $summary['hash'],
-		);
+		) + $categorized;
 		if ( $reverted ) {
 			$answer['reverted'] = $reverted;
 		}

@@ -356,6 +356,10 @@ class Pattern_File_Store {
 
 		// A copy can be several files, so whether they can be written is asked before the first.
 		$writable = Pattern_Builder_Security::guard_theme_write( get_stylesheet_directory() . '/patterns' );
+		$bring = $this->plugin_categories_to_bring( $pattern );
+		if ( $bring && ! is_wp_error( $writable ) ) {
+			$writable = Pattern_Builder_Theme_Categories::plan( $bring );
+		}
 		if ( is_wp_error( $writable ) ) {
 			return $writable;
 		}
@@ -466,6 +470,13 @@ class Pattern_File_Store {
 			$copy->name = $this->unused_theme_name( $copy->name );
 		}
 
+		$bring    = $this->plugin_categories_to_bring( $pattern );
+		$declared = $bring ? Pattern_Builder_Theme_Categories::add( $bring ) : true;
+
+		if ( is_wp_error( $declared ) ) {
+			return $declared;
+		}
+
 		$copy->id = $copy->name;
 		$saved    = $this->update_theme_pattern( $copy );
 
@@ -479,6 +490,36 @@ class Pattern_File_Store {
 			'pattern' => $saved,
 			'created' => true,
 		);
+	}
+
+	/**
+	 * The categories a copy of a plugin pattern has to bring into the theme: the ones some
+	 * plugin registered, which would go when that plugin does. WordPress's own stay
+	 * WordPress's, and one nothing registered has no label to bring.
+	 *
+	 * @param Abstract_Pattern $pattern The plugin pattern.
+	 * @return array Slug => label.
+	 */
+	private function plugin_categories_to_bring( Abstract_Pattern $pattern ) {
+		$registry = \WP_Block_Pattern_Categories_Registry::get_instance();
+		$declared = Pattern_Builder_Theme_Categories::declared();
+		$bring    = array();
+
+		foreach ( (array) $pattern->categories as $slug ) {
+			$slug = (string) $slug;
+
+			if ( in_array( $slug, Pattern_Builder_Theme_Categories::CORE, true ) || sanitize_title( $slug ) !== $slug || ! $registry->is_registered( $slug ) ) {
+				continue;
+			}
+			if ( ! is_wp_error( $declared ) && isset( $declared[ $slug ] ) ) {
+				continue;
+			}
+
+			$registered     = $registry->get_registered( $slug );
+			$bring[ $slug ] = isset( $registered['label'] ) ? (string) $registered['label'] : '';
+		}
+
+		return $bring;
 	}
 
 	/**
@@ -908,6 +949,27 @@ class Pattern_File_Store {
 		$writable = Pattern_Builder_References::guard_files( $places['files'] );
 		if ( is_wp_error( $writable ) ) {
 			return $writable;
+		}
+
+		// A user pattern's categories are terms, which a theme file cannot name: the ones
+		// nothing registers are declared in the theme, under the names the terms have.
+		$categories = array();
+		foreach ( Pattern_Builder_Theme_Categories::lacking( $pattern->categories ) as $slug ) {
+			$term                = get_term_by( 'slug', $slug, 'wp_pattern_category' );
+			$categories[ $slug ] = $term instanceof \WP_Term ? $term->name : '';
+		}
+
+		if ( $categories ) {
+			$declarable = Pattern_Builder_Theme_Categories::plan( $categories );
+			if ( ! is_wp_error( $declarable ) ) {
+				$declarable = Pattern_Builder_Security::guard_theme_write( $this->write_path( $pattern ) );
+			}
+			if ( ! is_wp_error( $declarable ) ) {
+				$declarable = Pattern_Builder_Theme_Categories::add( $categories );
+			}
+			if ( is_wp_error( $declarable ) ) {
+				return $declarable;
+			}
 		}
 
 		$saved = $this->update_theme_pattern( $pattern, $options );

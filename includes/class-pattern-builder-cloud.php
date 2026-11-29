@@ -12,7 +12,9 @@ class Pattern_Builder_Cloud {
 	const OPTION_URL = 'pattern_builder_cloud_url';
 
 	/**
-	 * The local pattern categories that stand for cloud collections: slug => title.
+	 * Collection categories remembered by 2.3 and earlier, which registered them itself:
+	 * slug => title. Nothing is added to it now. A theme's are declared in the theme, by
+	 * Pattern_Builder_Theme_Categories, and a user pattern's are terms.
 	 */
 	const OPTION_COLLECTION_CATEGORIES = 'pattern_builder_collection_categories';
 
@@ -25,7 +27,8 @@ class Pattern_Builder_Cloud {
 	public static function register() {
 		add_filter( 'http_request_host_is_external', array( __CLASS__, 'allow_service_host' ), 10, 3 );
 		add_filter( 'http_allowed_safe_ports', array( __CLASS__, 'allow_service_port' ), 10, 2 );
-		add_action( 'init', array( __CLASS__, 'register_collection_categories' ) );
+		// After the theme's own registrations, so this only fills in what nothing declares.
+		add_action( 'init', array( __CLASS__, 'register_collection_categories' ), 20 );
 	}
 
 	/**
@@ -41,26 +44,14 @@ class Pattern_Builder_Cloud {
 	}
 
 	/**
-	 * Remember a collection's title for its local category, so the inserter can show it.
+	 * The slugs this class registered itself in this request.
 	 *
-	 * @param array $collection { owner, slug, title }.
+	 * @var string[]
 	 */
-	public static function remember_collection_category( $collection ) {
-		if ( empty( $collection['slug'] ) || ! isset( $collection['owner'] ) ) {
-			return;
-		}
-		$categories = get_option( self::OPTION_COLLECTION_CATEGORIES );
-		$categories = is_array( $categories ) ? $categories : array();
-
-		$slug                = self::collection_category_slug( $collection['owner'], $collection['slug'] );
-		$categories[ $slug ] = sanitize_text_field( ! empty( $collection['title'] ) ? $collection['title'] : $collection['slug'] );
-
-		update_option( self::OPTION_COLLECTION_CATEGORIES, $categories, false );
-		self::register_collection_category( $slug, $categories[ $slug ] );
-	}
+	private static $registered_here = array();
 
 	/**
-	 * The remembered collection categories: slug => title.
+	 * The collection categories 2.3 and earlier remembered: slug => title.
 	 *
 	 * @return array
 	 */
@@ -70,27 +61,64 @@ class Pattern_Builder_Cloud {
 	}
 
 	/**
-	 * Register every remembered collection category with its title, on init, so the browse
-	 * grid and the block inserter show the collection's name over a pattern installed from
-	 * it rather than `pbwp-5-heroes`.
+	 * Register each remembered collection category that nothing else registered, so a site
+	 * upgraded from 2.3 keeps the collection's name over its patterns until the theme
+	 * declares the category itself.
 	 */
 	public static function register_collection_categories() {
+		$registry = \WP_Block_Pattern_Categories_Registry::get_instance();
+
 		foreach ( self::collection_categories() as $slug => $title ) {
-			self::register_collection_category( $slug, $title );
+			$slug = (string) $slug;
+			if ( ! $registry->is_registered( $slug ) ) {
+				register_block_pattern_category( $slug, array( 'label' => (string) $title ) );
+				self::$registered_here[] = $slug;
+			}
 		}
 	}
 
 	/**
-	 * Register one collection category, unless something already did.
+	 * Whether a registered category is only this plugin's doing, and so one the theme does
+	 * not have without it.
 	 *
 	 * @param string $slug Category slug.
-	 * @param string $title Category label.
+	 * @return bool
 	 */
-	private static function register_collection_category( $slug, $title ) {
-		$registry = \WP_Block_Pattern_Categories_Registry::get_instance();
-		if ( ! $registry->is_registered( $slug ) ) {
-			register_block_pattern_category( $slug, array( 'label' => $title ) );
+	public static function registered_for_a_collection( $slug ) {
+		return in_array( (string) $slug, self::$registered_here, true );
+	}
+
+	/**
+	 * Declare in the active theme the remembered collection categories its patterns use.
+	 * Run once on the upgrade from 2.3; a theme that cannot be written keeps the
+	 * registration above instead.
+	 *
+	 * @return array|WP_Error|null What Pattern_Builder_Theme_Categories::add() answered, or
+	 * null when there was nothing to declare.
+	 */
+	public static function move_collection_categories_into_theme() {
+		$remembered = self::collection_categories();
+		if ( ! $remembered ) {
+			return null;
 		}
+
+		$used = array();
+		foreach ( ( new Pattern_File_Store() )->get_theme_patterns() as $pattern ) {
+			foreach ( (array) $pattern->categories as $slug ) {
+				if ( isset( $remembered[ $slug ] ) ) {
+					$used[ $slug ] = $remembered[ $slug ];
+				}
+			}
+		}
+
+		$declared = Pattern_Builder_Theme_Categories::declared();
+		if ( is_wp_error( $declared ) ) {
+			return $declared;
+		}
+
+		$missing = array_diff_key( $used, $declared );
+
+		return $missing ? Pattern_Builder_Theme_Categories::add( $missing ) : null;
 	}
 
 	/**
