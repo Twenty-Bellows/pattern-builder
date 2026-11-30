@@ -751,17 +751,19 @@ test.describe( 'A template part with customizations that aren’t in the theme',
 			[ 'wp_template_part', 'simple-theme//footer', 'Footer, saved' ],
 			[ 'wp_template', 'simple-theme//page', 'Page, saved' ],
 		] );
+		// The header is sent while the Save is under way, and answered after the
+		// Save's own notice is up.
 		await addNoteToSaves(
 			page,
 			'/templates/simple-theme//page',
-			'A note of the page.'
+			'A note of the page.',
+			1500
 		);
-		// The header is answered after the Save's own notice is up.
 		await addNoteToSaves(
 			page,
 			`/template-parts/${ HEADER }`,
 			'A note of the header.',
-			3000
+			4000
 		);
 
 		await saveOnly( page, /Footer|Pages/ );

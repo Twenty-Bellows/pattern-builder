@@ -72,16 +72,18 @@ export async function saveToTheme( items, { onActionPerformed } = {} ) {
 			// An id of the plugin's, so it is not taken for WordPress's word of the failure.
 			{ type: 'snackbar', id: 'pattern-builder/save-to-theme-failed' }
 		);
-	} finally {
-		announceOwnSaveEnded( sent );
 	}
 
+	// Named by the editor's monitor, beside what other own saves of the same Save wrote.
+	const named = announceOwnSaveEnded( sent, paths );
 	const message = savedToThemeMessage( paths );
 	if ( message ) {
-		createSuccessNotice( message, {
-			type: 'snackbar',
-			id: 'pattern-builder/saved-to-theme',
-		} );
+		if ( ! named ) {
+			createSuccessNotice( message, {
+				type: 'snackbar',
+				id: 'pattern-builder/saved-to-theme',
+			} );
+		}
 		onActionPerformed?.( items );
 	}
 }

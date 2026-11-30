@@ -218,16 +218,22 @@ export function announceThemeStylesChanged() {
 export const OWN_SAVE_ENDED = 'pattern-builder-own-save-ended';
 
 /**
- * Says a save of templates to the theme made outside the Save panel is over and has said
- * what came of it, so nothing of it is said again: neither the files those templates
- * wrote nor why one was refused.
+ * Says a save of templates to the theme made outside the Save panel is over, so nothing
+ * of it is said again: neither the files those templates wrote nor why one was refused.
+ * The files it hands over are named where every own save's are, when the editor's
+ * monitor is there to name them.
  *
  * @param {{name: string, key: string}[]} records The templates it sent whose answer it
  *                                                said, by post type and id.
+ * @param {string[]}                      paths   The files they wrote.
+ * @return {boolean} Whether the files were named.
  */
-export function announceOwnSaveEnded( records ) {
-	window.dispatchEvent(
-		new window.CustomEvent( OWN_SAVE_ENDED, { detail: { records } } )
+export function announceOwnSaveEnded( records, paths ) {
+	return ! window.dispatchEvent(
+		new window.CustomEvent( OWN_SAVE_ENDED, {
+			detail: { records, paths },
+			cancelable: true,
+		} )
 	);
 }
 

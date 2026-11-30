@@ -80,6 +80,7 @@ import {
 const CORE_SAVE_NOTICES = [ SAVE_PANEL_NOTICE, 'editor-save' ];
 
 const SAVED_NOTICE = 'pattern-builder/saved-to-theme';
+const RESET_NOTICE = 'pattern-builder/template-reset';
 const NOTES_NOTICE = 'pattern-builder/saved-to-theme-notes';
 const REFUSED_NOTICE = 'pattern-builder/save-to-theme-refused';
 const CUSTOMIZED_NOTICE = 'pattern-builder/template-customized';
@@ -418,20 +419,76 @@ function dropPreloadedLists() {
 }
 
 /**
- * Shows the notes of the saves just announced, or clears the last ones.
+ * The notes of the saves named since the Save began, each once, in the order raised.
+ *
+ * @type {string[]}
+ */
+let notesOfSave = [];
+
+/**
+ * Adds the notes of the saves just named to those of the Save, and shows them all when
+ * that adds any.
  *
  * @param {{path: string, notes: string[]}[]} saves The saves a notice just named.
  */
 function showNotes( saves ) {
-	const notes = [ ...new Set( saves.flatMap( ( save ) => save.notes ) ) ];
-
-	if ( notes.length ) {
-		dispatch( noticesStore ).createWarningNotice( notes.join( ' ' ), {
-			id: NOTES_NOTICE,
-		} );
-	} else {
-		dispatch( noticesStore ).removeNotice( NOTES_NOTICE );
+	const fresh = [
+		...new Set( saves.flatMap( ( save ) => save.notes ) ),
+	].filter( ( note ) => ! notesOfSave.includes( note ) );
+	if ( fresh.length === 0 ) {
+		return;
 	}
+
+	notesOfSave = [ ...notesOfSave, ...fresh ];
+	dispatch( noticesStore ).createWarningNotice( notesOfSave.join( ' ' ), {
+		id: NOTES_NOTICE,
+	} );
+}
+
+/**
+ * How many Saves have begun in this page, which numbers each.
+ */
+let saveNumber = 0;
+
+/**
+ * What the plugin's own "Saved to theme" snackbar names: the Save it is of, by number, the
+ * files, and its words, to know it by while it is up.
+ *
+ * @type {?{save: number, paths: string[], message: string}}
+ */
+let ownSnackbar = null;
+
+/**
+ * Names files written to the theme in the plugin's own snackbar. One already up for the
+ * same Save takes them after its own, so two saves of one Save end in one message.
+ *
+ * @param {string[]} paths  The files.
+ * @param {number}   [save] The Save they were written in, by number.
+ */
+function nameOwnFiles( paths, save = saveNumber ) {
+	if ( paths.length === 0 ) {
+		return;
+	}
+
+	const earlier =
+		ownSnackbar?.save === save &&
+		select( noticesStore )
+			.getNotices()
+			.some(
+				( notice ) =>
+					notice.id === SAVED_NOTICE &&
+					notice.content === ownSnackbar.message
+			)
+			? ownSnackbar.paths
+			: [];
+	const all = [ ...earlier, ...paths ];
+	const message = savedToThemeMessage( all );
+	ownSnackbar = { save, paths: all, message };
+
+	dispatch( noticesStore ).createSuccessNotice( message, {
+		id: SAVED_NOTICE,
+		type: 'snackbar',
+	} );
 }
 
 /**
@@ -440,19 +497,17 @@ function showNotes( saves ) {
  * it included, is left for its own notice to name.
  *
  * @param {string[]} entities The entities, as `name/key`.
+ * @param {number}   [save]   The Save they saved in, by number.
  */
-function announceSaves( entities ) {
+function announceSaves( entities, save = saveNumber ) {
 	const saves = unannounced.filter( ( entry ) =>
 		entities.includes( entry.entity )
 	);
 	forgetSavesOf( entities );
 
-	const message = savedToThemeMessage( pathsOf( saves ) );
-	if ( message ) {
-		dispatch( noticesStore ).createSuccessNotice( message, {
-			id: SAVED_NOTICE,
-			type: 'snackbar',
-		} );
+	const paths = pathsOf( saves );
+	if ( paths.length ) {
+		nameOwnFiles( paths, save );
 		showNotes( saves );
 	}
 }
@@ -504,24 +559,41 @@ function endSaveIfOwn( entities ) {
 }
 
 /**
+ * How each own save under way was made, by the `name/key` of each entity it saves, so a
+ * refusal of it can make the same save again.
+ *
+ * @type {Map<string, {save: Function, nameFiles: boolean}>}
+ */
+const ownSaveCalls = new Map();
+
+/**
  * Runs a save the plugin makes outside the Save panel, which says what came of it: in a
  * snackbar that names the files its entities wrote, or in words of its own or none, which
  * leaves those files for no other save to name. It ends the Save when the Save is its own.
  *
  * @param {string[]} entities            What it saves, as `name/key`.
  * @param {Function} save                Starts the save, and returns its promise.
- * @param {Object}   [options]
+ * @param {Object}   [options]           How what came of it is said.
  * @param {boolean}  [options.nameFiles] Whether the files are named here.
+ * @param {number}   [options.inSave]    The Save it goes on with, by number, when not the
+ *                                       last to begin.
  * @return {Promise<*>} What the save settles with.
  */
-async function ownSave( entities, save, { nameFiles = false } = {} ) {
+async function ownSave( entities, save, { nameFiles = false, inSave } = {} ) {
+	const call = { save, nameFiles };
 	ownSaves.add( entities );
+	entities.forEach( ( entity ) => ownSaveCalls.set( entity, call ) );
 	try {
 		return await save();
 	} finally {
 		ownSaves.delete( entities );
+		entities.forEach( ( entity ) => {
+			if ( ownSaveCalls.get( entity ) === call ) {
+				ownSaveCalls.delete( entity );
+			}
+		} );
 		if ( nameFiles ) {
-			announceSaves( entities );
+			announceSaves( entities, inSave );
 		} else {
 			forgetSavesOf( entities );
 		}
@@ -531,14 +603,17 @@ async function ownSave( entities, save, { nameFiles = false } = {} ) {
 
 /**
  * Ends a save of templates to the theme made outside the Save panel, by another of the
- * plugin's scripts, once it has said what came of it: neither the files of the templates
- * it sent nor the refusal of one is said again. An event without that detail is ignored.
+ * plugin's scripts: neither the files of the templates it sent nor the refusal of one is
+ * said again. The files it hands over are named here, as every own save's are, and the
+ * event is marked as handled so that script does not name them too. An event without
+ * that detail is ignored.
  *
  * @param {CustomEvent} event The event that says so, whose detail holds the templates it
- *                            sent whose answer it said, as `records`.
+ *                            sent whose answer it said, as `records`, and the files they
+ *                            wrote, as `paths`.
  */
 function endOwnSave( event ) {
-	const records = event?.detail?.records;
+	const { records, paths } = event?.detail ?? {};
 	if (
 		! Array.isArray( records ) ||
 		! records.every(
@@ -553,6 +628,13 @@ function endOwnSave( event ) {
 	const entities = records.map( ( { name, key } ) => `${ name }/${ key }` );
 	forgetSavesOf( entities );
 	entities.forEach( forgetRefusal );
+	if (
+		Array.isArray( paths ) &&
+		paths.every( ( path ) => typeof path === 'string' )
+	) {
+		nameOwnFiles( paths );
+		event.preventDefault();
+	}
 	endSaveIfOwn( entities );
 }
 
@@ -801,6 +883,14 @@ function sayRefusal( { kind, name, key }, error, message ) {
 	if ( fileChanged ) {
 		refusal.notice = `${ REFUSED_NOTICE }/${ entity }`;
 		refusals.set( entity, refusal );
+		// Made again as it was made: an own save may have no edits to save, which a save
+		// of the edits would send nothing for.
+		const again = ownSaveCalls.get( entity ) ?? {
+			save: () =>
+				dispatch( coreStore ).saveEditedEntityRecord( kind, name, key ),
+			nameFiles: true,
+		};
+		const inSave = saveNumber;
 		dispatch( noticesStore ).createErrorNotice( message, {
 			id: refusal.notice,
 			// The files named changed under the editor. What is on screen is the
@@ -811,17 +901,12 @@ function sayRefusal( { kind, name, key }, error, message ) {
 					label: __( 'Save anyway', 'pattern-builder' ),
 					onClick: () => {
 						overwriteNext.set( entity, error.data?.marks ?? {} );
-						// WordPress raises no notice for it: what it wrote is named here.
-						ownSave(
-							[ entity ],
-							() =>
-								goOnWithSave( () =>
-									dispatch(
-										coreStore
-									).saveEditedEntityRecord( kind, name, key )
-								),
-							{ nameFiles: true }
-						);
+						// WordPress raises no notice for it: what it wrote is named here,
+						// and a refusal of it is said as any other is.
+						ownSave( [ entity ], () => goOnWithSave( again.save ), {
+							nameFiles: again.nameFiles,
+							inSave,
+						} ).catch( () => {} );
 					},
 				},
 			],
@@ -1833,9 +1918,11 @@ function beginSave() {
 		return;
 	}
 	saveEnded = false;
+	saveNumber++;
 	personSave = false;
 	saving.clear();
 	unannounced = [];
+	notesOfSave = [];
 	refusedWords.clear();
 	stylesWentToTheme = false;
 
@@ -2005,7 +2092,7 @@ async function resetFromFile( record ) {
 				__( '“%s” reset.', 'pattern-builder' ),
 				record.title?.raw || record.slug
 			),
-			{ type: 'snackbar', id: SAVED_NOTICE }
+			{ type: 'snackbar', id: RESET_NOTICE }
 		);
 	} catch ( error ) {
 		createErrorNotice(
@@ -2034,22 +2121,27 @@ export async function saveStylesToTheme( id ) {
 		id
 	);
 
-	savingEverything = true;
 	try {
 		// WordPress raises no notice for it.
 		await ownSave(
 			[ `${ STYLES_ENTITY }/${ id }` ],
-			() =>
-				dispatch( coreStore ).saveEntityRecord(
-					'root',
-					STYLES_ENTITY,
-					{
-						id,
-						settings: record?.settings ?? {},
-						styles: record?.styles ?? {},
-					},
-					{ throwOnError: true }
-				),
+			async () => {
+				savingEverything = true;
+				try {
+					return await dispatch( coreStore ).saveEntityRecord(
+						'root',
+						STYLES_ENTITY,
+						{
+							id,
+							settings: record?.settings ?? {},
+							styles: record?.styles ?? {},
+						},
+						{ throwOnError: true }
+					);
+				} finally {
+					savingEverything = false;
+				}
+			},
 			{ nameFiles: true }
 		);
 
@@ -2067,8 +2159,6 @@ export async function saveStylesToTheme( id ) {
 		}
 
 		return false;
-	} finally {
-		savingEverything = false;
 	}
 }
 

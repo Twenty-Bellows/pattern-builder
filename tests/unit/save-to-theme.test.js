@@ -1081,11 +1081,27 @@ describe( 'Save to theme on a row', () => {
 
 			expect( ended ).toHaveBeenCalledWith( {
 				records: [ { name: 'wp_template', key: 'acme//page' } ],
+				paths: [ 'templates/page.html' ],
 			} );
 			expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
 				'Saved to theme · templates/page.html',
 				expect.objectContaining( { type: 'snackbar' } )
 			);
+		} );
+
+		it( 'leaves its files to the editor’s monitor when that names them', async () => {
+			const name = ( event ) => event.preventDefault();
+			window.addEventListener( OWN_SAVE_ENDED, name );
+			const onActionPerformed = jest.fn();
+			saveEntityRecord.mockResolvedValue( {
+				pattern_builder_theme_save: { path: 'templates/page.html' },
+			} );
+
+			await saveToTheme( [ customized ], { onActionPerformed } );
+			window.removeEventListener( OWN_SAVE_ENDED, name );
+
+			expect( notices.createSuccessNotice ).not.toHaveBeenCalled();
+			expect( onActionPerformed ).toHaveBeenCalledWith( [ customized ] );
 		} );
 
 		it( 'says a refusal decoded, under an id of its own, and says it is done', async () => {
@@ -1107,6 +1123,7 @@ describe( 'Save to theme on a row', () => {
 			);
 			expect( ended ).toHaveBeenCalledWith( {
 				records: [ { name: 'wp_template', key: 'acme//page' } ],
+				paths: [],
 			} );
 		} );
 
@@ -1136,6 +1153,7 @@ describe( 'Save to theme on a row', () => {
 					{ name: 'wp_template', key: 'acme//page' },
 					{ name: 'wp_template_part', key: 'acme//footer' },
 				],
+				paths: [ 'templates/page.html' ],
 			} );
 			expect( notices.createErrorNotice ).toHaveBeenCalledWith(
 				'Nothing was saved, because of the footer.',
