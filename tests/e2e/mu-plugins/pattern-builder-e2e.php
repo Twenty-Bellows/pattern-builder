@@ -283,6 +283,26 @@ function make_read_only( string $dir ): void {
 }
 
 /**
+ * Whether the site's PHP runs as root, which writes a file however read-only it is.
+ * Without the posix extension it is asked of a read-only file of its own.
+ *
+ * @return bool
+ */
+function runs_as_root(): bool {
+	if ( function_exists( 'posix_geteuid' ) ) {
+		return 0 === posix_geteuid();
+	}
+
+	$probe = tempnam( get_temp_dir(), 'pattern-builder-e2e-root' );
+	chmod( $probe, 0444 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
+	clearstatcache();
+	$root = is_writable( $probe ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable
+	wp_delete_file( $probe );
+
+	return $root;
+}
+
+/**
  * The option that, while set, has the site allow no file changes, as `DISALLOW_FILE_MODS`
  * does. A reset deletes it with the plugin's own options.
  */
@@ -417,16 +437,19 @@ add_action(
 				'permission_callback' => $admin_only,
 				'args'                => array(
 					'blocked' => array(
-						'type' => 'string',
-						'enum' => array( 'file-mods', 'read-only' ),
+						'type'     => 'string',
+						'enum'     => array( 'file-mods', 'read-only' ),
+						'required' => true,
 					),
 				),
 				'callback'            => static function ( \WP_REST_Request $request ) {
 					if ( 'file-mods' === $request['blocked'] ) {
 						update_option( FILE_MODS_OPTION, 1 );
-					} else {
+					} elseif ( 'read-only' === $request['blocked'] ) {
 						make_read_only( site_theme_dir() );
 						clearstatcache();
+					} else {
+						return new \WP_Error( 'rest_invalid_param', 'blocked is file-mods or read-only.', array( 'status' => 400 ) );
 					}
 					return array( 'blocked' => $request['blocked'] );
 				},
@@ -457,7 +480,7 @@ add_action(
 					return array(
 						'wp_version' => get_bloginfo( 'version' ),
 						'theme'      => get_stylesheet(),
-						'root'       => function_exists( 'posix_geteuid' ) && 0 === posix_geteuid(),
+						'root'       => runs_as_root(),
 					);
 				},
 			)
