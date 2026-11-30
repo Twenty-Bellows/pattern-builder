@@ -466,20 +466,45 @@ component reads it. So the status carries over with the pattern as it always
 did, and references are repointed whatever it is.
 
 **The editor has to catch up too.** `GET /pattern-builder/v1/conversion` answers
-what a conversion would touch, and `PatternSourcePanel` asks it first: a pattern
-nothing uses converts straight away, and anything else gets
-`PatternConversionDialog`, which lists the places or the blockers. Afterwards
-`syncEditorAfterConversion()` brings the editor's own copies into line with the
-`repointed` list in the response. A post open in the same editor with unsaved
-edits holds its blocks as an edit, which would save the old reference back, so
-`repointBlocks()` makes the same move on those blocks. The pattern lists are
-re-read. The slug joins or leaves the list of synced slugs the runtime was
-loaded with, because the runtime flattens a `core/pattern` whose slug isn't on
-it. And the pattern as it was comes off the editor's history, so Back goes to
-wherever it was opened from.
+what a conversion would touch, but it can only find what's stored. A pattern
+placed in a page and not yet saved is on none of its lists, and saved after the
+conversion it would name a post that's gone. So `PatternSourcePanel` asks the
+editor as well: `findUnsavedReferences()` looks at every record with unsaved
+changes and works out what each would save, and `withUnsavedPlaces()` adds what
+it finds to the server's answer. A pattern nothing uses, saved or not, converts
+straight away. Anything else gets `PatternConversionDialog`, which lists the
+places or the blockers. An unsaved theme pattern that places a theme pattern on
+its way to the database is a blocker like a saved one, since saving it
+afterwards would write a database ID into a theme file.
+
+Afterwards `syncEditorAfterConversion()` brings the editor's own copies into
+line. The slug joins or leaves the list of synced slugs the runtime was loaded
+with first, because the runtime flattens a `core/pattern` whose slug isn't on
+it. The pattern lists are re-read. Every record with unsaved changes that names
+the old address is repointed where it holds them, because unsaved edits win over
+whatever is fetched: `repointBlocks()` on its blocks, or `repointMarkup()` on
+the markup the code editor keeps instead. The rows the server rewrote are
+re-read. `discardUnsavedEdits()` drops the edits to the pattern as it was, which
+weren't converted (the last saved version is) and would otherwise sit in the
+save panel, where saving them fails. And the pattern comes off the editor's
+history, so Back goes to wherever it was opened from.
+
+**Other tabs hear about it.** Each tab holds its own copies, so a conversion in
+one leaves the others with references to an address that's gone.
+`announceConversion()` posts the conversion on a `BroadcastChannel` named after
+the site (sites in a subdirectory multisite share an origin), and
+`ConversionListener`, in every block editor, hands it to
+`applyConversionFromElsewhere()`, which runs the same
+`syncEditorAfterConversion()`. A tab editing the converted pattern itself keeps
+its edits and gets a warning that they can't be saved, with a way to open the
+converted pattern. A tab can't block anything after the fact, so an unsaved
+theme pattern there is repointed like any other record: a database ID in a theme
+file still renders on this site, and the theme checks warn about it, where a
+slug nobody registers renders nothing anywhere.
 
 What isn't followed: revisions and autosaves, which are history; block widgets
-and markup kept in options or post meta; and themes that aren't active.
+and markup kept in options or post meta; themes that aren't active; and editors
+open in another browser or for another user, which the channel doesn't reach.
 
 ## Names
 
@@ -833,7 +858,8 @@ Three webpack bundles:
 Supporting modules: `src/admin/` (App, PatternBrowser, editor-boot),
 `src/cloud/` (see [`cloud.md`](cloud.md)), `src/components/`, `src/objects/`,
 `src/utils/` (`tileKey`, `patternTree`, `blockValidity`, `patternExport`,
-`telemetry`, `bindings`, `patternConversion`, `repointBlocks`), and
+`telemetry`, `bindings`, `patternConversion`, `repointBlocks`,
+`conversionBroadcast`), and
 `src/runtime/` (vendored; keep identical to the companion's `src/`).
 
 State comes from the core data stores (`core`, `core/editor`,

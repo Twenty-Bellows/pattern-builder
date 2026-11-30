@@ -17,9 +17,12 @@ import { useState } from '@wordpress/element';
 import { navigateToPattern } from '../utils/patternNavigation';
 import { PLUGIN_ORIGIN_SCHEME } from '../utils/origin';
 import {
-	addressOf,
+	discardUnsavedEdits,
+	findUnsavedReferences,
 	syncEditorAfterConversion,
+	withUnsavedPlaces,
 } from '../utils/patternConversion';
+import { announceConversion } from '../utils/conversionBroadcast';
 import { PatternConversionDialog } from './PatternConversionDialog';
 import {
 	usePatternCloudState,
@@ -93,6 +96,11 @@ export const PatternSourcePanel = ( { patternPost, postType } ) => {
 		typeof patternPost.content === 'string'
 			? patternPost.content
 			: patternPost.content?.raw || '';
+	const thisPattern = {
+		id: patternPost.id,
+		name: patternPost.name ?? patternPost.id,
+		source: patternType,
+	};
 
 	const reportFailure = ( error ) => {
 		createErrorNotice(
@@ -123,20 +131,35 @@ export const PatternSourcePanel = ( { patternPost, postType } ) => {
 				} );
 			}
 
-			const posts = converted.repointed?.posts ?? [];
-			const moved =
-				posts.length + ( converted.repointed?.files?.length ?? 0 );
+			const conversion = {
+				previous: thisPattern,
+				pattern: {
+					id: converted.id,
+					name: converted.name,
+					source: converted.source,
+					synced: !! converted.synced,
+				},
+				posts: ( converted.repointed?.posts ?? [] ).map( ( post ) => ( {
+					id: post.id,
+					postType: post.postType,
+				} ) ),
+			};
 
-			syncEditorAfterConversion(
-				addressOf( {
-					id: patternPost.id,
-					name: patternPost.name ?? patternPost.id,
-					source: patternType,
-				} ),
-				addressOf( converted ),
-				posts,
-				!! converted.synced
+			const unsaved = syncEditorAfterConversion( conversion );
+			discardUnsavedEdits( thisPattern );
+			announceConversion( conversion );
+
+			// A row the server rewrote can also have unsaved edits here; it is one place.
+			const places = new Set(
+				conversion.posts.map(
+					( post ) => `${ post.postType }:${ post.id }`
+				)
 			);
+			unsaved.forEach( ( { name, key } ) =>
+				places.add( `${ name }:${ key }` )
+			);
+			const moved =
+				places.size + ( converted.repointed?.files?.length ?? 0 );
 
 			if ( moved > 0 ) {
 				createSuccessNotice(
@@ -172,23 +195,29 @@ export const PatternSourcePanel = ( { patternPost, postType } ) => {
 		}
 	};
 
-	// Asks the server what the conversion reaches. A pattern nothing uses converts straight
-	// away, as it always has; anything else is shown first.
+	// Asks the server what the conversion reaches, and this editor what it holds unsaved. A
+	// pattern nothing uses converts straight away, as it always has; anything else is shown
+	// first.
 	const startConverting = async () => {
 		setIsConverting( true );
 
 		try {
-			const found = await apiFetch( {
-				path: addQueryArgs( '/pattern-builder/v1/conversion', {
-					type: patternType,
-					id: String( patternPost.id ),
+			const found = withUnsavedPlaces(
+				await apiFetch( {
+					path: addQueryArgs( '/pattern-builder/v1/conversion', {
+						type: patternType,
+						id: String( patternPost.id ),
+					} ),
 				} ),
-			} );
+				findUnsavedReferences( thisPattern ),
+				! isThemePattern
+			);
 
 			if (
 				found.blockers.length ||
 				found.files.length ||
-				found.postTotal
+				found.postTotal ||
+				found.unsaved.length
 			) {
 				setPreview( found );
 				setIsConverting( false );

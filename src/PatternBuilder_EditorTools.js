@@ -9,6 +9,7 @@ import { registerPlugin } from '@wordpress/plugins';
 import { EditorSidePanel } from './components/EditorSidePanel';
 import { PatternPanelAdditionsPlugin } from './components/PatternPanelAdditions';
 import { PatternSaveMonitor } from './utils/patternSaveMonitor';
+import { ConversionListener } from './utils/conversionBroadcast';
 import { registerEditPatternToolbarButton } from './components/EditPatternToolbarButton';
 import { registerPatternPostContent } from './components/PatternPostContent';
 
@@ -25,4 +26,8 @@ registerPlugin( 'pattern-builder-pattern-panel-additions', {
 
 registerPlugin( 'pattern-builder-save-monitor', {
 	render: PatternSaveMonitor,
+} );
+
+registerPlugin( 'pattern-builder-conversion-listener', {
+	render: ConversionListener,
 } );
