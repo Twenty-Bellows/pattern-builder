@@ -520,20 +520,30 @@ export function refusalMessage( error ) {
 }
 
 /**
- * Whether a notice is WordPress's own word that a save failed, when a refusal shown for
- * the same Save already says why.
+ * The id WordPress gives the Site Editor's Save panel's notice, of a Save that went
+ * through or of one that failed.
+ */
+export const SAVE_PANEL_NOTICE = 'site-editor-save-success';
+
+/**
+ * Whether a notice is WordPress's own word that a save failed, when the refusals shown
+ * for the same Save already say why.
  *
- * @param {Object}                         notice       A notice in the store.
- * @param {Map<string, {message: string}>} refusals     The refusals shown for the Save, by the `name/key` of what was refused.
- * @param {string}                         currentPost  The editor's own entity, as `name/key`.
- * @param {string}                         savingFailed WordPress's "Saving failed.", in its own text domain.
- * @return {boolean} Whether the notice says no more than a refusal does.
+ * The editor's notice of its own entity says that entity failed, so it goes when that
+ * entity was refused. The Save panel's stands for the whole Save, whatever words it
+ * carries, so it goes only when every failure of the Save was a refusal shown.
+ *
+ * @param {Object}                         notice                   A notice in the store.
+ * @param {Object}                         save                     The Save.
+ * @param {Map<string, {message: string}>} save.refusals            The refusals shown for it, by the `name/key` of what was refused.
+ * @param {string}                         save.currentPost         The editor's own entity, as `name/key`.
+ * @param {string}                         save.savingFailed        WordPress's "Saving failed.", in its own text domain.
+ * @param {boolean}                        save.everyFailureRefused Whether every entity of it that failed was refused.
+ * @return {boolean} Whether the notice says no more than the refusals do.
  */
 export function isRefusedFailure(
 	notice,
-	refusals,
-	currentPost,
-	savingFailed
+	{ refusals, currentPost, savingFailed, everyFailureRefused }
 ) {
 	if (
 		refusals.size === 0 ||
@@ -543,15 +553,35 @@ export function isRefusedFailure(
 		return false;
 	}
 
+	if ( notice.id === 'editor-save' ) {
+		return refusals.has( currentPost );
+	}
+
 	const content = String( notice.content ?? '' );
 
 	return (
-		( notice.id === 'editor-save' && refusals.has( currentPost ) ) ||
-		content === savingFailed ||
-		[ ...refusals.values() ].some(
-			( { message } ) => message !== '' && content.includes( message )
-		)
+		everyFailureRefused &&
+		( notice.id === SAVE_PANEL_NOTICE ||
+			content === savingFailed ||
+			[ ...refusals.values() ].some(
+				( { message } ) => message !== '' && content.includes( message )
+			) )
 	);
+}
+
+/**
+ * A short name for some words, the same each time for the same words.
+ *
+ * @param {string} text The words.
+ * @return {string} Letters and digits.
+ */
+export function shortHash( text ) {
+	let hash = 7;
+	for ( const char of String( text ) ) {
+		hash = ( hash * 31 + char.codePointAt( 0 ) ) % 2147483647;
+	}
+
+	return hash.toString( 36 );
 }
 
 /**

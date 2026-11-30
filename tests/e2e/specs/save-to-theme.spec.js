@@ -2017,20 +2017,15 @@ test.describe( 'One Save that ends in several failures', () => {
 		await paragraph.fill( 'Mine twice' );
 		await saveInSiteEditor( page );
 
-		await expect(
-			page.getByText( /The server could not save this/ ).first()
-		).toBeVisible();
+		// WordPress says it, in its own notice of the editor's save.
+		await expect( notice( page, /Updating failed/ ) ).toBeVisible();
 		await settled( page );
 		await expect(
 			notice( page, /changed after this editor read it/ )
 		).toHaveCount( 0 );
-		expect(
-			( await failures( page ) ).some(
-				( { content } ) =>
-					content.includes( 'The server could not save this.' ) &&
-					content.includes( 'Updating failed' )
-			)
-		).toBe( true );
+		expect( ( await failures( page ) ).map( ( { id } ) => id ) ).toEqual( [
+			'editor-save',
+		] );
 	} );
 
 	/**
