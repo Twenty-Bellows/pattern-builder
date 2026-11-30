@@ -450,7 +450,8 @@ add_action(
 					$file = site_theme_dir() . '/' . $path;
 					wp_mkdir_p( dirname( $file ) );
 					file_put_contents( $file, (string) $request['content'] );
-					// As git would leave it: an opcode cache would go on serving the file replaced.
+					// Git only writes the file. Its cached opcodes are dropped too, so the next request
+					// runs the new file, as a server that checks its files' times would once it looks.
 					if ( function_exists( 'opcache_invalidate' ) ) {
 						@opcache_invalidate( $file, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 					}

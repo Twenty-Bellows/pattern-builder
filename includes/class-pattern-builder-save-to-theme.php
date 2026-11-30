@@ -216,11 +216,12 @@ class Pattern_Builder_Save_To_Theme {
 	private static $patterns_read = null;
 
 	/**
-	 * Whether the person chose to write over a file that changed under the editor.
+	 * The files the person chose to write over, though they changed under the editor: the
+	 * mark of each as the refusal named it, by its path inside the theme.
 	 *
-	 * @var bool
+	 * @var string[]
 	 */
-	private static $overwrite = false;
+	private static $overwrite = array();
 
 	/**
 	 * Whether the save being answered is one the editor's script sent after a menu.
@@ -336,7 +337,7 @@ class Pattern_Builder_Save_To_Theme {
 		self::$fallback_menus = array_slice( array_map( 'intval', array_filter( is_array( $made ) ? $made : array( $made ), 'is_numeric' ) ), 0, self::MOST_WITNESSES );
 		self::$file_read      = is_string( $request[ self::FILE_READ ] ) ? $request[ self::FILE_READ ] : null;
 		self::$patterns_read  = is_array( $request[ self::PATTERNS_READ ] ) ? array_slice( array_filter( $request[ self::PATTERNS_READ ], 'is_string' ), 0, self::MOST_WITNESSES, true ) : null;
-		self::$overwrite      = true === rest_sanitize_boolean( $request[ self::OVERWRITE ] );
+		self::$overwrite      = is_array( $request[ self::OVERWRITE ] ) ? array_slice( array_filter( $request[ self::OVERWRITE ], 'is_string' ), 0, self::MOST_WITNESSES, true ) : array();
 		self::$follows_menu   = true === rest_sanitize_boolean( $request[ self::FOLLOWS_MENU ] );
 		self::$document       = is_string( $request[ self::DOCUMENT ] ) && strlen( $request[ self::DOCUMENT ] ) <= self::MOST_WITNESS_BYTES ? $request[ self::DOCUMENT ] : null;
 
@@ -443,9 +444,9 @@ class Pattern_Builder_Save_To_Theme {
 
 	/**
 	 * Whether a save may write over one of the template's own media patterns, as far as the
-	 * editor that sent it can tell: the pattern is the file that editor read, or, where it
-	 * read none, is no newer than its reading. A save that says nothing of what it read,
-	 * which is every client but the editor, and one the person chose to send anyway, may.
+	 * editor that sent it can tell: the pattern is the file that editor read, or the one the
+	 * person chose to write over; or, where it read none, is no newer than its reading. A
+	 * save that says nothing of what it read, which is every client but the editor, may.
 	 *
 	 * @param Pattern_File_Store $store       The pattern store.
 	 * @param string             $slug        The pattern's name.
@@ -458,7 +459,7 @@ class Pattern_Builder_Save_To_Theme {
 	 *                             changed since.
 	 */
 	private static function may_write_over( $store, $slug, $left_behind = false ) {
-		if ( self::$overwrite || ( null === self::$patterns_read && ! $left_behind ) ) {
+		if ( null === self::$patterns_read && ! $left_behind ) {
 			return true;
 		}
 
@@ -467,28 +468,85 @@ class Pattern_Builder_Save_To_Theme {
 			return true;
 		}
 		if ( null !== self::$patterns_read && isset( self::$patterns_read[ $slug ] ) ) {
-			return self::file_mark( $file['content'] ) === self::$patterns_read[ $slug ] ? true : self::file_changed( $file['path'] );
+			$now = self::file_mark( $file['content'] );
+
+			return $now === self::$patterns_read[ $slug ] || self::is_overwritten( $file['path'], $now ) ? true : self::file_changed( array( $file['path'] => $now ) );
 		}
 
 		return self::$read_at <= 0 || $file['modified'] <= self::$read_at;
 	}
 
 	/**
-	 * The refusal of a save over a file that changed after its editor read it.
+	 * Whether the person chose to write over a file as it is now.
 	 *
 	 * @param string $path The file's path inside the theme.
+	 * @param string $mark The file's mark now.
+	 * @return bool
+	 */
+	private static function is_overwritten( $path, $mark ) {
+		return isset( self::$overwrite[ $path ] ) && self::$overwrite[ $path ] === $mark;
+	}
+
+	/**
+	 * The refusal of a save over files that changed after its editor read them, naming each
+	 * of them, and carrying the mark of each as it is now: what Save anyway sends back to
+	 * write over these files as they are, and no others.
+	 *
+	 * @param string[] $changed The mark of each file now, by its path inside the theme.
 	 * @return WP_Error
 	 */
-	private static function file_changed( $path ) {
+	private static function file_changed( $changed ) {
+		$paths = array_keys( $changed );
+
 		return new WP_Error(
 			self::FILE_CHANGED,
-			sprintf(
-				/* translators: %s: the theme file's path. */
-				__( 'Nothing was saved, because %s changed after this editor read it: someone else saved it, or the file was edited. Saving now would write over that change. Reload the editor to see the file as it is, or choose Save anyway to keep what is here instead.', 'pattern-builder' ),
-				$path
-			),
-			array( 'status' => 409 )
+			1 === count( $paths )
+				? sprintf(
+					/* translators: %s: the theme file's path. */
+					__( 'Nothing was saved, because %s changed after this editor read it: someone else saved it, or the file was edited. Saving now would write over that change. Reload the editor to see the file as it is, or choose Save anyway to keep what is here instead.', 'pattern-builder' ),
+					$paths[0]
+				)
+				: sprintf(
+					/* translators: %s: the theme files' paths, as a list. */
+					__( 'Nothing was saved, because %s changed after this editor read them: someone else saved them, or the files were edited. Saving now would write over those changes. Reload the editor to see the files as they are, or choose Save anyway to keep what is here instead.', 'pattern-builder' ),
+					wp_sprintf( '%l', $paths )
+				),
+			array(
+				'status' => 409,
+				'files'  => $paths,
+				'marks'  => $changed,
+			)
 		);
+	}
+
+	/**
+	 * The template's media patterns the editor read that changed since, and that the save
+	 * would do anything with but keep its reference to: write over, make a new pattern of
+	 * its copy, or drop or replace its reference. That is each one the file lost, and each
+	 * one a pattern the file lost places.
+	 *
+	 * @param string[] $lost The file's references nothing was found for.
+	 * @return string[] The mark of each such pattern's file now, by its path inside the theme.
+	 */
+	private static function changed_patterns( $lost ) {
+		if ( null === self::$patterns_read || ! $lost ) {
+			return array();
+		}
+
+		$touched = array_merge( $lost, self::every_reference( array( serialize_blocks( array_map( array( __CLASS__, 'reference' ), array_unique( $lost ) ) ) ) ) );
+		$store   = new Pattern_File_Store();
+		$changed = array();
+		foreach ( self::$patterns_read as $slug => $mark ) {
+			if ( ! in_array( (string) $slug, $touched, true ) ) {
+				continue;
+			}
+			$file = self::pattern_file( $store, (string) $slug );
+			if ( null !== $file && self::file_mark( $file['content'] ) !== $mark ) {
+				$changed[ $file['path'] ] = self::file_mark( $file['content'] );
+			}
+		}
+
+		return $changed;
 	}
 
 	/**
@@ -505,7 +563,7 @@ class Pattern_Builder_Save_To_Theme {
 		self::$fallback_menus = array();
 		self::$file_read      = null;
 		self::$patterns_read  = null;
-		self::$overwrite      = false;
+		self::$overwrite      = array();
 		self::$follows_menu   = false;
 		self::$document       = null;
 	}
@@ -909,7 +967,7 @@ class Pattern_Builder_Save_To_Theme {
 			}
 		}
 
-		$stale = self::refusal_of_a_stale_save( $blocks, $changed ? null : $prepared['content'], (string) $file, $read_as, $type, $slug );
+		$stale = self::refusal_of_a_stale_save( $blocks, $changed ? null : $prepared['content'], (string) $file, $read_as, $type, $slug, $unclaimed );
 		if ( is_wp_error( $stale ) ) {
 			return $stale;
 		}
@@ -1003,8 +1061,11 @@ class Pattern_Builder_Save_To_Theme {
 	 * someone else's newer save, or blocks that are not this template's, or a change this
 	 * save was never asked to make, and none of those is the script's to write. And a
 	 * person's save that says which file its editor read is refused when the file is no
-	 * longer that one, unless what it would write is what is there already or the person,
-	 * told so, chose to write over it.
+	 * longer that one, unless what it would write is what is there already; and so is one
+	 * that would do anything but keep its reference to one of the template's media patterns
+	 * that changed since the editor read it (`changed_patterns()`). One refusal names every
+	 * such file, and is not given when the person, told so, chose to write over each of
+	 * them as it is now.
 	 *
 	 * A person's request that says nothing of the file it read is not checked: that is
 	 * every client but the editor, which writes what it means to.
@@ -1018,9 +1079,10 @@ class Pattern_Builder_Save_To_Theme {
 	 *                             writing of it where it sent that.
 	 * @param string      $type    "template" or "template-part".
 	 * @param string      $slug    Template slug.
+	 * @param string[]    $lost    The file's references nothing was found for.
 	 * @return WP_Error|null
 	 */
-	private static function refusal_of_a_stale_save( $blocks, $markup, $file, $read_as, $type, $slug ) {
+	private static function refusal_of_a_stale_save( $blocks, $markup, $file, $read_as, $type, $slug, $lost = array() ) {
 		$folders = get_block_theme_folders( get_stylesheet() );
 		$path    = $folders[ Pattern_Builder_Template_Store::post_type( $type ) ] . '/' . $slug . '.html';
 		$moves   = false;
@@ -1062,21 +1124,25 @@ class Pattern_Builder_Save_To_Theme {
 			);
 		}
 
-		if ( null === self::$file_read || self::$overwrite || self::file_mark( $file ) === self::$file_read ) {
-			return null;
-		}
-
-		if ( ! $moves ) {
-			if ( null === $markup ) {
+		$changed = array();
+		if ( null !== self::$file_read && self::file_mark( $file ) !== self::$file_read ) {
+			if ( ! $moves && null === $markup ) {
 				$unmarked = false;
 				$markup   = serialize_blocks( self::without_pattern_marks( $blocks, $unmarked ) );
 			}
-			if ( trim( $markup ) === trim( $file ) ) {
-				return null;
+			if ( $moves || trim( $markup ) !== trim( $file ) ) {
+				$changed[ $path ] = self::file_mark( $file );
+			}
+		}
+		$changed = array_merge( $changed, self::changed_patterns( $lost ) );
+
+		foreach ( $changed as $changed_path => $mark ) {
+			if ( ! self::is_overwritten( $changed_path, $mark ) ) {
+				return self::file_changed( $changed );
 			}
 		}
 
-		return self::file_changed( $path );
+		return null;
 	}
 
 	/**
@@ -1429,8 +1495,9 @@ class Pattern_Builder_Save_To_Theme {
 	/**
 	 * Where, among the saved blocks nothing was laid beside, the copy of one of a pattern's
 	 * blocks went: the block with its name that holds a picture and is most like it, and
-	 * like it enough (`likeness()`). A block inside or around a copy already found, or
-	 * inside a block that moves with its picture, is none.
+	 * like it enough: it shares a block besides its own name with the pattern's block
+	 * (`likeness()`), or shows the same file (`same_media()`). A block inside or around a
+	 * copy already found, or inside a block that moves with its picture, is none.
 	 *
 	 * @param array[] $blocks  Parsed blocks, the ones that hold media marked `pbMedia`.
 	 * @param array   $slot    The pattern's block, references followed.
@@ -1449,7 +1516,10 @@ class Pattern_Builder_Save_To_Theme {
 				$here = array_merge( $at, array( $index ) );
 				if ( $block['blockName'] === $slot['blockName'] && ! isset( $claimed[ implode( '/', $here ) ] ) && self::media_paths( $block ) && ! self::holds_a_copy( $block ) ) {
 					$expanded = self::expanded( array( $block ) );
-					$like     = $expanded ? self::likeness( $names, self::names_of( $expanded[0] ) ) : null;
+					$like     = null;
+					if ( $expanded && ( null !== self::likeness( $names, self::names_of( $expanded[0] ) ) || self::same_media( $slot, $block ) ) ) {
+						$like = (int) self::likeness( $names, self::names_of( $expanded[0] ), false );
+					}
 					if ( null !== $like && ( null === $best || $like > $best['like'] ) ) {
 						$best = array(
 							'like' => $like,
@@ -1465,6 +1535,27 @@ class Pattern_Builder_Save_To_Theme {
 		$walk( $blocks, $path );
 
 		return null === $best ? null : $best['path'];
+	}
+
+	/**
+	 * Whether a saved block shows a file a pattern's block shows.
+	 *
+	 * @param array $theirs The pattern's block, references followed.
+	 * @param array $ours   A saved block, its media marked `pbMedia`.
+	 * @return bool
+	 */
+	private static function same_media( $theirs, $ours ) {
+		$found = self::nothing_found();
+		foreach ( self::every_block( array( $theirs ) ) as $block ) {
+			self::block_as_paths( $block, $found );
+		}
+
+		$shown = array();
+		foreach ( self::media_paths( $ours ) as $held ) {
+			$shown = array_merge( $shown, array_keys( $held['media'] ) );
+		}
+
+		return (bool) array_intersect( array_keys( $found['media'] ), $shown );
 	}
 
 	/**
@@ -1585,11 +1676,51 @@ class Pattern_Builder_Save_To_Theme {
 	 * pairs are most alike. So a block of the same name that shares less with the one in a
 	 * place than another block does is not taken for it.
 	 *
+	 * Then, between each two pairs, what is left on both sides is laid side by side by name
+	 * alone, the more alike first: a block that is the one of its name in a place stands in
+	 * it, however little else it shares, and likeness only chooses between blocks that
+	 * compete for one place.
+	 *
 	 * @param array[] $theirs Each a `name`, a `signature` and its `names` (`names_of()`).
 	 * @param array[] $ours   Each a `name`, a `signature` and its `names`.
 	 * @return int[][] Pairs of indexes, in order.
 	 */
 	private static function side_by_side( $theirs, $ours ) {
+		$pairs  = array();
+		$before = array( -1, -1 );
+		foreach ( array_merge( self::laid_side_by_side( $theirs, $ours, true ), array( array( count( $theirs ), count( $ours ) ) ) ) as $pair ) {
+			$rows = range( $before[0] + 1, $pair[0] - 1 );
+			$cols = range( $before[1] + 1, $pair[1] - 1 );
+			if ( $pair[0] - $before[0] > 1 && $pair[1] - $before[1] > 1 ) {
+				$gap = self::laid_side_by_side(
+					array_values( array_intersect_key( $theirs, array_flip( $rows ) ) ),
+					array_values( array_intersect_key( $ours, array_flip( $cols ) ) ),
+					false
+				);
+				foreach ( $gap as $inner ) {
+					$pairs[] = array( $rows[ $inner[0] ], $cols[ $inner[1] ] );
+				}
+			}
+			if ( $pair[0] < count( $theirs ) ) {
+				$pairs[] = $pair;
+			}
+			$before = $pair;
+		}
+
+		return $pairs;
+	}
+
+	/**
+	 * One way of laying two lists of blocks side by side in their order: the one that pairs
+	 * the most blocks of the same name, a block the same on both sides counting twice, and
+	 * of those the one whose pairs are most alike.
+	 *
+	 * @param array[] $theirs Each a `name`, a `signature` and its `names` (`names_of()`).
+	 * @param array[] $ours   Each a `name`, a `signature` and its `names`.
+	 * @param bool    $enough Whether only blocks like each other enough can be paired.
+	 * @return int[][] Pairs of indexes, in order.
+	 */
+	private static function laid_side_by_side( $theirs, $ours, $enough ) {
 		$rows = count( $theirs );
 		$cols = count( $ours );
 
@@ -1605,9 +1736,8 @@ class Pattern_Builder_Save_To_Theme {
 					continue;
 				}
 				$same = $theirs[ $row ]['signature'] === $ours[ $col ]['signature'];
-				$like = self::likeness( $theirs[ $row ]['names'], $ours[ $col ]['names'] );
-				if ( $same || null !== $like ) {
-					$worth[ $row ][ $col ] = ( $same ? 2 : 1 ) * $unit + (int) $like;
+				if ( $same || ! $enough || null !== self::likeness( $theirs[ $row ]['names'], $ours[ $col ]['names'] ) ) {
+					$worth[ $row ][ $col ] = ( $same ? 2 : 1 ) * $unit + (int) self::likeness( $theirs[ $row ]['names'], $ours[ $col ]['names'], false );
 				}
 			}
 		}
@@ -1673,13 +1803,15 @@ class Pattern_Builder_Save_To_Theme {
 	 *
 	 * A block is like enough only when it shares more than its own name with one that holds
 	 * blocks: a group of a heading and a picture is not stood in for by a group of a cover.
-	 * One that holds nothing is stood in for by any block of its name.
+	 * One that holds nothing is stood in for by any block of its name. Asked only how alike,
+	 * any two blocks with a name in common are.
 	 *
 	 * @param string[] $theirs The names of the file's or the pattern's block (`names_of()`).
 	 * @param string[] $ours   The names of the saved block.
+	 * @param bool     $enough Whether a block that is not like enough is none.
 	 * @return int|null How alike, more being more; null when not like enough.
 	 */
-	private static function likeness( $theirs, $ours ) {
+	private static function likeness( $theirs, $ours, $enough = true ) {
 		$rows = count( $theirs );
 		$cols = count( $ours );
 		if ( ! $rows || ! $cols ) {
@@ -1696,7 +1828,7 @@ class Pattern_Builder_Save_To_Theme {
 		}
 		$shared = $previous[ $cols ];
 
-		if ( $shared < min( 2, $rows ) ) {
+		if ( $shared < ( $enough ? min( 2, $rows ) : 1 ) ) {
 			return null;
 		}
 
@@ -1988,6 +2120,7 @@ class Pattern_Builder_Save_To_Theme {
 				$work['own'][] = $slug;
 			}
 		}
+		$blocks = self::own_copies_paired( $blocks, $work['own'], $work['store'] );
 
 		$moves = false;
 		foreach ( self::every_block( $blocks ) as $block ) {
@@ -1996,6 +2129,126 @@ class Pattern_Builder_Save_To_Theme {
 		$work['orphans'] = $moves ? self::orphaned_media_patterns( $blocks, $work ) : array();
 
 		return self::media_as_patterns_in( $blocks, $work );
+	}
+
+	/**
+	 * Blocks in which each of the template's own media patterns the file lost is paired with
+	 * the block that is its copy, which is then marked with it, and no other block is.
+	 *
+	 * The editor's mark says it first, where there is one. Every other pattern is paired with
+	 * the block of its own kind that is most like it (`likeness()`), and of blocks alike in
+	 * that, the one that shows the same file, then the one with more attributes the same,
+	 * then the first. Where the block stands is not asked: a person who moves the template's
+	 * pictures about and changes them has not swapped what each pattern is. A block of
+	 * another kind never takes the pattern, nor does a block marked with, or standing in the
+	 * place of, another pattern's copy. A block left unpaired gets a pattern of its own.
+	 *
+	 * @param array[]            $blocks Parsed blocks, the ones to move marked `pbMedia`.
+	 * @param string[]           $own    The template's own media patterns the file lost.
+	 * @param Pattern_File_Store $store  The pattern store.
+	 * @return array[]
+	 */
+	private static function own_copies_paired( $blocks, $own, $store ) {
+		$units = array();
+		self::each_moving_block(
+			$blocks,
+			static function ( $block ) use ( &$units ) {
+				$units[] = $block;
+
+				return $block;
+			}
+		);
+
+		$paired = array();
+		$taken  = array();
+		foreach ( $units as $at => $block ) {
+			$mark = isset( $block['attrs']['metadata']['patternName'] ) ? $block['attrs']['metadata']['patternName'] : '';
+			if ( is_string( $mark ) && in_array( $mark, $own, true ) && ! isset( $taken[ $mark ] ) ) {
+				$paired[ $at ]  = $mark;
+				$taken[ $mark ] = true;
+			}
+		}
+
+		$candidates = array();
+		foreach ( $own as $slug ) {
+			$pattern = isset( $taken[ $slug ] ) ? null : $store->find_theme_pattern( $slug );
+			$root    = $pattern ? self::expanded( parse_blocks( (string) $pattern->content ) ) : array();
+			if ( ! $root || empty( $root[0]['blockName'] ) ) {
+				continue;
+			}
+			$root = $root[0];
+			foreach ( $units as $at => $block ) {
+				$mark = isset( $block['attrs']['metadata']['patternName'] ) ? $block['attrs']['metadata']['patternName'] : '';
+				$copy = isset( $block['pbCopy'] ) ? $block['pbCopy'] : '';
+				if ( isset( $paired[ $at ] ) || $root['blockName'] !== $block['blockName'] || ( is_string( $mark ) && '' !== $mark ) || ( '' !== $copy && ! in_array( $copy, $own, true ) ) ) {
+					continue;
+				}
+				$theirs = isset( $root['attrs'] ) && is_array( $root['attrs'] ) ? $root['attrs'] : array();
+				$ours   = isset( $block['attrs'] ) && is_array( $block['attrs'] ) ? $block['attrs'] : array();
+				$equal  = 0;
+				foreach ( $theirs as $key => $value ) {
+					$equal += 'metadata' !== $key && array_key_exists( $key, $ours ) && $ours[ $key ] === $value ? 1 : 0;
+				}
+				$candidates[] = array(
+					'slug'  => $slug,
+					'at'    => $at,
+					'worth' => array(
+						(int) self::likeness( self::names_of( $root ), self::names_of( $block ), false ),
+						self::same_media( $root, $block ) ? 1 : 0,
+						$equal,
+						-$at,
+					),
+				);
+			}
+		}
+		usort(
+			$candidates,
+			static function ( $one, $other ) {
+				return $other['worth'] <=> $one['worth'];
+			}
+		);
+		foreach ( $candidates as $candidate ) {
+			if ( ! isset( $paired[ $candidate['at'] ] ) && ! isset( $taken[ $candidate['slug'] ] ) ) {
+				$paired[ $candidate['at'] ]  = $candidate['slug'];
+				$taken[ $candidate['slug'] ] = true;
+			}
+		}
+
+		$at = 0;
+		return self::each_moving_block(
+			$blocks,
+			static function ( $block ) use ( &$at, $paired, $own ) {
+				if ( isset( $paired[ $at ] ) ) {
+					$block['pbCopy'] = $paired[ $at ];
+					unset( $block['pbWord'] );
+				} elseif ( isset( $block['pbCopy'] ) && in_array( $block['pbCopy'], $own, true ) ) {
+					unset( $block['pbCopy'], $block['pbWord'] );
+				}
+				++$at;
+
+				return $block;
+			}
+		);
+	}
+
+	/**
+	 * Blocks with each block that moves into a pattern, in document order, given to a
+	 * function that answers it as it is to be. A block inside one that moves is not given.
+	 *
+	 * @param array[]  $blocks Parsed blocks, the ones to move marked `pbMedia`.
+	 * @param callable $change Takes a block and answers it.
+	 * @return array[]
+	 */
+	private static function each_moving_block( $blocks, $change ) {
+		foreach ( $blocks as $index => $block ) {
+			if ( ! empty( $block['pbMedia'] ) ) {
+				$blocks[ $index ] = $change( $block );
+			} elseif ( ! empty( $block['innerBlocks'] ) ) {
+				$blocks[ $index ]['innerBlocks'] = self::each_moving_block( $block['innerBlocks'], $change );
+			}
+		}
+
+		return $blocks;
 	}
 
 	/**
@@ -2084,14 +2337,8 @@ class Pattern_Builder_Save_To_Theme {
 			$word  = isset( $block['pbWord'] ) ? $block['pbWord'] : self::media_word( $block );
 			unset( $block['pbMedia'], $block['pbWord'], $block['pbCopy'], $block['pbNotes'] );
 
-			// The pattern to write over: the one the block is marked with, or for a block
-			// with no mark the next of this template's own that the file lost.
-			$over = '';
-			if ( '' !== $copy ) {
-				$over = in_array( $copy, $work['own'], true ) ? $copy : '';
-			} elseif ( $work['own'] ) {
-				$over = $work['own'][0];
-			}
+			// The pattern to write over: the template's own the block was paired with.
+			$over        = '' !== $copy && in_array( $copy, $work['own'], true ) ? $copy : '';
 			$work['own'] = array_values( array_diff( $work['own'], array( $over ) ) );
 			$allowed     = '' === $over ? true : self::may_write_over( $store, $over );
 			if ( is_wp_error( $allowed ) ) {

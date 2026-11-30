@@ -279,8 +279,9 @@ function reportRefusals() {
 					error.code === FILE_CHANGED
 						? `${ REFUSED_NOTICE }/${ name }/${ key }`
 						: REFUSED_NOTICE,
-				// The file changed under the editor. What is on screen is the person's
-				// to keep if they say so, now that they have been told.
+				// The files named changed under the editor. What is on screen is the
+				// person's to keep over those files as they are now, if they say so, now
+				// that they have been told; a file that changes again is refused again.
 				actions:
 					error.code === FILE_CHANGED
 						? [
@@ -290,8 +291,9 @@ function reportRefusals() {
 										'pattern-builder'
 									),
 									onClick: () => {
-										overwriteNext.add(
-											`${ name }/${ key }`
+										overwriteNext.set(
+											`${ name }/${ key }`,
+											error.data?.marks ?? {}
 										);
 										dispatch(
 											coreStore
@@ -446,7 +448,8 @@ async function withEvidence( options ) {
 	const file = record?.[ EDITOR_FIELD ]?.file;
 	const marks = record?.[ EDITOR_FIELD ]?.patterns;
 	const key = template ? `${ template.postType }/${ template.id }` : '';
-	const overwrite = overwriteNext.delete( key );
+	const overwrite = overwriteNext.get( key );
+	overwriteNext.delete( key );
 
 	let patterns = [];
 	if ( slugs.length ) {
@@ -468,7 +471,7 @@ async function withEvidence( options ) {
 			...( marks && typeof marks === 'object'
 				? { [ PATTERNS_PARAM ]: marks }
 				: {} ),
-			...( overwrite ? { [ OVERWRITE_PARAM ]: true } : {} ),
+			...( overwrite ? { [ OVERWRITE_PARAM ]: overwrite } : {} ),
 			// A save sent after a menu may differ from the template as it was read in
 			// its menus alone, and the editor's own writing of what it read is what
 			// that is measured against: parsing rewrites blocks nobody touched. Only
@@ -528,12 +531,12 @@ async function patternsReadAgain( names ) {
 }
 
 /**
- * The templates whose next save the person chose to send over a file that changed, by
- * `postType/id`.
+ * The templates whose next save the person chose to send over files that changed, by
+ * `postType/id`: for each, the mark of every file the refusal named, by its path.
  *
- * @type {Set<string>}
+ * @type {Map<string, Object<string, string>>}
  */
-const overwriteNext = new Set();
+const overwriteNext = new Map();
 
 /**
  * When each template's save was last sent, by `postType/id`.

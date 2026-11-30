@@ -352,7 +352,7 @@ class Test_Save_To_Theme_Media_Patterns extends Pattern_Test_Case {
 			$this->assertStringContainsString( 'patterns/template-media-header-image.php changed after this editor read it', $this->said( $response ) );
 			$this->assertSame( $header, $this->file( 'parts/header.html' ) );
 
-			$anyway = $this->save( "<!-- wp:site-title /-->\n\n" . $copy . $tagline, array( Pattern_Builder_Save_To_Theme::OVERWRITE => true ) + $evidence );
+			$anyway = $this->save( "<!-- wp:site-title /-->\n\n" . $copy . $tagline, $this->anyway( $response ) + $evidence );
 
 			$this->assertSame( 200, $anyway->get_status(), $this->said( $anyway ) );
 			$this->assertStringNotContainsString( 'Caption by hand', $this->file( 'patterns/template-media-header-image.php' ) );
@@ -697,10 +697,10 @@ class Test_Save_To_Theme_Media_Patterns extends Pattern_Test_Case {
 	}
 
 	/**
-	 * A block that shares nothing with the pattern but its own name is not its copy, though
-	 * it stands in its place: its picture moves by itself.
+	 * The one block of the pattern's root name in the pattern's place is its copy, however
+	 * little else of the pattern it kept: it moves whole, named after the pattern.
 	 */
-	public function test_a_block_that_shares_only_its_name_with_the_pattern_is_not_its_copy() {
+	public function test_the_one_block_of_the_pattern_s_name_in_its_place_is_its_copy() {
 		$slug = $this->hero();
 		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:site-title /-->\n\n" . $this->reference( $slug ) . "\n" );
 		$url   = wp_get_attachment_url( $this->upload() );
@@ -709,9 +709,9 @@ class Test_Save_To_Theme_Media_Patterns extends Pattern_Test_Case {
 		$response = $this->save( "<!-- wp:site-title /-->\n\n" . $other );
 
 		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
-		$this->assertStringContainsString( "<!-- wp:group -->\n<div class=\"wp-block-group\">" . $this->reference( $this->media( 'header-cover' ) ), $this->file( 'parts/header.html' ) );
-		$this->assertStringContainsString( 'The file no longer references ' . $slug, $this->said( $response ) );
-		$this->assertStringNotContainsString( 'placed from the pattern', $this->said( $response ) );
+		$this->assertSame( "<!-- wp:site-title /-->\n\n" . $this->reference( $this->media( 'header-hero' ) ) . "\n", $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( 'The blocks placed from the pattern ' . $slug . ' are not that pattern', $this->said( $response ) );
+		$this->assertStringNotContainsString( 'no longer references', $this->said( $response ) );
 	}
 
 	// The same file on every WordPress.
@@ -905,5 +905,393 @@ class Test_Save_To_Theme_Media_Patterns extends Pattern_Test_Case {
 		$this->assertStringContainsString( 'Welcome', $this->file( 'patterns/template-media-header-hero.php' ) );
 		$this->assertStringContainsString( 'The blocks placed from the pattern ' . $slug . ' are not that pattern', $this->said( $response ) );
 		$this->assertStringNotContainsString( 'no longer references', $this->said( $response ) );
+	}
+
+	// A copy of a cover whose words were changed.
+
+	/**
+	 * A Cover of the theme's picture with a paragraph in it, placed in the header.
+	 *
+	 * @return string The pattern's slug.
+	 */
+	private function banner() {
+		$url     = $this->theme_image( 'hero.jpg' );
+		$content = $this->cover( "<!-- wp:paragraph -->\n<p>Welcome</p>\n<!-- /wp:paragraph -->", $url );
+
+		return $this->hidden_pattern( 'banner', 'Banner', $content, str_replace( $url, "<?php echo esc_url( get_theme_file_uri( 'assets/images/hero.jpg' ) ); ?>", $content ) );
+	}
+
+	/**
+	 * A Cover block.
+	 *
+	 * @param string $inner What it holds.
+	 * @param string $url   Its picture.
+	 * @return string
+	 */
+	private function cover( $inner, $url ) {
+		return '<!-- wp:cover {"url":"' . $url . '","dimRatio":50} -->' . "\n" . '<div class="wp-block-cover"><span aria-hidden="true" class="wp-block-cover__background has-background-dim"></span><img class="wp-block-cover__image-background" alt="" src="' . $url . '" data-object-fit="cover"/><div class="wp-block-cover__inner-container">' . $inner . '</div></div>' . "\n" . '<!-- /wp:cover -->';
+	}
+
+	/**
+	 * What a person does to the words inside a copy of the Banner, each with a new picture
+	 * and each with the editor's mark and without.
+	 *
+	 * @return array[]
+	 */
+	public function covers_with_their_words_changed() {
+		$inner = array(
+			'its paragraph made a heading'      => "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Welcome</h2>\n<!-- /wp:heading -->",
+			'its paragraph taken out'           => '',
+			'its paragraph replaced by buttons' => "<!-- wp:buttons -->\n<div class=\"wp-block-buttons\"><!-- wp:button -->\n<div class=\"wp-block-button\"><a class=\"wp-block-button__link wp-element-button\">Go</a></div>\n<!-- /wp:button --></div>\n<!-- /wp:buttons -->",
+			'its paragraph kept'                => "<!-- wp:paragraph -->\n<p>Welcome</p>\n<!-- /wp:paragraph -->",
+		);
+		$cases = array();
+		foreach ( $inner as $how => $markup ) {
+			$cases[ $how . ', marked' ]     = array( $markup, true );
+			$cases[ $how . ', not marked' ] = array( $markup, false );
+		}
+
+		return $cases;
+	}
+
+	/**
+	 * The copy of a cover pattern in its place, with its picture changed and whatever was
+	 * done to its words, is the pattern's copy on every WordPress: it moves whole as the
+	 * part's own pattern named after it.
+	 *
+	 * @dataProvider covers_with_their_words_changed
+	 *
+	 * @param string $inner What the copy holds now.
+	 * @param bool   $mark  Whether the editor marks the copy.
+	 */
+	public function test_a_cover_s_copy_in_its_place_moves_whole_whatever_was_done_to_its_words( $inner, $mark ) {
+		$slug = $this->banner();
+		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:site-title /-->\n\n" . $this->reference( $slug ) . "\n" );
+		$copy = $this->cover( $inner, wp_get_attachment_url( $this->upload() ) );
+
+		$response = $this->save( "<!-- wp:site-title /-->\n\n" . ( $mark ? $this->marked( $copy, $slug, 'Banner' ) : $copy ) );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( array( 'banner.php', 'template-media-header-banner.php' ), $this->patterns() );
+		$this->assertSame( "<!-- wp:site-title /-->\n\n" . $this->reference( $this->media( 'header-banner' ) ) . "\n", $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( ' * Title: Header Banner', $this->file( 'patterns/template-media-header-banner.php' ) );
+		$this->assertStringContainsString( 'The blocks placed from the pattern ' . $slug . ' are not that pattern', $this->said( $response ) );
+		$this->assertStringNotContainsString( 'no longer references', $this->said( $response ) );
+	}
+
+	/**
+	 * A copy moved away from its place is known by its shape: the pattern's root name and
+	 * one block it held, or the same picture. A cover whose paragraph became a heading and
+	 * whose picture is still the pattern's is the copy, though the two share no block but
+	 * the cover.
+	 */
+	public function test_a_moved_cover_s_copy_with_its_picture_is_its_copy_whatever_its_words() {
+		// The theme at a web address, as on a site, so that its picture is one in the copy.
+		add_filter(
+			'theme_root_uri',
+			static function () {
+				return content_url( 'pb-template-themes' );
+			}
+		);
+		$slug = $this->banner();
+		file_put_contents( $this->theme_dir . '/parts/header.html', $this->reference( $slug ) . "\n\n<!-- wp:site-title /-->\n" );
+		$copy = $this->cover( "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Welcome</h2>\n<!-- /wp:heading -->", get_theme_file_uri( 'assets/images/hero.jpg' ) );
+
+		$response = $this->save( "<!-- wp:site-title /-->\n\n" . $copy );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( "<!-- wp:site-title /-->\n\n" . $this->reference( $this->media( 'header-banner' ) ) . "\n", $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( 'The blocks placed from the pattern ' . $slug . ' are not that pattern', $this->said( $response ) );
+	}
+
+	// Which block is the template's own pattern's copy.
+
+	/**
+	 * The template's own pattern of a Cover, as a save makes it.
+	 *
+	 * @param string $inner What the cover holds.
+	 * @param int    $id    Its picture.
+	 * @return string
+	 */
+	private function cover_of( $inner, $id ) {
+		return $this->cover( $inner, wp_get_attachment_url( $id ) );
+	}
+
+	/**
+	 * Two pictures of the header's own, an image and then a cover: the person moves the
+	 * cover above the image, turns its paragraph into a heading and gives it another
+	 * picture, and changes the image's text. Each pattern is written with its own block's
+	 * copy, and nothing says a pattern was not changed.
+	 *
+	 * @dataProvider marks
+	 *
+	 * @param bool $mark Whether the editor marks each copy.
+	 */
+	public function test_each_of_the_template_s_own_patterns_takes_its_own_block_s_copy( $mark ) {
+		$this->save( "<!-- wp:site-title /-->\n\n" . $this->image( $this->upload(), 'logo' ) . "\n\n" . $this->cover_of( "<!-- wp:paragraph -->\n<p>Welcome</p>\n<!-- /wp:paragraph -->", $this->upload( 'test-image.png' ) ) );
+		$image = $this->register_file( 'template-media-header-image.php' );
+		$cover = $this->register_file( 'template-media-header-cover.php' );
+		$read  = $this->as_read();
+		$given = WP_Block_Patterns_Registry::get_instance()->get_registered( $image )['content'];
+		$moved = $this->cover_of( "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Welcome</h2>\n<!-- /wp:heading -->", $this->upload() );
+		$text  = str_replace( 'alt="logo"', 'alt="logo edited"', $given );
+		if ( $mark ) {
+			$moved = $this->marked( $moved, $cover, 'Header cover' );
+			$text  = $this->marked( $text, $image, 'Header image' );
+		}
+
+		$response = $this->save( "<!-- wp:site-title /-->\n\n" . $moved . "\n\n" . $text, $this->evidence( $read ) );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( array( 'template-media-header-cover.php', 'template-media-header-image.php' ), $this->patterns() );
+		$this->assertSame( "<!-- wp:site-title /-->\n\n" . $this->reference( $cover ) . "\n\n" . $this->reference( $image ) . "\n", $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( 'alt="logo edited"', $this->file( 'patterns/template-media-header-image.php' ) );
+		$this->assertStringContainsString( 'wp:heading', $this->file( 'patterns/template-media-header-cover.php' ) );
+		$said = $this->said( $response );
+		$this->assertStringContainsString( 'What was changed here is written into the pattern “Header image”', $said );
+		$this->assertStringContainsString( 'as the pattern “Header cover”', $said );
+		$this->assertStringNotContainsString( 'was not changed', $said );
+		$this->assertStringNotContainsString( 'no longer references', $said );
+	}
+
+	/**
+	 * With the editor's marks and without.
+	 *
+	 * @return array[]
+	 */
+	public function marks() {
+		return array(
+			'marked'     => array( true ),
+			'not marked' => array( false ),
+		);
+	}
+
+	/**
+	 * A new picture placed above the template's own picture, whose text was changed: the
+	 * own pattern keeps its own picture, with the change, and the new picture gets a
+	 * pattern of its own.
+	 *
+	 * @dataProvider marks
+	 *
+	 * @param bool $mark Whether the editor marks the own picture's copy.
+	 */
+	public function test_a_new_picture_above_the_template_s_own_does_not_take_its_pattern( $mark ) {
+		list( $slug, $given, $read ) = $this->header_with_its_own_picture();
+		$copy                        = str_replace( 'alt="first"', 'alt="first edited"', $given );
+		$new                         = $this->image( $this->upload( 'test-image.png' ), 'new banner' );
+
+		$response = $this->save( "<!-- wp:site-title /-->\n\n" . $new . "\n\n" . ( $mark ? $this->marked( $copy, $slug, 'Header image' ) : $copy ), $this->evidence( $read ) );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( "<!-- wp:site-title /-->\n\n" . $this->reference( $this->media( 'header-image-2' ) ) . "\n\n" . $this->reference( $slug ) . "\n", $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( 'alt="first edited"', $this->file( 'patterns/template-media-header-image.php' ) );
+		$this->assertStringContainsString( 'alt="new banner"', $this->file( 'patterns/template-media-header-image-2.php' ) );
+		$said = $this->said( $response );
+		$this->assertStringContainsString( 'What was changed here is written into the pattern “Header image”', $said );
+		$this->assertStringContainsString( 'as the pattern “Header image 2”', $said );
+		$this->assertStringNotContainsString( 'was not changed', $said );
+	}
+
+	/**
+	 * A block of another kind never takes the template's own pattern of a picture: the
+	 * picture taken out and a cover placed, the cover gets a pattern of its own.
+	 */
+	public function test_a_block_of_another_kind_never_takes_the_template_s_own_pattern() {
+		list( , , $read ) = $this->header_with_its_own_picture();
+		$before           = $this->file( 'patterns/template-media-header-image.php' );
+
+		$response = $this->save( "<!-- wp:site-title /-->\n\n" . $this->cover_of( '', $this->upload( 'test-image.png' ) ), $this->evidence( $read ) );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( "<!-- wp:site-title /-->\n\n" . $this->reference( $this->media( 'header-cover' ) ) . "\n", $this->file( 'parts/header.html' ) );
+		$this->assertSame( $before, $this->file( 'patterns/template-media-header-image.php' ) );
+	}
+
+	// What one refusal names, and what Save anyway writes over.
+
+	/**
+	 * Every file of the theme, by path, as a mark of its content.
+	 *
+	 * @return string[]
+	 */
+	private function snapshot() {
+		clearstatcache();
+		$files = array();
+		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $this->theme_dir, FilesystemIterator::SKIP_DOTS ) ) as $file ) {
+			if ( $file->isFile() ) {
+				$files[ substr( $file->getPathname(), strlen( $this->theme_dir ) + 1 ) ] = md5_file( $file->getPathname() );
+			}
+		}
+		ksort( $files );
+
+		return $files;
+	}
+
+	/**
+	 * What the editor sends when the person, shown a refusal, chooses Save anyway.
+	 *
+	 * @param WP_REST_Response $refusal The refusal.
+	 * @return array Request parameters.
+	 */
+	private function anyway( $refusal ) {
+		return array( Pattern_Builder_Save_To_Theme::OVERWRITE => $refusal->get_data()['data']['marks'] );
+	}
+
+	/**
+	 * A file changed by hand, or by git.
+	 *
+	 * @param string $path    Path inside the theme.
+	 * @param string $caption A caption given to its picture.
+	 * @return void
+	 */
+	private function changed_by_hand( $path, $caption ) {
+		file_put_contents( $this->theme_dir . '/' . $path, preg_replace( '#(<figcaption class="wp-element-caption">[^<]*</figcaption>)?</figure>#', '<figcaption class="wp-element-caption">' . $caption . '</figcaption></figure>', $this->file( $path ), 1 ) );
+		if ( 0 === strpos( $path, 'patterns/' ) ) {
+			$this->register_file( basename( $path ) );
+		}
+	}
+
+	/**
+	 * A page opened on the part before its own save placed a picture holds the pattern that
+	 * save made as the editor read it again. Changed in Pattern Builder while the page is
+	 * still open, the pattern is the person's, and the page's copy of it, with only the
+	 * tagline changed, is never written into a new pattern in its place: the save is
+	 * refused, naming it, and only Save anyway keeps the page's copy, in a pattern of its
+	 * own, leaving the person's pattern as it is.
+	 *
+	 * @dataProvider marks
+	 *
+	 * @param bool $mark Whether the editor marks the pattern's block.
+	 */
+	public function test_a_pattern_changed_in_pattern_builder_after_the_page_made_it_is_not_forked_silently( $mark ) {
+		$answer = $this->save( "<!-- wp:site-title /-->\n\n" . $this->image( $this->upload(), 'first' ), $this->evidence( $this->as_read() ) );
+		$this->assertSame( 200, $answer->get_status(), $this->said( $answer ) );
+		$read  = $answer->get_data()[ Pattern_Builder_Save_To_Theme::EDITOR_FIELD ];
+		$slug  = $this->register_file( 'template-media-header-image.php' );
+		$given = WP_Block_Patterns_Registry::get_instance()->get_registered( $slug )['content'];
+
+		$request = new WP_REST_Request( 'PUT', '/pattern-builder/v1/patterns/' . $slug );
+		$request->set_param( 'content', str_replace( '</figure>', '<figcaption class="wp-element-caption">Person caption</figcaption></figure>', $given ) );
+		$this->assertSame( 200, rest_get_server()->dispatch( $request )->get_status() );
+		$this->register_file( 'template-media-header-image.php' );
+		$theirs = $this->file( 'patterns/template-media-header-image.php' );
+		$before = $this->snapshot();
+		// The page bears no witness to a pattern its own save wrote.
+		$markup = "<!-- wp:site-title /-->\n\n" . ( $mark ? $this->marked( $given, $slug, 'Header image' ) : $given ) . "\n\n<!-- wp:paragraph -->\n<p>New tagline</p>\n<!-- /wp:paragraph -->";
+
+		$response = $this->save( $markup, $this->evidence( $read ) );
+
+		$this->assertSame( 409, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( Pattern_Builder_Save_To_Theme::FILE_CHANGED, $response->get_data()['code'] );
+		$this->assertSame( array( 'patterns/template-media-header-image.php' ), $response->get_data()['data']['files'] );
+		$this->assertStringContainsString( 'patterns/template-media-header-image.php changed after this editor read it', $this->said( $response ) );
+		$this->assertSame( $before, $this->snapshot() );
+
+		$anyway = $this->save( $markup, $this->anyway( $response ) + $this->evidence( $read ) );
+
+		$this->assertSame( 200, $anyway->get_status(), $this->said( $anyway ) );
+		$this->assertSame( $theirs, $this->file( 'patterns/template-media-header-image.php' ) );
+		$this->assertSame( array( 'template-media-header-image-2.php', 'template-media-header-image.php' ), $this->patterns() );
+		$this->assertStringContainsString( $this->reference( $this->media( 'header-image-2' ) ), $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( 'New tagline', $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( $slug . ' itself was not changed', $this->said( $anyway ) );
+	}
+
+	/**
+	 * Two of the part's own patterns changed by hand while the page was open: one refusal
+	 * names both, and Save anyway writes over exactly the files it named. A file that
+	 * changed again after the refusal is refused again, with every file the save would
+	 * write over named.
+	 */
+	public function test_one_refusal_names_every_file_that_changed_and_save_anyway_writes_those_alone() {
+		$this->save( "<!-- wp:site-title /-->\n\n" . $this->image( $this->upload(), 'one' ) . "\n\n" . $this->image( $this->upload( 'test-image.png' ), 'two' ) );
+		$first  = $this->register_file( 'template-media-header-image.php' );
+		$second = $this->register_file( 'template-media-header-image-2.php' );
+		$read   = $this->as_read();
+		$copies = array();
+		foreach ( array( $first, $second ) as $slug ) {
+			$copies[] = WP_Block_Patterns_Registry::get_instance()->get_registered( $slug )['content'];
+		}
+		$markup = "<!-- wp:site-title /-->\n\n" . implode( "\n\n", $copies ) . "\n\n<!-- wp:paragraph -->\n<p>New tagline</p>\n<!-- /wp:paragraph -->";
+		$paths  = array( 'patterns/template-media-header-image.php', 'patterns/template-media-header-image-2.php' );
+		$this->changed_by_hand( $paths[0], 'git one' );
+		$this->changed_by_hand( $paths[1], 'git two' );
+		$before = $this->snapshot();
+
+		$response = $this->save( $markup, $this->evidence( $read ) );
+
+		$this->assertSame( 409, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( $paths, $response->get_data()['data']['files'] );
+		$this->assertSame( array_combine( $paths, array( md5( $this->file( $paths[0] ) ), md5( $this->file( $paths[1] ) ) ) ), $response->get_data()['data']['marks'] );
+		$this->assertStringContainsString( $paths[0] . ' and ' . $paths[1] . ' changed after this editor read them', $this->said( $response ) );
+		$this->assertSame( $before, $this->snapshot() );
+
+		// The second changes again before the person chooses.
+		$this->changed_by_hand( $paths[1], 'git two again' );
+		$before = $this->snapshot();
+
+		$again = $this->save( $markup, $this->anyway( $response ) + $this->evidence( $read ) );
+
+		$this->assertSame( 409, $again->get_status(), $this->said( $again ) );
+		$this->assertSame( $paths, $again->get_data()['data']['files'] );
+		$this->assertSame( $before, $this->snapshot() );
+
+		$anyway = $this->save( $markup, $this->anyway( $again ) + $this->evidence( $read ) );
+
+		$this->assertSame( 200, $anyway->get_status(), $this->said( $anyway ) );
+		$this->assertStringNotContainsString( 'git', $this->file( $paths[0] ) . $this->file( $paths[1] ) );
+		$this->assertStringContainsString( 'New tagline', $this->file( 'parts/header.html' ) );
+		$this->assertSame( array( 'template-media-header-image-2.php', 'template-media-header-image.php' ), $this->patterns() );
+	}
+
+	/**
+	 * The part's own file and one of its patterns both changed: one refusal names both, and
+	 * Save anyway writes both.
+	 */
+	public function test_a_refusal_for_the_template_s_file_names_its_changed_patterns_too() {
+		list( $slug, $given, $read ) = $this->header_with_its_own_picture();
+		$this->changed_by_hand( 'patterns/template-media-header-image.php', 'git' );
+		file_put_contents( $this->theme_dir . '/parts/header.html', $this->file( 'parts/header.html' ) . "\n<!-- wp:site-tagline /-->\n" );
+		$before = $this->snapshot();
+		$markup = "<!-- wp:site-title /-->\n\n" . $given . "\n\n<!-- wp:paragraph -->\n<p>New tagline</p>\n<!-- /wp:paragraph -->";
+
+		$response = $this->save( $markup, $this->evidence( $read, array( $slug => $given ) ) );
+
+		$this->assertSame( 409, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( array( 'parts/header.html', 'patterns/template-media-header-image.php' ), $response->get_data()['data']['files'] );
+		$this->assertSame( $before, $this->snapshot() );
+
+		$anyway = $this->save( $markup, $this->anyway( $response ) + $this->evidence( $read, array( $slug => $given ) ) );
+
+		$this->assertSame( 200, $anyway->get_status(), $this->said( $anyway ) );
+		$this->assertSame( "<!-- wp:site-title /-->\n\n" . $this->reference( $slug ) . "\n\n<!-- wp:paragraph -->\n<p>New tagline</p>\n<!-- /wp:paragraph -->\n", $this->file( 'parts/header.html' ) );
+		$this->assertStringNotContainsString( 'git', $this->file( 'patterns/template-media-header-image.php' ) );
+	}
+
+	// Pattern Builder's writes of the whole theme.
+
+	/**
+	 * Re-writing every theme pattern from the Configuration screen is nobody editing the
+	 * template's own pattern: the pattern keeps its mark, and the template's next picture
+	 * is written into it. A pattern a person made keeps having none.
+	 */
+	public function test_re_writing_every_theme_pattern_keeps_the_template_s_own_pattern_its_own() {
+		$this->header_with_its_own_picture();
+		$made = $this->file( 'patterns/template-media-header-image.php' );
+		$this->hidden_pattern( 'note', 'Note', "<!-- wp:paragraph -->\n<p>A note</p>\n<!-- /wp:paragraph -->" );
+
+		$request = new WP_REST_Request( 'POST', '/pattern-builder/v1/process-theme' );
+		$request->set_param( 'importImages', 'false' );
+		$request->set_header( 'X-WP-Nonce', wp_create_nonce( 'wp_rest' ) );
+		$this->assertSame( 200, rest_get_server()->dispatch( $request )->get_status() );
+
+		$this->assertSame( $made, $this->file( 'patterns/template-media-header-image.php' ) );
+		$this->assertStringNotContainsString( 'Template Media:', $this->file( 'patterns/note.php' ) );
+
+		$response = $this->save( "<!-- wp:site-title /-->\n\n" . $this->image( $this->upload( 'test-image.png' ), 'second' ), $this->evidence( $this->as_read() ) );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( array( 'note.php', 'template-media-header-image.php' ), $this->patterns() );
+		$this->assertStringContainsString( 'alt="second"', $this->file( 'patterns/template-media-header-image.php' ) );
 	}
 }

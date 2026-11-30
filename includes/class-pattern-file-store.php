@@ -1945,6 +1945,17 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * Whether a pattern's file carries the `Template Media:` line, which says a save made it
+	 * of a template's media.
+	 *
+	 * @param Abstract_Pattern $pattern A theme pattern, as read from its file.
+	 * @return bool
+	 */
+	public static function has_template_media_line( Abstract_Pattern $pattern ) {
+		return 1 === preg_match( '/^[ \t\/*#@]*' . preg_quote( Pattern_Builder_Save_To_Theme::MEDIA_PATTERN_HEADER, '/' ) . '\s*:/im', (string) $pattern->additionalMetadata ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+	}
+
+	/**
 	 * A pattern's preserved header lines without the `Template Media:` line, which says a
 	 * pattern is the one a save made of a template's media. A pattern written any other
 	 * way is someone's, and a save to the theme never writes over it or reuses it.

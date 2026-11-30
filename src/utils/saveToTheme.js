@@ -215,7 +215,8 @@ export const MENUS_PARAM = 'pattern_builder_menus';
 
 /**
  * The request parameters that say which file the editor read, as the server marked it in
- * `EDITOR_FIELD`, and that the person chose to save over a file that changed since.
+ * `EDITOR_FIELD`, and which files that changed since the person chose to save over: the
+ * mark of each, by its path, as the refusal named them.
  */
 export const FILE_PARAM = 'pattern_builder_file';
 export const OVERWRITE_PARAM = 'pattern_builder_overwrite';

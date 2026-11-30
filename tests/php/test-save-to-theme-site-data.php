@@ -1914,19 +1914,25 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	}
 
 	/**
-	 * Told so, the person may keep what is on their screen.
+	 * Told so, the person may keep what is on their screen: Save anyway sends back the mark
+	 * of the file the refusal named, and writes over that file as it is then. A file that
+	 * changed again since is refused again.
 	 */
 	public function test_a_person_who_chooses_to_can_save_over_a_file_that_changed() {
 		$read = $this->as_read();
 		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:site-title /-->\n\n<!-- wp:site-logo /-->\n" );
+		$sent    = array( Pattern_Builder_Save_To_Theme::FILE_READ => $read['file'] );
+		$refusal = $this->save( '<!-- wp:site-tagline /-->', $sent );
+		$this->assertSame( array( 'parts/header.html' => md5( $this->file( 'parts/header.html' ) ) ), $refusal->get_data()['data']['marks'] );
+		$anyway = array( Pattern_Builder_Save_To_Theme::OVERWRITE => $refusal->get_data()['data']['marks'] ) + $sent;
 
-		$response = $this->save(
-			'<!-- wp:site-tagline /-->',
-			array(
-				Pattern_Builder_Save_To_Theme::FILE_READ => $read['file'],
-				Pattern_Builder_Save_To_Theme::OVERWRITE => true,
-			)
-		);
+		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:site-logo /-->\n" );
+		$again = $this->save( '<!-- wp:site-tagline /-->', $anyway );
+
+		$this->assertSame( 409, $again->get_status() );
+		$this->assertSame( "<!-- wp:site-logo /-->\n", $this->file( 'parts/header.html' ) );
+
+		$response = $this->save( '<!-- wp:site-tagline /-->', array( Pattern_Builder_Save_To_Theme::OVERWRITE => $again->get_data()['data']['marks'] ) + $sent );
 
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( "<!-- wp:site-tagline /-->\n", $this->file( 'parts/header.html' ) );

@@ -2504,6 +2504,132 @@ test.describe( 'A picture a save wrote into the template’s own pattern', () =>
 		expect( await made( site ) ).toEqual( [ MADE ] );
 		expect( await site.debugLog() ).toBe( '' );
 	} );
+
+	test( 'changed in Pattern Builder after the page’s own save made it, is not copied into a new pattern until the person saves anyway', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		// The page that placed the picture stays open: it is not loaded again.
+		await placeTheFirst( { admin, editor, page, requestUtils } );
+
+		// Meanwhile the pattern is given a caption in Pattern Builder's editor.
+		const path =
+			'/pattern-builder/v1/patterns/simple-theme/template-media-index-image';
+		const pattern = await requestUtils.rest( {
+			method: 'GET',
+			path,
+			params: { context: 'edit' },
+		} );
+		await requestUtils.rest( {
+			method: 'PUT',
+			path,
+			data: {
+				content: captioned(
+					typeof pattern.content === 'string'
+						? pattern.content
+						: pattern.content.raw
+				),
+			},
+		} );
+		const theirs = await site.themeFile( MADE );
+		expect( theirs ).toContain( 'Caption from elsewhere' );
+
+		// Here, something else is changed and saved.
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Something else changed' },
+		} );
+		await saveInSiteEditor( page );
+
+		await expect(
+			notice(
+				page,
+				/Nothing was saved, because patterns\/template-media-index-image\.php changed after this editor read it/
+			)
+		).toBeVisible();
+		expect( await site.themeFile( MADE ) ).toBe( theirs );
+		expect( await made( site ) ).toEqual( [ MADE ] );
+		expect( await site.themeFile( 'templates/index.html' ) ).not.toContain(
+			'Something else changed'
+		);
+
+		// Kept anyway, the page's copy is a pattern of its own, and the person's is as
+		// they left it.
+		await noticeButton( page, 'Save anyway' ).click();
+
+		await expect
+			.poll( () => site.themeFile( 'templates/index.html' ) )
+			.toContain( 'Something else changed' );
+		expect( await site.themeFile( 'templates/index.html' ) ).toContain(
+			'<!-- wp:pattern {"slug":"simple-theme/template-media-index-image-2"} /-->'
+		);
+		expect( await site.themeFile( MADE ) ).toBe( theirs );
+		expect( await made( site ) ).toEqual( [
+			'patterns/template-media-index-image-2.php',
+			MADE,
+		] );
+		expect( await site.debugLog() ).toBe( '' );
+	} );
+
+	test( 'and another, both changed by hand while the template was open, are named in one notice and both saved anyway', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const SECOND = 'patterns/template-media-index-image-2.php';
+		const [ , second ] = await placeTheFirst( {
+			admin,
+			editor,
+			page,
+			requestUtils,
+		} );
+		await editor.insertBlock( {
+			name: 'core/image',
+			attributes: { id: second.id, url: second.source_url, alt: 'Photo' },
+		} );
+		await saveInSiteEditor( page );
+		await expect.poll( () => made( site ) ).toEqual( [ SECOND, MADE ] );
+
+		// Meanwhile both files are changed by hand, or by git.
+		for ( const file of [ MADE, SECOND ] ) {
+			await site.writeThemeFile(
+				file,
+				captioned( await site.themeFile( file ) )
+			);
+		}
+
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Something else changed' },
+		} );
+		await saveInSiteEditor( page );
+
+		await expect(
+			notice(
+				page,
+				'Nothing was saved, because patterns/template-media-index-image.php and patterns/template-media-index-image-2.php changed after this editor read them'
+			)
+		).toBeVisible();
+		await expect( noticeButton( page, 'Save anyway' ) ).toHaveCount( 1 );
+
+		await noticeButton( page, 'Save anyway' ).click();
+
+		await expect
+			.poll( () => site.themeFile( 'templates/index.html' ) )
+			.toContain( 'Something else changed' );
+		for ( const file of [ MADE, SECOND ] ) {
+			expect( await site.themeFile( file ) ).not.toContain(
+				'Caption from elsewhere'
+			);
+		}
+		expect( await made( site ) ).toEqual( [ SECOND, MADE ] );
+		expect( await site.debugLog() ).toBe( '' );
+	} );
 } );
 
 test.describe( 'A pattern that holds a picture, edited in a template part', () => {
