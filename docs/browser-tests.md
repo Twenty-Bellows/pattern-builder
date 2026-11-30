@@ -88,8 +88,9 @@ open to administrators only, that lets the tests:
 
 - ask which WordPress the site runs;
 - read a file of the active theme, or list them all;
-- write a pattern, a template or a template part into the site's copy of the
-  theme, as someone editing the theme's files would;
+- write a pattern, a template, a template part, `theme.json` or a file of
+  `styles/` into the site's copy of the theme, as someone editing the theme's
+  files would;
 - list the posts of a type, which is how a test finds that no template was left
   in the database;
 - read the PHP debug log;
@@ -183,7 +184,7 @@ test.describe( 'Duplicating a theme pattern', () => {
 | Fixture | Gives |
 |---|---|
 | `patternBuilder` | `visit()` opens Appearance → Pattern Builder. `tile( title )` is a pattern's tile, by its whole title. `select( title )` selects it, `details` is the sidebar that fills, and `action( name )` presses Duplicate, Delete or another of its actions. `editFromBrowser( title )` opens a theme pattern the way a person does; `edit( id )` opens one directly, and `edit( postId, { user: true } )` a user pattern. `canvas` is the editor's canvas, `save()` saves and waits for the notice, and `pressSave()` presses Save without waiting, for a save that asks something first, with `waitForSaved()` for when it has been answered. `settings` is the editor's settings sidebar and `settingsPanels` the panels in it; `openSettingsPanel( title )` shows the pattern's tab and opens one, and `selectBlock( name )` selects a block and shows its tab. `visitSiteEditorPatterns()` opens the Site Editor's Patterns list on either version; `siteEditorPatterns` is that list and `siteEditorPatternActions` the Actions button of each pattern in it. On 7.2, `siteEditorPattern( title )` is one pattern's cell, `openSiteEditorPatternActions( title )` opens its Actions menu and returns it, and `siteEditorPatternAction( title, name )` chooses an action from it; `setSiteEditorPatternsLayout( 'Table' )` lays the list out as a table, where `siteEditorPatternRow( title )` is a pattern's row. `snackbar( text )` is the notice a person sees with that text. |
-| `site` | `wpVersion`, `isWordPress( range )`, `reset()`, `themeFile( path )`, `writeThemeFile( path, content )`, which puts a pattern, a part or a template into the site's copy of the theme until the next reset, `themeFiles()`, `posts( type )`, `setSaveToTheme( enabled )`, `debugLog()`. `registerPluginPattern()` has the site carry a pattern that is not the theme's, `e2e-plugin/banner`, titled Plugin Banner, until the next reset; `registerPluginPattern( { inserter: false } )` has the plugin keep it out of the inserter. `connectCloudAccount()` connects the test user to the stand-in service, until the next reset. |
+| `site` | `wpVersion`, `isWordPress( range )`, `reset()`, `themeFile( path )`, `writeThemeFile( path, content )`, which puts a pattern, a part, a template, `theme.json` or a file of `styles/` into the site's copy of the theme until the next reset, `themeFiles()`, `posts( type )`, `setSaveToTheme( enabled )`, `debugLog()`. `registerPluginPattern()` has the site carry a pattern that is not the theme's, `e2e-plugin/banner`, titled Plugin Banner, until the next reset; `registerPluginPattern( { inserter: false } )` has the plugin keep it out of the inserter. `connectCloudAccount()` connects the test user to the stand-in service, until the next reset. |
 | `browserErrors` | The console errors and uncaught exceptions the page has raised so far. Ask for it in a test that asserts there were none. |
 | `page`, `admin`, `editor`, `pageUtils`, `requestUtils` | From `@wordpress/e2e-test-utils-playwright`, unchanged: visiting an admin page, inserting a block, an authenticated REST request and the rest. |
 

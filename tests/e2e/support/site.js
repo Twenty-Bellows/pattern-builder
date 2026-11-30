@@ -163,9 +163,9 @@ class Site {
 	}
 
 	/**
-	 * Writes a pattern, a template or a template part into the site's copy of
-	 * the theme, as someone editing the theme's files would. It lasts until
-	 * the next reset.
+	 * Writes a pattern, a template, a template part, theme.json or a file of
+	 * `styles/` into the site's copy of the theme, as someone editing the
+	 * theme's files would. It lasts until the next reset.
 	 *
 	 * @param {string} path    Path inside the theme, such as `patterns/hero.php`.
 	 * @param {string} content What the file holds.

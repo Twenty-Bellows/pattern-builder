@@ -444,8 +444,8 @@ add_action(
 				),
 				'callback'            => static function ( \WP_REST_Request $request ) {
 					$path = ltrim( (string) $request['path'], '/' );
-					if ( 0 !== validate_file( $path ) || ! preg_match( '#^(patterns|parts|templates)/[^/]+\.(php|html)$#', $path ) ) {
-						return new \WP_Error( 'e2e_bad_path', 'A pattern, part or template of the theme, please.', array( 'status' => 400 ) );
+					if ( 0 !== validate_file( $path ) || ! preg_match( '#^(?:(?:patterns|parts|templates)/[^/]+\.(?:php|html)|theme\.json|styles/(?:[^/]+/)?[^/]+\.json)$#', $path ) ) {
+						return new \WP_Error( 'e2e_bad_path', 'A pattern, part, template, theme.json or styles file of the theme, please.', array( 'status' => 400 ) );
 					}
 					$file = site_theme_dir() . '/' . $path;
 					wp_mkdir_p( dirname( $file ) );
@@ -457,6 +457,7 @@ add_action(
 					}
 					// WordPress remembers which pattern files a theme has.
 					wp_get_theme()->delete_pattern_cache();
+					wp_clean_theme_json_cache();
 					return array( 'written' => true );
 				},
 			)

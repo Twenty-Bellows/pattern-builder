@@ -1,6 +1,6 @@
 /**
- * Says where a template's save went, why one was refused, and that a template has
- * something saved on the site that the theme's file doesn't.
+ * Says where a save of a template or of styles went, why one was refused, and that a
+ * template has something saved on the site that the theme's file doesn't.
  */
 
 import apiFetch from '@wordpress/api-fetch';
@@ -23,8 +23,10 @@ import { store as noticesStore } from '@wordpress/notices';
 import { addQueryArgs } from '@wordpress/url';
 
 import {
+	BASE_HEADER,
 	DOCUMENT_PARAM,
 	EDITOR_FIELD,
+	EVERYTHING_HEADER,
 	FALLBACK_PARAM,
 	FILE_CHANGED,
 	FILE_PARAM,
@@ -33,22 +35,32 @@ import {
 	OVERWRITE_PARAM,
 	PATTERNS_PARAM,
 	READ_PARAM,
+	STYLES_ENTITY,
 	TEMPLATE_POST_TYPES,
+	THEME_SAVE_FIELD,
+	THEME_STYLES_CHANGED,
+	VARIATION_HEADER,
 	WITNESSES_PARAM,
 	candidatePatterns,
 	canResetTemplate,
 	canSaveToTheme,
 	customizedMessage,
+	customizedStylesMessage,
 	isCustomizedTemplate,
 	isMenuSaveRequest,
+	isStylesSaveRequest,
 	isTemplateCreateRequest,
 	menuOfRequest,
 	isTemplateSaveRequest,
+	nextStyleClaim,
 	refusalMessage,
 	savedToThemeMessage,
+	styleSaveNotesOf,
+	stylesToSave,
 	templateOfRequest,
 	templatesShowingMenu,
 	themeSaveOf,
+	wentToThemeOnly,
 	witnessesOf,
 } from '../utils/saveToTheme';
 
@@ -63,6 +75,9 @@ const NOTES_NOTICE = 'pattern-builder/saved-to-theme-notes';
 const REFUSED_NOTICE = 'pattern-builder/save-to-theme-refused';
 const CUSTOMIZED_NOTICE = 'pattern-builder/template-customized';
 const NOT_FOLLOWED_NOTICE = 'pattern-builder/menu-not-written';
+const STYLES_NOTES = 'pattern-builder/styles-notes';
+const STYLES_CUSTOMIZED = 'pattern-builder/styles-customized';
+const STYLES_REFUSED = 'pattern-builder/styles-refused';
 
 /**
  * The event that says `window.patternBuilderSettings` changed after the page was printed.
@@ -87,6 +102,186 @@ const saving = new Map();
 
 let wasSaving = false;
 let saveEnded = true;
+
+/**
+ * Whether a styles save of the save in progress wrote a theme file.
+ */
+let stylesWentToTheme = false;
+
+/**
+ * The style variation the next save of styles is said to be of: its title, '' for the
+ * theme's own styles, undefined for nothing to say. `nextStyleClaim()` says how it follows
+ * the styles.
+ *
+ * @type {string|undefined}
+ */
+let chosenVariation;
+
+/**
+ * Whether styles were saved in this page, and what the last such save was said to be of.
+ */
+let stylesSaved = false;
+let claimAtSave;
+
+/**
+ * The styles and the variations last looked at, so each state of them is looked at once.
+ */
+let stylesSeen;
+let variationsSeen;
+
+/**
+ * Whether the save of styles under way is the person's word to write all the site's styles
+ * into the theme.
+ */
+let savingEverything = false;
+
+/**
+ * What the theme's styles the editor holds were read from, as the server names it: with
+ * the page, and again whenever they are read again here. A save of styles sends it back,
+ * and is refused when the theme's files have changed since.
+ *
+ * @type {string|undefined}
+ */
+let stylesBase;
+
+/**
+ * Follows the styles as they are picked, edited and saved, for what the next save of them
+ * is said to be of.
+ */
+function watchChosenVariation() {
+	const core = select( coreStore );
+	const id = core.__experimentalGetCurrentGlobalStylesId?.();
+	if ( ! id ) {
+		return;
+	}
+
+	const user = core.getEditedEntityRecord( 'root', STYLES_ENTITY, id );
+	const variations =
+		core.__experimentalGetCurrentThemeGlobalStylesVariations?.();
+	if ( user === stylesSeen && variations === variationsSeen ) {
+		return;
+	}
+	stylesSeen = user;
+	variationsSeen = variations;
+
+	chosenVariation = nextStyleClaim( {
+		hasEdits: core.hasEditsForEntityRecord( 'root', STYLES_ENTITY, id ),
+		saved: stylesSaved,
+		atSave: claimAtSave,
+		current: chosenVariation,
+		styles: user,
+		variations,
+	} );
+}
+
+/**
+ * Whether the Site Editor is showing its canvas, where notices are shown. Its other
+ * screens, Design → Styles among them, show snackbars and no notices.
+ *
+ * @return {boolean} Whether a notice would be seen.
+ */
+function showsNotices() {
+	return (
+		! window.location.pathname.endsWith( '/site-editor.php' ) ||
+		new URLSearchParams( window.location.search ).get( 'canvas' ) === 'edit'
+	);
+}
+
+/**
+ * What is being said of styles, by id: each once, as a notice where notices are shown and
+ * as a snackbar where they are not.
+ *
+ * @type {Map<string, {status: string, message: string, actions: Object[], as?: string}>}
+ */
+const said = new Map();
+
+/**
+ * Puts each thing being said of styles where it is seen on the screen now, and forgets
+ * what the person dismissed.
+ */
+function placeWhatIsSaid() {
+	if ( said.size === 0 ) {
+		return;
+	}
+
+	const { createNotice, removeNotice } = dispatch( noticesStore );
+	const up = new Set(
+		select( noticesStore )
+			.getNotices()
+			.map( ( notice ) => notice.id )
+	);
+	const as = showsNotices() ? 'notice' : 'snackbar';
+	const idAs = ( id, form ) =>
+		form === 'notice' ? id : `${ id }-snackbar`;
+
+	for ( const [ id, saying ] of said ) {
+		if ( saying.as && ! up.has( idAs( id, saying.as ) ) ) {
+			said.delete( id );
+			continue;
+		}
+		if ( saying.as === as ) {
+			continue;
+		}
+		if ( saying.as ) {
+			removeNotice( idAs( id, saying.as ) );
+		}
+		saying.as = as;
+		createNotice(
+			saying.status,
+			saying.message,
+			as === 'notice'
+				? {
+						id: idAs( id, as ),
+						isDismissible: saying.status !== 'info',
+						actions: saying.actions,
+				  }
+				: {
+						id: idAs( id, as ),
+						type: 'snackbar',
+						explicitDismiss: true,
+						// A snackbar has room for one.
+						actions: saying.actions.slice( 0, 1 ),
+				  }
+		);
+	}
+}
+
+/**
+ * Says something of styles where it will be seen.
+ *
+ * @param {string}   id      What it is, so it is said once.
+ * @param {string}   status  `info`, `warning` or `error`.
+ * @param {string}   message The words.
+ * @param {Object[]} actions What can be done about it, the first of which a snackbar offers.
+ */
+function say( id, status, message, actions = [] ) {
+	unsay( id );
+	said.set( id, { status, message, actions } );
+	placeWhatIsSaid();
+}
+
+/**
+ * Takes down something said of styles.
+ *
+ * @param {string} id What it is.
+ */
+function unsay( id ) {
+	const saying = said.get( id );
+	if ( ! saying ) {
+		return;
+	}
+	said.delete( id );
+	if ( saying.as ) {
+		dispatch( noticesStore ).removeNotice(
+			saying.as === 'notice' ? id : `${ id }-snackbar`
+		);
+	}
+}
+
+/**
+ * The reason last shown for a refused save, to know WordPress's own notice of it by.
+ */
+let lastRefusal = '';
 
 /**
  * The notices of WordPress's that have been looked at.
@@ -222,12 +417,15 @@ function replaceCoreNotice() {
 
 	const earlier = replaced.get( notice.id );
 	const isOurs = earlier?.message === notice.content;
-	const onlyTemplates = [ ...saving.values() ].every( ( { name } ) =>
-		TEMPLATE_POST_TYPES.includes( name )
+	const onlyTemplates = wentToThemeOnly(
+		[ ...saving.values() ],
+		stylesWentToTheme
 	);
 	let base = '';
 	if ( isOurs ) {
-		base = earlier.base;
+		// A styles save answers after its template's notice is up: once it has gone to
+		// the theme too, WordPress's words have nothing left to stand for.
+		base = onlyTemplates ? '' : earlier.base;
 	} else if ( ! onlyTemplates ) {
 		base = notice.content;
 	}
@@ -256,8 +454,11 @@ function reportRefusals() {
 		select( coreStore );
 
 	for ( const { kind, name, key } of saving.values() ) {
+		const isStyles =
+			name === STYLES_ENTITY &&
+			canSaveToTheme( window.patternBuilderSettings );
 		if (
-			! TEMPLATE_POST_TYPES.includes( name ) ||
+			! ( TEMPLATE_POST_TYPES.includes( name ) || isStyles ) ||
 			following.has( `${ name }/${ key }` ) ||
 			isSavingEntityRecord( kind, name, key )
 		) {
@@ -272,41 +473,60 @@ function reportRefusals() {
 
 		const message = refusalMessage( error );
 		if ( message ) {
+			// Files that changed under the page are read again by loading it again, which
+			// the message says costs what is unsaved here.
+			const actions =
+				error.code === 'pattern_builder_theme_changed'
+					? [
+							{
+								label: __( 'Reload', 'pattern-builder' ),
+								onClick: () => window.location.reload(),
+							},
+					  ]
+					: [];
+
 			coreFailureExpected = true;
-			dispatch( noticesStore ).createErrorNotice( message, {
-				// One notice for each file, so each can be saved anyway by itself.
-				id:
-					error.code === FILE_CHANGED
-						? `${ REFUSED_NOTICE }/${ name }/${ key }`
-						: REFUSED_NOTICE,
-				// The files named changed under the editor. What is on screen is the
-				// person's to keep over those files as they are now, if they say so, now
-				// that they have been told; a file that changes again is refused again.
-				actions:
-					error.code === FILE_CHANGED
-						? [
-								{
-									label: __(
-										'Save anyway',
-										'pattern-builder'
-									),
-									onClick: () => {
-										overwriteNext.set(
-											`${ name }/${ key }`,
-											error.data?.marks ?? {}
-										);
-										dispatch(
-											coreStore
-										).saveEditedEntityRecord(
-											kind,
-											name,
-											key
-										);
+			lastRefusal = message;
+			if ( isStyles ) {
+				// Styles are saved from screens that show no notices too.
+				say( STYLES_REFUSED, 'error', message, actions );
+			} else {
+				dispatch( noticesStore ).createErrorNotice( message, {
+					// One notice for each file, so each can be saved anyway by itself.
+					id:
+						error.code === FILE_CHANGED
+							? `${ REFUSED_NOTICE }/${ name }/${ key }`
+							: REFUSED_NOTICE,
+					// The files named changed under the editor. What is on screen is the
+					// person's to keep over those files as they are now, if they say so,
+					// now that they have been told; a file that changes again is refused
+					// again.
+					actions:
+						error.code === FILE_CHANGED
+							? [
+									{
+										label: __(
+											'Save anyway',
+											'pattern-builder'
+										),
+										onClick: () => {
+											overwriteNext.set(
+												`${ name }/${ key }`,
+												error.data?.marks ?? {}
+											);
+											dispatch(
+												coreStore
+											).saveEditedEntityRecord(
+												kind,
+												name,
+												key
+											);
+										},
 									},
-								},
-						  ]
-						: [],
-			} );
+							  ]
+							: actions,
+				} );
+			}
 		}
 	}
 
@@ -321,14 +541,57 @@ function reportRefusals() {
 		.find(
 			( notice ) =>
 				notice.status === 'error' &&
+				! String( notice.id ).startsWith( 'pattern-builder/' ) &&
 				( notice.id === 'editor-save' ||
-					notice.content === savingFailed )
+					notice.content === savingFailed ||
+					// The Styles screen shows the server's own words, which are already up.
+					( lastRefusal !== '' &&
+						String( notice.content ).includes( lastRefusal ) ) )
 		);
 
 	if ( coreFailure ) {
 		coreFailureExpected = false;
 		saveEnded = true;
 		dispatch( noticesStore ).removeNotice( coreFailure.id );
+	}
+}
+
+/**
+ * Reads the theme's own styles and its style variations again, after a save changed the
+ * files they come from. The editor reads each once and lays the site's styles over them,
+ * so without this it would show the theme as it was until the page is loaded again.
+ *
+ * @return {Promise<void>}
+ */
+export async function refreshThemeStyles() {
+	const stylesheet = select( coreStore ).getCurrentTheme()?.stylesheet;
+	if ( ! stylesheet ) {
+		return;
+	}
+
+	// A query of its own, so neither answer is one the page was printed with.
+	const query = { context: 'view', _pattern_builder: Date.now() };
+	const base = `/wp/v2/global-styles/themes/${ stylesheet }`;
+
+	try {
+		const [ answer, variations ] = await Promise.all( [
+			apiFetch( { path: addQueryArgs( base, query ), parse: false } ),
+			apiFetch( { path: addQueryArgs( `${ base }/variations`, query ) } ),
+		] );
+		const styles = await answer.json();
+		stylesBase = answer.headers.get( BASE_HEADER ) ?? stylesBase;
+		const actions = dispatch( coreStore );
+
+		actions.__experimentalReceiveThemeBaseGlobalStyles?.(
+			stylesheet,
+			styles
+		);
+		actions.__experimentalReceiveThemeGlobalStyleVariations?.(
+			stylesheet,
+			variations
+		);
+	} catch {
+		// The save stands; a reload shows the theme as it is.
 	}
 }
 
@@ -708,11 +971,59 @@ export function installSaveToThemeMonitor() {
 		return;
 	}
 	installed = true;
+	stylesBase = window.patternBuilderSettings?.saveToTheme?.stylesBase;
+	window.addEventListener( THEME_STYLES_CHANGED, () => {
+		if ( isSwitchOn() ) {
+			refreshThemeStyles();
+		}
+	} );
 
 	apiFetch.use( ( options, next ) => {
 		// With the switch off this is WordPress's own editor, and nothing here takes part.
 		if ( ! isSwitchOn() ) {
 			return next( options );
+		}
+
+		if ( isStylesSaveRequest( options ) ) {
+			if ( canSaveToTheme( window.patternBuilderSettings ) ) {
+				const headers = { ...options.headers };
+				if ( stylesBase ) {
+					headers[ BASE_HEADER ] = stylesBase;
+				}
+				if ( savingEverything ) {
+					// All of it goes where the notice said, whatever was picked since.
+					headers[ EVERYTHING_HEADER ] = '1';
+				} else if ( chosenVariation !== undefined ) {
+					headers[ VARIATION_HEADER ] =
+						encodeURIComponent( chosenVariation );
+				}
+				options = { ...options, headers };
+			}
+
+			const claim = savingEverything ? undefined : chosenVariation;
+
+			return next( options ).then( async ( body ) => {
+				const save = themeSaveOf( body );
+				const notes = styleSaveNotesOf( body );
+				stylesBase = body?.[ THEME_SAVE_FIELD ]?.base ?? stylesBase;
+				stylesSaved = true;
+				claimAtSave = claim;
+
+				if ( notes.length ) {
+					// What stayed on the site and why, or what a file took from where.
+					say( STYLES_NOTES, 'warning', notes.join( ' ' ) );
+				}
+				if ( save ) {
+					// Before the editor has the answer: it takes what was written out of the
+					// site's styles, and the theme's have to hold it by then.
+					await refreshThemeStyles();
+					stylesWentToTheme = true;
+					// Its notes are said already.
+					unannounced.push( { ...save, notes: [] } );
+				}
+
+				return body;
+			} );
 		}
 
 		// The menu for blocks that name none, as WordPress hands it over.
@@ -812,6 +1123,17 @@ export function installSaveToThemeMonitor() {
 				.forEach( ( notice ) => earlierNotices.add( notice ) );
 			replaced.clear();
 			coreFailureExpected = false;
+			stylesWentToTheme = false;
+			unsay( STYLES_NOTES );
+			unsay( STYLES_REFUSED );
+			lastRefusal = '';
+			if (
+				select( noticesStore )
+					.getNotices()
+					.some( ( notice ) => notice.id === NOTES_NOTICE )
+			) {
+				dispatch( noticesStore ).removeNotice( NOTES_NOTICE );
+			}
 			if (
 				select( noticesStore )
 					.getNotices()
@@ -837,8 +1159,12 @@ export function installSaveToThemeMonitor() {
 			}
 		}
 
+		if ( canSaveToTheme( window.patternBuilderSettings ) ) {
+			watchChosenVariation();
+		}
 		reportRefusals();
 		replaceCoreNotice();
+		placeWhatIsSaid();
 	} );
 }
 
@@ -930,6 +1256,138 @@ export async function resetTemplate( record ) {
  * theme's file doesn't, with the two ways out of that: Save to theme, and Reset, which
  * asks first.
  */
+/**
+ * Writes all the site's styles hold into the theme, on the person's word: every save
+ * before this one wrote what it changed, and left what was there.
+ *
+ * @param {number} id The id of the site's Global Styles.
+ * @return {Promise<boolean>} Whether it was saved.
+ */
+export async function saveStylesToTheme( id ) {
+	const record = select( coreStore ).getEditedEntityRecord(
+		'root',
+		STYLES_ENTITY,
+		id
+	);
+
+	savingEverything = true;
+	try {
+		await dispatch( coreStore ).saveEntityRecord(
+			'root',
+			STYLES_ENTITY,
+			{
+				id,
+				settings: record?.settings ?? {},
+				styles: record?.styles ?? {},
+			},
+			{ throwOnError: true }
+		);
+		announceSaves();
+
+		return true;
+	} catch ( error ) {
+		// A refusal in plain words is said where every refused save of styles is.
+		if ( ! refusalMessage( error ) ) {
+			dispatch( noticesStore ).createErrorNotice(
+				__(
+					'The styles could not be saved to the theme. Reload and try again.',
+					'pattern-builder'
+				),
+				{ type: 'snackbar', explicitDismiss: true }
+			);
+		}
+
+		return false;
+	} finally {
+		savingEverything = false;
+	}
+}
+
+/**
+ * Resets the site's styles as WordPress's own Reset styles does: they are emptied in the
+ * editor, and saving that, which the person does with WordPress's Save, is what removes
+ * them from the site.
+ *
+ * @param {number} id The id of the site's Global Styles.
+ */
+export function resetStyles( id ) {
+	dispatch( coreStore ).editEntityRecord( 'root', STYLES_ENTITY, id, {
+		settings: {},
+		styles: {},
+	} );
+}
+
+/**
+ * Says, of styles that hold something Save to theme would write, that it would, into
+ * which file, and the two ways out: Save to theme, and Reset. The server says whether it
+ * would; styles whose customizations no file can take are left unremarked.
+ *
+ * @return {null} Nothing is rendered.
+ */
+const CustomizedStyles = () => {
+	const isSiteEditor =
+		window.location.pathname.endsWith( '/site-editor.php' );
+	const { id, path, buildsOn } = useSelect(
+		( registry ) => {
+			if (
+				! isSiteEditor ||
+				! canSaveToTheme( window.patternBuilderSettings )
+			) {
+				return {};
+			}
+
+			const core = registry( coreStore );
+			const stylesId = core.__experimentalGetCurrentGlobalStylesId?.();
+			if (
+				! stylesId ||
+				core.hasEditsForEntityRecord(
+					'root',
+					STYLES_ENTITY,
+					stylesId
+				) ||
+				core.isSavingEntityRecord( 'root', STYLES_ENTITY, stylesId )
+			) {
+				return {};
+			}
+
+			return {
+				id: stylesId,
+				...stylesToSave(
+					core.getEntityRecord( 'root', STYLES_ENTITY, stylesId ),
+					window.patternBuilderSettings
+				),
+			};
+		},
+		[ isSiteEditor ]
+	);
+
+	useEffect( () => {
+		if ( ! id || ! path ) {
+			return undefined;
+		}
+
+		say(
+			STYLES_CUSTOMIZED,
+			'info',
+			customizedStylesMessage( { path, buildsOn } ),
+			[
+				{
+					label: __( 'Save to theme', 'pattern-builder' ),
+					onClick: () => saveStylesToTheme( id ),
+				},
+				{
+					label: __( 'Reset', 'pattern-builder' ),
+					onClick: () => resetStyles( id ),
+				},
+			]
+		);
+
+		return () => unsay( STYLES_CUSTOMIZED );
+	}, [ id, path, buildsOn ] );
+
+	return null;
+};
+
 export const SaveToThemeMonitor = () => {
 	const [ , refresh ] = useState( 0 );
 	const [ resetting, setResetting ] = useState( false );
@@ -992,7 +1450,7 @@ export const SaveToThemeMonitor = () => {
 	}, [ customized, resettable, postType, id ] );
 
 	if ( ! resetting ) {
-		return null;
+		return <CustomizedStyles />;
 	}
 
 	return (

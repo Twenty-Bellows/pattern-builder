@@ -13,7 +13,12 @@ import { __, _n, sprintf } from '@wordpress/i18n';
 export const TEMPLATE_POST_TYPES = [ 'wp_template', 'wp_template_part' ];
 
 /**
- * The field of a template's REST response that says its save went to the theme.
+ * The entity the Site Editor saves styles as.
+ */
+export const STYLES_ENTITY = 'globalStyles';
+
+/**
+ * The field of a REST response that says its save went to the theme.
  */
 export const THEME_SAVE_FIELD = 'pattern_builder_theme_save';
 
@@ -117,6 +122,295 @@ export function isTemplateSaveRequest( options ) {
 	return (
 		[ 'POST', 'PUT' ].includes( method ) &&
 		/\/wp\/v2\/(templates|template-parts)(\/|\?|$)/.test( target )
+	);
+}
+
+/**
+ * Whether a request is one that saves the site's styles.
+ *
+ * @param {Object} options The options `apiFetch` was called with.
+ * @return {boolean} Whether its response can carry a save to the theme.
+ */
+export function isStylesSaveRequest( options ) {
+	const method = String( options?.method ?? 'GET' ).toUpperCase();
+	const target = String( options?.path ?? options?.url ?? '' );
+
+	return (
+		[ 'POST', 'PUT' ].includes( method ) &&
+		/\/wp\/v2\/global-styles\/\d+(\?|$)/.test( target )
+	);
+}
+
+/**
+ * The request header that names the style variation a save of styles is of: what
+ * `nextStyleClaim()` last returned.
+ */
+export const VARIATION_HEADER = 'X-Pattern-Builder-Style-Variation';
+
+/**
+ * The header that says what the theme's styles were read from: the server gives it with
+ * the theme's styles, and a save of styles sends it back.
+ */
+export const BASE_HEADER = 'X-Pattern-Builder-Styles-Base';
+
+/**
+ * The request header that says a save of styles is the person's word to write all the
+ * site's styles into the theme, and not that save's changes alone.
+ */
+export const EVERYTHING_HEADER = 'X-Pattern-Builder-Save-To-Theme';
+
+/**
+ * The event that says something in the page wrote the files the theme's styles are read
+ * from: its colors or sizes into theme.json, a file into `styles/`.
+ */
+export const THEME_STYLES_CHANGED = 'pattern-builder-theme-styles-changed';
+
+/**
+ * Says the files the theme's styles are read from were written by something in this page,
+ * so the editor reads them again and its next save of styles is made over them. Without
+ * it that save is refused, as one made over files someone else changed would be.
+ */
+export function announceThemeStylesChanged() {
+	window.dispatchEvent( new window.CustomEvent( THEME_STYLES_CHANGED ) );
+}
+
+/**
+ * The field of a Global Styles response that says what Save to theme would write of the
+ * site's styles as they are stored.
+ */
+export const STYLES_FIELD = 'pattern_builder_styles';
+
+/**
+ * What Save to theme would write of the site's styles, as the server last said: with the
+ * styles themselves once they are read, and with the page until then.
+ *
+ * @param {Object|undefined} record   The site's styles as saved.
+ * @param {Object|undefined} settings `window.patternBuilderSettings`.
+ * @return {?{path: string, buildsOn: string}} The file it would write and the style
+ *                                             variation the styles build on, or null when
+ *                                             it would change no file.
+ */
+export function stylesToSave( record, settings ) {
+	const said =
+		record && STYLES_FIELD in record
+			? record[ STYLES_FIELD ]?.unsaved
+			: settings?.saveToTheme?.stylesToSave;
+
+	return said?.path
+		? { path: String( said.path ), buildsOn: String( said.buildsOn ?? '' ) }
+		: null;
+}
+
+/**
+ * What the notice on styles that hold something Save to theme would write says: the file
+ * it writes, and, of styles that build on a style variation, the other way to save them.
+ *
+ * @param {{path: string, buildsOn: string}} unsaved What `stylesToSave()` returned.
+ * @return {string} The sentences.
+ */
+export function customizedStylesMessage( unsaved ) {
+	if ( unsaved?.buildsOn ) {
+		return sprintf(
+			/* translators: 1: a style variation's title, 2: a file in the theme, e.g. theme.json. */
+			__(
+				'These styles build on “%1$s”. Save them as the theme’s default styles (%2$s), or choose “%1$s” again to save changes to that variation.',
+				'pattern-builder'
+			),
+			unsaved.buildsOn,
+			unsaved.path
+		);
+	}
+
+	return sprintf(
+		/* translators: %s: a file in the theme, e.g. theme.json. */
+		__(
+			'These styles have customizations that aren’t in the theme. Save to theme writes them to %s.',
+			'pattern-builder'
+		),
+		unsaved?.path ?? 'theme.json'
+	);
+}
+
+/**
+ * Everything a response says of a save of styles that a person should read.
+ *
+ * @param {*} response The parsed body of a REST response.
+ * @return {string[]} The notes, whether or not a file was written.
+ */
+export function styleSaveNotesOf( response ) {
+	const notes = response?.[ THEME_SAVE_FIELD ]?.notes;
+
+	return Array.isArray( notes ) ? notes : [];
+}
+
+/**
+ * What a response says of a save of styles that wrote no file of the theme's.
+ *
+ * @param {*} response The parsed body of a REST response.
+ * @return {string[]} What a person should know: why the styles stayed on the site.
+ */
+export function siteSaveNotesOf( response ) {
+	const save = response?.[ THEME_SAVE_FIELD ];
+
+	return save && ! save.path && Array.isArray( save.notes ) ? save.notes : [];
+}
+
+/**
+ * Whether two values of a set of styles are the same, as the editor's own test of the
+ * chosen variation has it, but for CSS: the editor joins a variation's CSS to the site's
+ * when the variation is chosen, so the two never match there.
+ *
+ * @param {*} a A value.
+ * @param {*} b A value.
+ * @return {boolean} Whether they hold the same.
+ */
+function sameStyles( a, b ) {
+	const isEmpty = ( value ) =>
+		value === undefined ||
+		value === null ||
+		( typeof value === 'object' &&
+			Object.keys( value ).every(
+				( key ) => key === 'css' || isEmpty( value[ key ] )
+			) );
+
+	if ( isEmpty( a ) || isEmpty( b ) ) {
+		return isEmpty( a ) && isEmpty( b );
+	}
+	if ( typeof a !== 'object' || typeof b !== 'object' ) {
+		return a === b;
+	}
+	if ( Array.isArray( a ) !== Array.isArray( b ) ) {
+		return false;
+	}
+
+	return [ ...new Set( [ ...Object.keys( a ), ...Object.keys( b ) ] ) ]
+		.filter( ( key ) => key !== 'css' )
+		.every( ( key ) => sameStyles( a[ key ], b[ key ] ) );
+}
+
+/**
+ * A tree with only the values kept under some keys, wherever they are.
+ *
+ * @param {Object}   tree       A tree.
+ * @param {string[]} properties The keys to keep.
+ * @return {Object} What is left.
+ */
+function onlyProperties( tree, properties ) {
+	const kept = {};
+
+	for ( const [ key, value ] of Object.entries( tree ?? {} ) ) {
+		if ( properties.includes( key ) ) {
+			kept[ key ] = value;
+		} else if ( value && typeof value === 'object' ) {
+			const inner = onlyProperties( value, properties );
+			if ( Object.keys( inner ).length ) {
+				kept[ key ] = inner;
+			}
+		}
+	}
+
+	return kept;
+}
+
+/**
+ * Whether a style variation is one of colors alone, or of typography alone, by the editor's
+ * own rule. Such a variation is added to a set of styles; it is never the set.
+ *
+ * @param {Object} variation A style variation of the theme's.
+ * @return {boolean} Whether it is.
+ */
+export function isPartialVariation( variation ) {
+	const whole = {
+		settings: variation?.settings,
+		styles: variation?.styles,
+	};
+
+	return [ [ 'color' ], [ 'typography', 'spacing' ] ].some( ( properties ) =>
+		sameStyles( onlyProperties( whole, properties ), whole )
+	);
+}
+
+/**
+ * What the styles being edited say was chosen: a style variation of the theme's when they
+ * are that variation exactly, and the theme's own styles when they hold nothing.
+ *
+ * @param {Object|undefined} user       The site's styles as they are being edited.
+ * @param {Object[]}         variations The theme's style variations.
+ * @return {string|undefined} The variation's title, '' for the theme's own styles, and
+ *                            undefined when the styles are neither, which says nothing new.
+ */
+export function chosenStyleVariation( user, variations ) {
+	const styles = { settings: user?.settings, styles: user?.styles };
+
+	if ( sameStyles( styles, {} ) ) {
+		return '';
+	}
+
+	const chosen = ( variations ?? [] ).find(
+		( variation ) =>
+			! isPartialVariation( variation ) &&
+			sameStyles( styles, {
+				settings: variation.settings,
+				styles: variation.styles,
+			} )
+	);
+
+	return chosen ? String( chosen.title ?? '' ) : undefined;
+}
+
+/**
+ * The style variation a save of styles is said to be of: the one the styles equalled after
+ * the last save or pick in this page.
+ *
+ * A pick makes the styles a variation exactly, or empties them for the theme's own; an
+ * edit after it leaves them equal to nothing, and the pick stands. A save leaves the site's
+ * styles equal to the variation it wrote, or empty, and where it left something beside
+ * them, what that save was said to be of stands. Before any save or edit in the page
+ * nothing is said, and the server goes by what the site's styles hold.
+ *
+ * @param {Object}           state
+ * @param {boolean}          state.hasEdits   Whether the styles have unsaved edits.
+ * @param {boolean}          state.saved      Whether styles were saved in this page.
+ * @param {string|undefined} state.atSave     What the last save in this page was said to be of.
+ * @param {string|undefined} state.current    What was said until now.
+ * @param {Object|undefined} state.styles     The styles as they are being edited.
+ * @param {Object[]}         state.variations The theme's style variations.
+ * @return {string|undefined} A variation's title, '' for the theme's own styles, undefined
+ *                            for nothing to say.
+ */
+export function nextStyleClaim( {
+	hasEdits,
+	saved,
+	atSave,
+	current,
+	styles,
+	variations,
+} ) {
+	const equalled = chosenStyleVariation( styles, variations );
+
+	if ( hasEdits ) {
+		return equalled !== undefined ? equalled : current;
+	}
+	if ( ! saved ) {
+		return undefined;
+	}
+
+	return equalled !== undefined ? equalled : atSave;
+}
+
+/**
+ * Whether everything a Save held went to the theme: templates and template parts do, and
+ * styles do when their save said so.
+ *
+ * @param {{name: string}[]} entities      The entities of the Save.
+ * @param {boolean}          stylesToTheme Whether a styles save in it wrote a theme file.
+ * @return {boolean} Whether WordPress's own notice has nothing left to say.
+ */
+export function wentToThemeOnly( entities, stylesToTheme ) {
+	return entities.every(
+		( { name } ) =>
+			TEMPLATE_POST_TYPES.includes( name ) ||
+			( name === STYLES_ENTITY && stylesToTheme )
 	);
 }
 

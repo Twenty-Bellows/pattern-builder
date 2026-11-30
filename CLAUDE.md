@@ -76,7 +76,10 @@ WordPress on SQLite with this checkout as its plugin, and prints where it put
 it. That directory's `run-phpunit.sh` runs the PHP suite host-native, and
 `serve.sh` serves the site for the browser tests. The directory is deleted and
 rebuilt each time, so the script takes only a new one, an empty one, or one it
-built before.
+built before. Run one WordPress's suite at a time from a checkout: two runs
+share the fixture themes of the WordPress test library and, in the same
+temporary directory, the themes the tests build, and each fails on what the
+other wrote.
 
 Everything passes there except, on a host without a media pipeline,
 `test_convert_theme_image_pattern_exports_assets`. `Test_Mcp` skips unless the
@@ -128,10 +131,17 @@ version to agree in all four places it is read from: `package.json`, readme.txt'
 The things that bite. Each is expanded in the document beside it.
 
 - **Theme pattern files are the single source of truth.** Nothing is mirrored
-  into the database, and no core REST route is intercepted but one: saving a
-  template or a template part, which `Pattern_Builder_Save_To_Theme` answers by
-  writing the theme's file while its switch is on. That class is the only place
-  a core route is answered. ([architecture](docs/architecture.md#save-goes-to-the-theme))
+  into the database, and no core REST route is intercepted but the Site
+  Editor's saves: a template, a template part, and Global Styles, which
+  `Pattern_Builder_Save_To_Theme` answers by writing the theme's files while
+  its switch is on. That class is the only place a core route is answered; it
+  hands a styles save to `Pattern_Builder_Styles_To_Theme`.
+  ([architecture](docs/architecture.md#save-goes-to-the-theme))
+- **A write to a JSON file of the theme's changes only the bytes that say what
+  changed.** `theme.json` and style variation files are written through
+  `Pattern_Builder_Theme_Json::write_file()`, which lays the new data over the
+  file's own text; nothing re-encodes a file whole.
+  ([architecture](docs/architecture.md#json-files-keep-their-formatting))
 - **A save that goes to the theme never falls back to the database**, never
   writes this site's addresses or database IDs into the file, and leaves the
   theme as it found it when it fails. The switch is the

@@ -6,18 +6,27 @@
 import {
 	canResetTemplate,
 	canSaveToTheme,
+	chosenStyleVariation,
 	customizedMessage,
 	candidatePatterns,
+	customizedStylesMessage,
+	nextStyleClaim,
+	stylesToSave,
 	isCustomizedTemplate,
 	isMenuSaveRequest,
+	isPartialVariation,
+	isStylesSaveRequest,
 	isTemplateCreateRequest,
 	menuOfRequest,
 	isTemplateSaveRequest,
 	refusalMessage,
 	savedToThemeMessage,
+	siteSaveNotesOf,
+	styleSaveNotesOf,
 	templateOfRequest,
 	templatesShowingMenu,
 	themeSaveOf,
+	wentToThemeOnly,
 	witnessesOf,
 } from '../../src/utils/saveToTheme';
 import { resetSettings } from '../../src/site-editor/settings';
@@ -193,6 +202,339 @@ describe( 'isTemplateSaveRequest', () => {
 				path: '/wp/v2/templates-of-doom',
 			} )
 		).toBe( false );
+	} );
+} );
+
+describe( 'isStylesSaveRequest', () => {
+	it( 'is a write to the site’s Global Styles', () => {
+		expect(
+			isStylesSaveRequest( {
+				method: 'PUT',
+				path: '/wp/v2/global-styles/12?_locale=user',
+			} )
+		).toBe( true );
+		expect(
+			isStylesSaveRequest( {
+				method: 'POST',
+				url: 'https://example.com/wp-json/wp/v2/global-styles/12',
+			} )
+		).toBe( true );
+	} );
+
+	it( 'is not a read, a revision, or the theme’s own styles', () => {
+		expect(
+			isStylesSaveRequest( { path: '/wp/v2/global-styles/12' } )
+		).toBe( false );
+		expect(
+			isStylesSaveRequest( {
+				method: 'POST',
+				path: '/wp/v2/global-styles/12/revisions',
+			} )
+		).toBe( false );
+		expect(
+			isStylesSaveRequest( {
+				method: 'POST',
+				path: '/wp/v2/global-styles/themes/simple-theme',
+			} )
+		).toBe( false );
+		expect( isStylesSaveRequest( undefined ) ).toBe( false );
+	} );
+} );
+
+describe( 'chosenStyleVariation', () => {
+	const dark = {
+		title: 'Dark',
+		settings: { color: { palette: { theme: [ { slug: 'base' } ] } } },
+		styles: {
+			color: { background: '#000' },
+			border: { radius: '2px' },
+			css: '.dark {}',
+		},
+	};
+	const sunrise = {
+		title: 'Sunrise',
+		settings: { color: { palette: { theme: [ { slug: 'sun' } ] } } },
+	};
+	const serif = {
+		title: 'Serif',
+		styles: { typography: { fontFamily: 'serif' } },
+	};
+	const variations = [ sunrise, serif, dark ];
+
+	it( 'is the variation the styles are, whatever CSS was joined to it', () => {
+		expect(
+			chosenStyleVariation(
+				{
+					settings: dark.settings,
+					styles: { ...dark.styles, css: '.dark {} .mine {}' },
+				},
+				variations
+			)
+		).toBe( 'Dark' );
+	} );
+
+	it( 'is the theme’s own styles when the styles hold nothing', () => {
+		expect( chosenStyleVariation( {}, variations ) ).toBe( '' );
+		expect(
+			chosenStyleVariation(
+				{ settings: {}, styles: { blocks: {} } },
+				variations
+			)
+		).toBe( '' );
+	} );
+
+	it( 'says nothing of styles that are a variation with changes, or colors alone', () => {
+		expect(
+			chosenStyleVariation(
+				{
+					settings: dark.settings,
+					styles: { ...dark.styles, color: { background: '#111' } },
+				},
+				variations
+			)
+		).toBeUndefined();
+		expect(
+			chosenStyleVariation( { settings: sunrise.settings }, variations )
+		).toBeUndefined();
+		expect(
+			chosenStyleVariation( { styles: serif.styles }, undefined )
+		).toBeUndefined();
+	} );
+
+	it( 'knows a variation of colors or of typography alone', () => {
+		expect( isPartialVariation( sunrise ) ).toBe( true );
+		expect( isPartialVariation( serif ) ).toBe( true );
+		expect( isPartialVariation( dark ) ).toBe( false );
+	} );
+} );
+
+describe( 'stylesToSave', () => {
+	const unsaved = { path: 'theme.json', buildsOn: '' };
+
+	it( 'is what the server said with the styles, whatever the page was printed with', () => {
+		expect(
+			stylesToSave(
+				{ pattern_builder_styles: { unsaved } },
+				{ saveToTheme: { stylesToSave: null } }
+			)
+		).toEqual( unsaved );
+		expect(
+			stylesToSave(
+				{ pattern_builder_styles: { unsaved: null } },
+				{ saveToTheme: { stylesToSave: unsaved } }
+			)
+		).toBeNull();
+	} );
+
+	it( 'is what the page was printed with until the styles are read', () => {
+		expect(
+			stylesToSave( undefined, {
+				saveToTheme: { stylesToSave: unsaved },
+			} )
+		).toEqual( unsaved );
+		expect( stylesToSave( { id: 4 }, { saveToTheme: {} } ) ).toBeNull();
+		expect( stylesToSave( undefined, undefined ) ).toBeNull();
+	} );
+
+	it( 'names the file, and the variation the styles build on with the other way to save them', () => {
+		expect( customizedStylesMessage( unsaved ) ).toBe(
+			'These styles have customizations that aren’t in the theme. Save to theme writes them to theme.json.'
+		);
+		expect(
+			customizedStylesMessage( {
+				path: 'theme.json',
+				buildsOn: 'Evening',
+			} )
+		).toBe(
+			'These styles build on “Evening”. Save them as the theme’s default styles (theme.json), or choose “Evening” again to save changes to that variation.'
+		);
+	} );
+} );
+
+describe( 'nextStyleClaim', () => {
+	const evening = {
+		title: 'Evening',
+		styles: { color: { background: '#000' }, border: { radius: '2px' } },
+	};
+	const variations = [ evening ];
+	const tweaked = {
+		styles: { ...evening.styles, color: { background: '#111' } },
+	};
+	const loose = { styles: { color: { text: '#123' } } };
+
+	it( 'says nothing before a save or an edit in the page', () => {
+		expect(
+			nextStyleClaim( {
+				hasEdits: false,
+				saved: false,
+				current: 'Evening',
+				styles: evening,
+				variations,
+			} )
+		).toBeUndefined();
+	} );
+
+	it( 'is the variation picked, and stays it while the pick is edited', () => {
+		const picked = nextStyleClaim( {
+			hasEdits: true,
+			saved: false,
+			styles: evening,
+			variations,
+		} );
+		expect( picked ).toBe( 'Evening' );
+		expect(
+			nextStyleClaim( {
+				hasEdits: true,
+				saved: false,
+				current: picked,
+				styles: tweaked,
+				variations,
+			} )
+		).toBe( 'Evening' );
+	} );
+
+	it( 'is the theme’s own styles once they are picked, and once a save left the site’s styles empty', () => {
+		expect(
+			nextStyleClaim( {
+				hasEdits: true,
+				saved: false,
+				current: 'Evening',
+				styles: {},
+				variations,
+			} )
+		).toBe( '' );
+		// A first save on the theme's own styles said nothing, and the second says ''.
+		const afterSave = nextStyleClaim( {
+			hasEdits: false,
+			saved: true,
+			atSave: undefined,
+			styles: { settings: {}, styles: {} },
+			variations,
+		} );
+		expect( afterSave ).toBe( '' );
+		expect(
+			nextStyleClaim( {
+				hasEdits: true,
+				saved: true,
+				current: afterSave,
+				styles: loose,
+				variations,
+			} )
+		).toBe( '' );
+	} );
+
+	it( 'is the variation a save was written into, for the save after it', () => {
+		// The site's styles are left equal to the variation as its file now reads.
+		const now = { ...evening, styles: tweaked.styles };
+		const afterSave = nextStyleClaim( {
+			hasEdits: false,
+			saved: true,
+			atSave: 'Evening',
+			styles: tweaked,
+			variations: [ now ],
+		} );
+		expect( afterSave ).toBe( 'Evening' );
+		expect(
+			nextStyleClaim( {
+				hasEdits: true,
+				saved: true,
+				current: afterSave,
+				styles: { styles: { ...tweaked.styles, spacing: { gap: 0 } } },
+				variations: [ now ],
+			} )
+		).toBe( 'Evening' );
+	} );
+
+	it( 'stands as the last save had it where that save left something on the site', () => {
+		expect(
+			nextStyleClaim( {
+				hasEdits: false,
+				saved: true,
+				atSave: 'Evening',
+				styles: loose,
+				variations,
+			} )
+		).toBe( 'Evening' );
+		expect(
+			nextStyleClaim( {
+				hasEdits: false,
+				saved: true,
+				atSave: undefined,
+				styles: loose,
+				variations,
+			} )
+		).toBeUndefined();
+	} );
+
+	it( 'goes back to what the last save had when a pick is undone', () => {
+		expect(
+			nextStyleClaim( {
+				hasEdits: false,
+				saved: true,
+				atSave: undefined,
+				current: 'Evening',
+				styles: loose,
+				variations,
+			} )
+		).toBeUndefined();
+	} );
+} );
+
+describe( 'styleSaveNotesOf', () => {
+	it( 'is every note of a save of styles, wherever it went', () => {
+		expect(
+			styleSaveNotesOf( {
+				pattern_builder_theme_save: {
+					path: 'theme.json',
+					notes: [ 'One.' ],
+				},
+			} )
+		).toEqual( [ 'One.' ] );
+		expect(
+			styleSaveNotesOf( {
+				pattern_builder_theme_save: { path: '', notes: [ 'Two.' ] },
+			} )
+		).toEqual( [ 'Two.' ] );
+		expect( styleSaveNotesOf( { id: 1 } ) ).toEqual( [] );
+	} );
+} );
+
+describe( 'siteSaveNotesOf', () => {
+	it( 'is why a save of styles wrote no file of the theme’s', () => {
+		expect(
+			siteSaveNotesOf( {
+				pattern_builder_theme_save: { path: '', notes: [ 'Why.' ] },
+			} )
+		).toEqual( [ 'Why.' ] );
+	} );
+
+	it( 'is nothing for a save that went to the theme, or to core', () => {
+		expect(
+			siteSaveNotesOf( {
+				pattern_builder_theme_save: {
+					path: 'theme.json',
+					notes: [ 'Note.' ],
+				},
+			} )
+		).toEqual( [] );
+		expect( siteSaveNotesOf( { id: 3 } ) ).toEqual( [] );
+		expect( siteSaveNotesOf( undefined ) ).toEqual( [] );
+	} );
+} );
+
+describe( 'wentToThemeOnly', () => {
+	const part = { kind: 'postType', name: 'wp_template_part', key: 'a//b' };
+	const styles = { kind: 'root', name: 'globalStyles', key: 12 };
+	const page = { kind: 'postType', name: 'page', key: 3 };
+
+	it( 'is true for templates, and for styles whose save wrote a file', () => {
+		expect( wentToThemeOnly( [ part ], false ) ).toBe( true );
+		expect( wentToThemeOnly( [ part, styles ], true ) ).toBe( true );
+	} );
+
+	it( 'is false when styles stayed on the site, or something else was saved', () => {
+		expect( wentToThemeOnly( [ part, styles ], false ) ).toBe( false );
+		expect( wentToThemeOnly( [ styles, page ], true ) ).toBe( false );
 	} );
 } );
 

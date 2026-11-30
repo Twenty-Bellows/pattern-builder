@@ -12,6 +12,7 @@ import { __, _n, _x, sprintf } from '@wordpress/i18n';
 import { addQueryArgs } from '@wordpress/url';
 
 import { warnOfWhatWasRemoved } from '../utils/createThemePattern';
+import { announceThemeStylesChanged } from '../utils/saveToTheme';
 import { instancesPath } from '../utils/patternDeletion';
 import {
 	addressOf,
@@ -252,6 +253,11 @@ export function addThemeTokens( type, id ) {
 		path: '/pattern-builder/v1/theme-tokens',
 		method: 'POST',
 		data: { type, id: String( id ) },
+	} ).then( ( result ) => {
+		// theme.json has changed under the editor's copy of the theme's styles.
+		announceThemeStylesChanged();
+
+		return result;
 	} );
 }
 

@@ -147,9 +147,9 @@ export const PatternBuilderConfiguration = () => {
 				onChange={ handleImportImagesToggle }
 			/>
 			<ToggleControl
-				label={ __( 'Save templates to the theme', 'pattern-builder' ) }
+				label={ __( 'Save to the theme', 'pattern-builder' ) }
 				help={ __(
-					'When enabled, saving a template or a template part in the Site Editor writes the theme’s file, and nothing is kept in the database. WordPress keeps no revisions of a template saved this way: the theme’s history is git. On a multisite network the theme is shared, so the file changes for every site that uses it.',
+					'When enabled, saving a template, a template part or styles in the Site Editor writes the theme’s files, and nothing is kept in the database. WordPress keeps no revisions of what is saved this way: the theme’s history is git. On a multisite network the theme is shared, so its files change for every site that uses it.',
 					'pattern-builder'
 				) }
 				checked={ saveToTheme }

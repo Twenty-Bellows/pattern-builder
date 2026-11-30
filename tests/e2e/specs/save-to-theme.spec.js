@@ -627,12 +627,12 @@ test.describe( 'The switch', () => {
 		await page.getByRole( 'button', { name: 'Configuration' } ).click();
 
 		const toggle = page.getByRole( 'checkbox', {
-			name: 'Save templates to the theme',
+			name: 'Save to the theme',
 		} );
 		await expect( toggle ).toBeChecked();
 		// What it costs is said once, here.
 		await expect(
-			page.getByText( 'WordPress keeps no revisions of a template' )
+			page.getByText( 'WordPress keeps no revisions of what is saved' )
 		).toBeVisible();
 
 		const answered = page.waitForResponse(
