@@ -7,6 +7,7 @@ const { test, expect, skipUnlessWordPress } = require( '../support' );
  * rewrites as soon as it shows it.
  */
 const SURVIVORS = join( __dirname, '../fixtures/save-to-theme-patterns' );
+const FONTS = join( __dirname, '../fixtures/fonts' );
 
 const HEADER = 'simple-theme//header';
 const HEADER_FILE = 'parts/header.html';
@@ -1992,17 +1993,32 @@ async function refuseStylesAsChanged( page ) {
 /**
  * Waits until nothing is saving.
  *
- * @param {import('@playwright/test').Page} page The page.
+ * @param {import('@playwright/test').Page} page      The page.
+ * @param {number}                          [timeout] How long to wait, in milliseconds.
  */
-async function settled( page ) {
+async function settled( page, timeout ) {
 	await page.waitForFunction(
 		() =>
 			window.wp.data
 				.select( 'core' )
 				.__experimentalGetEntitiesBeingSaved().length === 0 &&
-			! window.wp.data.select( 'core/editor' ).isSavingPost()
+			! window.wp.data.select( 'core/editor' ).isSavingPost(),
+		null,
+		timeout ? { timeout } : {}
 	);
 }
+
+/**
+ * Whether a request is the save or the read of one menu.
+ *
+ * @param {URL}    url The request's URL.
+ * @param {number} id  The menu's ID.
+ * @return {boolean} Whether it is of that menu, and of no other whose ID begins the same.
+ */
+const isOfMenu = ( url, id ) =>
+	new RegExp( `/wp/v2/navigation/${ id }(?:[?&]|$)` ).test(
+		decodeURIComponent( url.toString() )
+	);
 
 /**
  * The error notices and snackbars on screen.
@@ -2724,6 +2740,124 @@ test.describe( 'One Save that ends in several failures', () => {
 		).toBe( true );
 	} );
 
+	test( 'keeps a refusal of a part through a font installed from the Font Library', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		const refused =
+			'Nothing was saved, because the header holds what belongs to this site.';
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await editor.canvas
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.first()
+			.fill( 'Header, refused' );
+		await page.route(
+			( url ) =>
+				decodeURIComponent( url.toString() ).includes(
+					`/template-parts/${ HEADER }`
+				),
+			( route ) =>
+				isSave( route ) ? refuse( refused )( route ) : route.fallback()
+		);
+		await saveInSiteEditor( page );
+		await expect( notice( page, refused ) ).toBeVisible();
+		await settled( page );
+
+		// The Font Library is opened in the same page: on 7.2 from the Site Editor's
+		// navigation, and from the editor's Styles sidebar before it.
+		if ( site.isWordPress( '>= 7.2' ) ) {
+			await page
+				.getByRole( 'link', { name: 'Open Navigation' } )
+				.or( page.getByRole( 'button', { name: 'Open Navigation' } ) )
+				.first()
+				.click();
+			const navigation = page.getByRole( 'region', {
+				name: 'Navigation',
+			} );
+			await navigation.getByRole( 'button', { name: 'Back' } ).click();
+			await navigation
+				.getByRole( 'button', { name: 'Styles', exact: true } )
+				.click();
+		} else {
+			await page
+				.getByRole( 'region', { name: 'Editor top bar' } )
+				.getByRole( 'button', { name: 'Styles', exact: true } )
+				.click();
+		}
+		await page
+			.getByRole( 'button', { name: 'Typography', exact: true } )
+			.click();
+		await page
+			.getByRole( 'button', { name: /^(Manage|Add) fonts$/ } )
+			.click();
+		const library = page.getByRole( 'dialog', { name: 'Fonts' } );
+		await library.getByRole( 'tab', { name: 'Upload' } ).click();
+		await library
+			.locator( 'input[type="file"]' )
+			.setInputFiles( join( FONTS, 'pb-test-regular.woff2' ) );
+		await expect(
+			library.getByText( 'Fonts were installed successfully.' )
+		).toBeVisible();
+		await settled( page );
+		await page.keyboard.press( 'Escape' );
+		await expect( library ).toBeHidden();
+		await page.waitForTimeout( 1000 );
+
+		expect(
+			( await failures( page ) ).map( ( { content } ) => content )
+		).toEqual( [ refused ] );
+		expect(
+			await page.evaluate(
+				( id ) =>
+					window.wp.data
+						.select( 'core' )
+						.hasEditsForEntityRecord(
+							'postType',
+							'wp_template_part',
+							id
+						),
+				HEADER
+			)
+		).toBe( true );
+	} );
+
+	test( 'says a refusal whose words carry an HTML entity as they read', async ( {
+		admin,
+		editor,
+		page,
+	} ) => {
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await editor.canvas
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.first()
+			.fill( 'Header, refused' );
+		// The server builds its words from a title, whose entities stay encoded.
+		await page.route(
+			( url ) =>
+				decodeURIComponent( url.toString() ).includes(
+					`/template-parts/${ HEADER }`
+				),
+			( route ) =>
+				isSave( route )
+					? refuse(
+							'Nothing was saved, because it places the synced pattern “Tom &amp; Jerry”, which is stored on this site.'
+					  )( route )
+					: route.fallback()
+		);
+		await saveInSiteEditor( page );
+
+		const words =
+			'Nothing was saved, because it places the synced pattern “Tom & Jerry”, which is stored on this site.';
+		await expect( notice( page, words ) ).toBeVisible();
+		await settled( page );
+		await page.waitForTimeout( 1000 );
+		await expect( notice( page, words ) ).toHaveCount( 1 );
+		await expect( notice( page, /&amp;/ ) ).toHaveCount( 0 );
+		expect( panelFailures( await failures( page ) ) ).toEqual( [] );
+	} );
+
 	test( 'says nothing failed of a Save whose template went through on its second save', async ( {
 		admin,
 		editor,
@@ -2895,6 +3029,198 @@ test.describe( 'A menu saved in the same Save as a part that shows it', () => {
 				? 'The menu could not be saved.'
 				: 'Saving failed.',
 		] );
+		expect(
+			await page.evaluate(
+				( id ) =>
+					window.wp.data
+						.select( 'core' )
+						.hasEditsForEntityRecord(
+							'postType',
+							'wp_template_part',
+							id
+						),
+				HEADER
+			)
+		).toBe( true );
+		expect( browserErrors.filter( ( e ) => /Uncaught/.test( e ) ) ).toEqual(
+			[]
+		);
+	} );
+
+	test( 'that failed, while another menu of the Save took longer than the part waits, leaves the part unwritten and says so at once', async ( {
+		admin,
+		browserErrors,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		test.setTimeout( 120000 );
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		const menu = await menuOfFirstNavigation( page );
+		const other = await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/navigation',
+			data: { title: 'Slow menu', status: 'publish', content: '' },
+		} );
+		await page.evaluate(
+			async ( [ id, otherId, content ] ) => {
+				const { dispatch, resolveSelect } = window.wp.data;
+				await resolveSelect( 'core' ).getEntityRecord(
+					'postType',
+					'wp_navigation',
+					otherId
+				);
+				dispatch( 'core' ).editEntityRecord(
+					'postType',
+					'wp_navigation',
+					id,
+					{ content }
+				);
+				dispatch( 'core' ).editEntityRecord(
+					'postType',
+					'wp_navigation',
+					otherId,
+					{ title: 'Slow menu, renamed' }
+				);
+			},
+			[ menu, other.id, link ]
+		);
+		await editor.canvas
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.first()
+			.fill( 'Header, beside two menus' );
+		const header = await site.themeFile( HEADER_FILE );
+
+		// The part's menu fails at once. The other menu, which the part does not show,
+		// answers after the part has stopped waiting for menus.
+		await page.route(
+			( url ) => isOfMenu( url, menu ),
+			( route ) =>
+				isSave( route )
+					? fail( 'The menu could not be saved.' )( route )
+					: route.fallback()
+		);
+		await page.route(
+			( url ) => isOfMenu( url, other.id ),
+			async ( route ) => {
+				if ( isSave( route ) ) {
+					await new Promise( ( resolve ) =>
+						setTimeout( resolve, 22000 )
+					);
+				}
+				return route.fallback();
+			}
+		);
+		await saveInSiteEditor( page );
+
+		await expect(
+			notice( page, /a menu saved with it could not be saved/ )
+		).toBeVisible( { timeout: 10000 } );
+		await settled( page, 60000 );
+		await page.waitForTimeout( 1000 );
+		expect( await site.themeFile( HEADER_FILE ) ).toBe( header );
+		await expect(
+			notice( page, /a menu saved with it could not be saved/ )
+		).toHaveCount( 1 );
+		await expect( snackbar( page, 'Saved to theme' ) ).toHaveCount( 0 );
+		expect(
+			await page.evaluate(
+				( id ) =>
+					window.wp.data
+						.select( 'core' )
+						.hasEditsForEntityRecord(
+							'postType',
+							'wp_template_part',
+							id
+						),
+				HEADER
+			)
+		).toBe( true );
+		expect( browserErrors.filter( ( e ) => /Uncaught/.test( e ) ) ).toEqual(
+			[]
+		);
+	} );
+
+	test( 'whose read outlasts the part’s wait, leaves the part unwritten, and that is still said once the menu is saved', async ( {
+		admin,
+		browserErrors,
+		editor,
+		page,
+		site,
+	} ) => {
+		test.setTimeout( 120000 );
+		const loading = /a menu it shows was still loading/;
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		const menu = await menuOfFirstNavigation( page );
+		await page.evaluate(
+			( [ id, content ] ) =>
+				window.wp.data
+					.dispatch( 'core' )
+					.editEntityRecord( 'postType', 'wp_navigation', id, {
+						content,
+					} ),
+			[ menu, link ]
+		);
+		await editor.canvas
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.first()
+			.fill( 'Header, beside a slow read' );
+		const header = await site.themeFile( HEADER_FILE );
+
+		// The menu's save waits for the read, which ends after the part has stopped
+		// waiting for it.
+		await page.route(
+			( url ) => isOfMenu( url, menu ),
+			async ( route ) => {
+				if ( ! isSave( route ) ) {
+					await new Promise( ( resolve ) =>
+						setTimeout( resolve, 25000 )
+					);
+				}
+				return route.fallback();
+			}
+		);
+		await page.evaluate( ( id ) => {
+			const { dispatch, resolveSelect } = window.wp.data;
+			dispatch( 'core' ).invalidateResolution( 'getEntityRecord', [
+				'postType',
+				'wp_navigation',
+				id,
+			] );
+			resolveSelect( 'core' ).getEntityRecord(
+				'postType',
+				'wp_navigation',
+				id
+			);
+		}, menu );
+		await saveInSiteEditor( page );
+
+		await expect( notice( page, loading ) ).toBeVisible( {
+			timeout: 40000,
+		} );
+		await expect
+			.poll(
+				() =>
+					page.evaluate(
+						( id ) =>
+							window.wp.data
+								.select( 'core' )
+								.hasEditsForEntityRecord(
+									'postType',
+									'wp_navigation',
+									id
+								),
+						menu
+					),
+				{ timeout: 30000 }
+			)
+			.toBe( false );
+		await settled( page, 30000 );
+		await page.waitForTimeout( 1500 );
+		expect( await site.themeFile( HEADER_FILE ) ).toBe( header );
+		await expect( notice( page, loading ) ).toHaveCount( 1 );
+		expect( panelFailures( await failures( page ) ) ).toEqual( [] );
 		expect(
 			await page.evaluate(
 				( id ) =>
