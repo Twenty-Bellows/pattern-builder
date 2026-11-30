@@ -1144,9 +1144,9 @@ export function installSaveToThemeMonitor() {
 
 		const beingSaved =
 			select( coreStore ).__experimentalGetEntitiesBeingSaved?.() ?? [];
-		// The editor saves its own entity once more after the Save panel has, and is
-		// saving it from before the panel's saves start until after they end: still the
-		// same Save.
+		// The editor saves its own entity once more after the Save panel has, and counts
+		// as saving from before the panel's saves start: a moment between the two saves
+		// of that entity, when nothing else is saving, is still the same Save.
 		const editor = select( 'core/editor' );
 		const isSaving =
 			beingSaved.length > 0 ||
