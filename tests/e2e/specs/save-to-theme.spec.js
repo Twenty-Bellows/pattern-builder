@@ -1615,12 +1615,22 @@ test.describe( 'A template part someone else saved while it was open here', () =
 		);
 	} );
 
-	test( 'offers Save anyway for each file of one Save that changed', async ( {
+	/**
+	 * Opens the page template, changes it and the footer here, and changes both
+	 * files elsewhere before this editor saves them.
+	 *
+	 * @param {Object} fixtures        The test's fixtures.
+	 * @param {Object} fixtures.admin  The admin helper.
+	 * @param {Object} fixtures.editor The editor helper.
+	 * @param {Object} fixtures.page   The page.
+	 * @param {Object} fixtures.site   The site.
+	 */
+	async function changeBothFilesUnderTheEditor( {
 		admin,
 		editor,
 		page,
 		site,
-	} ) => {
+	} ) {
 		await openInSiteEditor(
 			{ admin, page },
 			'wp_template',
@@ -1654,7 +1664,6 @@ test.describe( 'A template part someone else saved while it was open here', () =
 				)
 		);
 
-		// Both files are changed elsewhere before this editor saves.
 		await site.writeThemeFile(
 			PAGE_FILE,
 			( await site.themeFile( PAGE_FILE ) ) +
@@ -1665,8 +1674,17 @@ test.describe( 'A template part someone else saved while it was open here', () =
 			( await site.themeFile( 'parts/footer.html' ) ) +
 				'\n<!-- wp:site-tagline /-->\n'
 		);
-		await saveInSiteEditor( page );
+	}
 
+	/**
+	 * Expects one refusal for each of the two files, each with its own Save anyway,
+	 * and none of WordPress's notices of the same failure, once every save of the
+	 * Save is answered: the editor saves the template it holds a second time, and
+	 * WordPress raises a notice for each of the two.
+	 *
+	 * @param {import('@playwright/test').Page} page The page.
+	 */
+	async function expectOneRefusalForEachFile( page ) {
 		for ( const file of [ 'templates/page.html', 'parts/footer.html' ] ) {
 			await expect(
 				notice(
@@ -1675,7 +1693,43 @@ test.describe( 'A template part someone else saved while it was open here', () =
 				)
 			).toBeVisible();
 		}
+		await page.waitForFunction(
+			() =>
+				window.wp.data
+					.select( 'core' )
+					.__experimentalGetEntitiesBeingSaved().length === 0 &&
+				! window.wp.data.select( 'core/editor' ).isSavingPost()
+		);
+
+		expect(
+			await page.evaluate( () =>
+				window.wp.data
+					.select( 'core/notices' )
+					.getNotices()
+					.filter( ( { status } ) => status === 'error' )
+					.map( ( { id } ) => id )
+					.sort()
+			)
+		).toEqual( [
+			'pattern-builder/save-to-theme-refused/wp_template/simple-theme//page',
+			'pattern-builder/save-to-theme-refused/wp_template_part/simple-theme//footer',
+		] );
+		await expect(
+			page.getByText( /Updating failed|Saving failed/ )
+		).toHaveCount( 0 );
 		await expect( noticeButton( page, 'Save anyway' ) ).toHaveCount( 2 );
+	}
+
+	test( 'offers Save anyway for each file of one Save that changed', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		await changeBothFilesUnderTheEditor( { admin, editor, page, site } );
+		await saveInSiteEditor( page );
+
+		await expectOneRefusalForEachFile( page );
 
 		await noticeButton( page, 'Save anyway' ).first().click();
 		await expect( noticeButton( page, 'Save anyway' ) ).toHaveCount( 1 );
@@ -1688,6 +1742,59 @@ test.describe( 'A template part someone else saved while it was open here', () =
 			.poll( () => site.themeFile( 'parts/footer.html' ) )
 			.toContain( 'Footer, changed here' );
 	} );
+
+	// The template is saved twice, by the Save panel and then by the editor, and
+	// each order of the three refusals ended with one of WordPress's notices left.
+	for ( const [ order, delays ] of [
+		[
+			'the part’s refusal comes between the template’s two',
+			{ page: [ 0, 1500 ], footer: [ 500 ] },
+		],
+		[
+			'the part’s refusal comes after the template’s two',
+			{ page: [ 0, 0 ], footer: [ 1500 ] },
+		],
+	] ) {
+		test( `says each refusal once and takes down WordPress’s notices when ${ order }`, async ( {
+			admin,
+			editor,
+			page,
+			site,
+		} ) => {
+			await changeBothFilesUnderTheEditor( {
+				admin,
+				editor,
+				page,
+				site,
+			} );
+
+			const answered = { page: 0, footer: 0 };
+			await page.route(
+				( url ) =>
+					/\/(templates\/simple-theme\/\/page|template-parts\/simple-theme\/\/footer)(\?|$)/.test(
+						decodeURIComponent( url.pathname + url.search )
+					),
+				async ( route ) => {
+					if ( route.request().method() !== 'POST' ) {
+						return route.fallback();
+					}
+					const which = route.request().url().includes( 'footer' )
+						? 'footer'
+						: 'page';
+					const delay = delays[ which ][ answered[ which ]++ ] ?? 0;
+					const response = await route.fetch();
+					await new Promise( ( resolve ) =>
+						setTimeout( resolve, delay )
+					);
+					await route.fulfill( { response } );
+				}
+			);
+			await saveInSiteEditor( page );
+
+			await expectOneRefusalForEachFile( page );
+			expect( answered ).toEqual( { page: 2, footer: 1 } );
+		} );
+	}
 
 	test( 'refuses this editor’s own Save until the person chooses to save anyway', async ( {
 		admin,

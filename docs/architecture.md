@@ -3285,7 +3285,14 @@ everything the library saved.
 
 **Why a save was refused.** WordPress says "Saving failed." and nothing more.
 The monitor shows the server's message in an error notice for a refusal in
-plain words, and takes down WordPress's.
+plain words, and takes down WordPress's notices of the same failure
+(`isRefusedFailure()`). One Save can raise two, in either order and before or
+after the refusals come back: the Save panel's snackbar, which carries the first
+failure's words, and "Updating failed." for the template the editor has open,
+which the editor saves a second time once the panel has. Each is taken down
+while a refusal shown for that Save says no less, and the second save of the
+template is part of the same Save: its refusal stays on screen until that save
+is answered, and is then replaced, or taken down if the save went through.
 
 **One notice on a customized template.** When the template or part open in the
 editor has `source: custom`, the switch is on and the theme can be written:

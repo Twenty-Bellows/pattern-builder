@@ -529,7 +529,12 @@ export function refusalMessage( error ) {
  * @param {string}                         savingFailed WordPress's "Saving failed.", in its own text domain.
  * @return {boolean} Whether the notice says no more than a refusal does.
  */
-export function isRefusedFailure( notice, refusals, currentPost, savingFailed ) {
+export function isRefusedFailure(
+	notice,
+	refusals,
+	currentPost,
+	savingFailed
+) {
 	if (
 		refusals.size === 0 ||
 		notice?.status !== 'error' ||

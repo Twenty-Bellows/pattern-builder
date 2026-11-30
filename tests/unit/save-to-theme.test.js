@@ -20,6 +20,7 @@ import {
 	isTemplateCreateRequest,
 	menuOfRequest,
 	isTemplateSaveRequest,
+	isRefusedFailure,
 	refusalMessage,
 	pathsOf,
 	savedToThemeMessage,
@@ -722,6 +723,117 @@ describe( 'refusalMessage', () => {
 			} )
 		).toBe( '' );
 		expect( refusalMessage( undefined ) ).toBe( '' );
+	} );
+} );
+
+describe( 'isRefusedFailure', () => {
+	const PAGE = 'Nothing was saved, because templates/page.html changed.';
+	const FOOTER = 'Nothing was saved, because parts/footer.html changed.';
+	const refusals = new Map( [
+		[ 'wp_template/theme//page', { message: PAGE } ],
+		[ 'wp_template_part/theme//footer', { message: FOOTER } ],
+	] );
+	const failed = 'Saving failed.';
+	const updating = {
+		id: 'editor-save',
+		status: 'error',
+		content: 'Updating failed. Keep this page open and try updating again.',
+	};
+
+	it( 'is the Save panel’s snackbar carrying the words of any refusal of the Save', () => {
+		for ( const message of [ PAGE, FOOTER ] ) {
+			expect(
+				isRefusedFailure(
+					{
+						id: 'site-editor-save-success',
+						status: 'error',
+						content: message,
+					},
+					refusals,
+					'wp_template/theme//page',
+					failed
+				)
+			).toBe( true );
+		}
+	} );
+
+	it( 'is a notice that says only that saving failed', () => {
+		expect(
+			isRefusedFailure(
+				{
+					id: 'site-editor-save-success',
+					status: 'error',
+					content: failed,
+				},
+				refusals,
+				'',
+				failed
+			)
+		).toBe( true );
+	} );
+
+	it( 'is the editor’s own notice when what the editor holds was refused', () => {
+		expect(
+			isRefusedFailure(
+				updating,
+				refusals,
+				'wp_template/theme//page',
+				failed
+			)
+		).toBe( true );
+		expect(
+			isRefusedFailure( updating, refusals, 'page/12', failed )
+		).toBe( false );
+	} );
+
+	it( 'is nothing when the Save had no refusal, and never a notice of the plugin’s or a success', () => {
+		expect(
+			isRefusedFailure(
+				{
+					id: 'site-editor-save-success',
+					status: 'error',
+					content: failed,
+				},
+				new Map(),
+				'',
+				failed
+			)
+		).toBe( false );
+		expect(
+			isRefusedFailure(
+				{
+					id: 'pattern-builder/save-to-theme-refused/wp_template/theme//page',
+					status: 'error',
+					content: PAGE,
+				},
+				refusals,
+				'wp_template/theme//page',
+				failed
+			)
+		).toBe( false );
+		expect(
+			isRefusedFailure(
+				{ ...updating, status: 'success' },
+				refusals,
+				'wp_template/theme//page',
+				failed
+			)
+		).toBe( false );
+	} );
+
+	it( 'is not a failure of something else in the same Save', () => {
+		expect(
+			isRefusedFailure(
+				{
+					id: 'site-editor-save-success',
+					status: 'error',
+					content: 'Sorry, you are not allowed to edit this page.',
+				},
+				refusals,
+				'wp_template/theme//page',
+				failed
+			)
+		).toBe( false );
 	} );
 } );
 
