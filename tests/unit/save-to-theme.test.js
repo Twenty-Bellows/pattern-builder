@@ -859,6 +859,30 @@ describe( 'isRefusedFailure', () => {
 		).toBe( false );
 	} );
 
+	it( 'knows a refusal’s words with their entities decoded, as WordPress says them', () => {
+		const decode = ( text ) =>
+			text.replace( /&#8220;/g, '“' ).replace( /&#8221;/g, '”' );
+		const quoted =
+			'Nothing was saved, because it places &#8220;Probe&#8221;.';
+		const encoded = {
+			...save,
+			refusedWords: new Set( [ quoted ] ),
+			everyFailureRefused: true,
+			decode,
+		};
+		const notice = {
+			id: 'a-generated-id',
+			status: 'error',
+			content:
+				'Saving failed. Nothing was saved, because it places “Probe”.',
+		};
+
+		expect( isRefusedFailure( notice, encoded ) ).toBe( true );
+		expect(
+			isRefusedFailure( notice, { ...encoded, decode: undefined } )
+		).toBe( false );
+	} );
+
 	it( 'is not a notice of another failure that is not the Save’s', () => {
 		expect(
 			isRefusedFailure(
@@ -899,6 +923,32 @@ describe( 'panelWordsInstead', () => {
 		expect( panelWordsInstead( panel( REFUSED ), save ) ).toBe(
 			'Saving failed.'
 		);
+	} );
+
+	it( 'compares and says the words with their entities decoded, as WordPress says them', () => {
+		const decode = ( text ) => text.replace( /&amp;/g, '&' );
+		const words = { ...save, decode };
+
+		expect(
+			panelWordsInstead( panel( 'The header &amp; footer.' ), {
+				...words,
+				refusedWords: new Set( [ 'The header &amp; footer.' ] ),
+				otherWords: 'Menus &amp; pages could not be saved.',
+			} )
+		).toBe( 'Menus & pages could not be saved.' );
+		expect(
+			panelWordsInstead( panel( 'The header & footer.' ), {
+				...words,
+				refusedWords: new Set( [ 'The header &amp; footer.' ] ),
+			} )
+		).toBe( 'Saving failed.' );
+		expect(
+			panelWordsInstead( panel( 'The header & footer.' ), {
+				...words,
+				refusedWords: new Set( [ 'The header & footer.' ] ),
+				otherWords: 'The header &amp; footer.',
+			} )
+		).toBe( '' );
 	} );
 
 	it( 'is nothing for a notice that says no refusal’s words, or is not the panel’s', () => {

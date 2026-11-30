@@ -115,11 +115,27 @@ let saveEnded = true;
 let continuing = 0;
 
 /**
- * Whether a menu failed to save in this Save. Every save of a template that follows in
- * the same Save is refused, the editor's second save of its own entity among them, which
- * starts once no menu is saving any more.
+ * Whether the Save in progress is one the person started, and has yet to end.
  */
-let menuFailed = false;
+let personSave = false;
+
+/**
+ * The menus saved in this Save, by ID, and those of them whose save failed. A menu that
+ * failed refuses the saves of the templates that show it for the rest of the Save.
+ *
+ * @type {Set<number>}
+ */
+const menusOfSave = new Set();
+const menusFailed = new Set();
+
+/**
+ * The templates refused in this Save for a menu, by `postType/id`, with the words: their
+ * saves that follow in the same Save are refused too, the editor's second save of its own
+ * entity among them.
+ *
+ * @type {Map<string, string>}
+ */
+const refusedForMenu = new Map();
 
 /**
  * Whether a styles save of the save in progress wrote a theme file.
@@ -393,7 +409,7 @@ function showNotes( saves ) {
 export function announceSaves() {
 	const saves = unannounced;
 	unannounced = [];
-	saveEnded = true;
+	endSave();
 
 	const message = savedToThemeMessage( pathsOf( saves ) );
 	if ( message ) {
@@ -411,7 +427,7 @@ export function announceSaves() {
  */
 function endSaveOnceAnswered() {
 	setTimeout( () => {
-		saveEnded = true;
+		endSave();
 	} );
 }
 
@@ -481,7 +497,7 @@ function replaceCoreNotice() {
 	}
 	if ( ! seenNotices.has( notice ) ) {
 		seenNotices.add( notice );
-		saveEnded = true;
+		endSave();
 	}
 	if ( unannounced.length === 0 ) {
 		return;
@@ -558,6 +574,26 @@ function forgetRefusal( entity ) {
 
 	refusals.delete( entity );
 	takeDownUnlessShared( refusal.notice );
+}
+
+/**
+ * Ends the Save. One the person started takes down the refusals of what it left out: the
+ * Save panel still lists each as unsaved, and its reason is said again when it is saved.
+ */
+function endSave() {
+	saveEnded = true;
+	if ( ! personSave ) {
+		return;
+	}
+	personSave = false;
+
+	for ( const [ entity, { record } ] of [ ...refusals ] ) {
+		if (
+			! saving.has( `${ record.kind }/${ record.name }/${ record.key }` )
+		) {
+			forgetRefusal( entity );
+		}
+	}
 }
 
 /**
@@ -663,6 +699,26 @@ function sayRefusal( { kind, name, key }, error, message ) {
 }
 
 /**
+ * Text with its HTML entities decoded, as WordPress decodes the words of a failure before
+ * it says them: with its own `decodeEntities()` where the page has it.
+ *
+ * @param {string} text Text that may hold entities.
+ * @return {string} The text.
+ */
+function decodeEntities( text ) {
+	const decode = window.wp?.htmlEntities?.decodeEntities;
+	if ( decode ) {
+		return decode( text );
+	}
+
+	// A detached textarea's content is never markup, so nothing in it runs.
+	const area = document.createElement( 'textarea' );
+	area.innerHTML = text;
+
+	return area.value;
+}
+
+/**
  * Shows the server's reason when a save of a template or of styles was refused, and takes
  * down the editor's notices that say only that saving failed. With the switch on, the
  * server takes every save of styles, a theme it cannot write included, so a refusal is
@@ -722,7 +778,7 @@ function reportRefusals() {
 				notice.content === savingFailed
 		)
 	) {
-		saveEnded = true;
+		endSave();
 	}
 
 	if ( refusals.size === 0 && refusedWords.size === 0 ) {
@@ -751,6 +807,7 @@ function reportRefusals() {
 		everyFailureRefused: others.length === 0,
 		otherWords: others.find( ( { error } ) => error.message )?.error
 			.message,
+		decode: decodeEntities,
 	};
 
 	for ( const notice of theirs ) {
@@ -816,65 +873,199 @@ export async function refreshThemeStyles() {
 const MENU_WAIT = 20000;
 
 /**
- * Resolves once the menus saved with a template are saved, and fails the template's save
- * when one of them was not.
+ * The reads of a menu WordPress takes the menu's lock for: of the menu, of its revisions,
+ * and of any list of menus. A save of the menu waits for each to end before it starts.
+ */
+const MENU_READS = [
+	'getEntityRecord',
+	'getEntityRecords',
+	'getRevisions',
+	'getRevision',
+];
+
+/**
+ * Whether WordPress is reading a menu, so a save of it waits.
+ *
+ * @param {number|string} key The menu's ID.
+ * @return {boolean} Whether a read that holds its lock is under way.
+ */
+function isMenuBeingRead( key ) {
+	const resolvers = select( coreStore ).getCachedResolvers?.() ?? {};
+	let reading = false;
+
+	for ( const selector of MENU_READS ) {
+		resolvers[ selector ]?.forEach?.( ( state, args ) => {
+			if (
+				state?.status === 'resolving' &&
+				args?.[ 0 ] === 'postType' &&
+				args?.[ 1 ] === 'wp_navigation' &&
+				( selector === 'getEntityRecords' ||
+					String( args[ 2 ] ) === String( key ) )
+			) {
+				reading = true;
+			}
+		} );
+	}
+
+	return reading;
+}
+
+/**
+ * The menus a Save has not been answered for: those saving, and those with changes to save
+ * that WordPress is reading. The editor starts every save of one Save in one turn, and a
+ * menu's waits for a read of it to end; once the read ends, the menu is saving if it is in
+ * the Save.
+ *
+ * @return {string[]} Their IDs.
+ */
+function menusUnanswered() {
+	const core = select( coreStore );
+	const inFlight = ( core.__experimentalGetEntitiesBeingSaved?.() ?? [] )
+		.filter( ( { name } ) => name === 'wp_navigation' )
+		.map( ( { key } ) => String( key ) );
+	const held = ( core.__experimentalGetDirtyEntityRecords?.() ?? [] )
+		.filter(
+			( { name, key } ) =>
+				name === 'wp_navigation' &&
+				! inFlight.includes( String( key ) ) &&
+				isMenuBeingRead( key )
+		)
+		.map( ( { key } ) => String( key ) );
+
+	return [ ...inFlight, ...held ];
+}
+
+/**
+ * The blocks on screen, each with the blocks inside it. A template part's blocks are a
+ * list of the part's own, which the template's tree does not hold, so each block is asked
+ * for the blocks inside it.
+ *
+ * @param {string} [clientId] The block whose blocks to list; none for the document's.
+ * @return {Object[]} The blocks.
+ */
+function blocksOnScreen( clientId ) {
+	return ( select( 'core/block-editor' )?.getBlocks?.( clientId ) ?? [] ).map(
+		( block ) => ( {
+			...block,
+			innerBlocks: blocksOnScreen( block.clientId ),
+		} )
+	);
+}
+
+/**
+ * The document the editor has open.
+ *
+ * @return {{postType: string, id: string}} Its post type and ID.
+ */
+function documentOnScreen() {
+	const editor = select( 'core/editor' );
+
+	return {
+		postType: editor?.getCurrentPostType?.(),
+		id: editor?.getCurrentPostId?.(),
+	};
+}
+
+/**
+ * Whether a template being saved shows any of some menus: by its own blocks on screen, or,
+ * for one that is not on screen, by the markup being saved.
+ *
+ * @param {?{postType: string, id: string}} template The template.
+ * @param {Array<number|string>}            menus    The menus' IDs.
+ * @param {string|undefined}                content  The markup being saved, if any.
+ * @return {boolean} Whether one of its Navigation blocks shows one of them.
+ */
+function showsMenu( template, menus, content ) {
+	if ( ! template || menus.length === 0 ) {
+		return false;
+	}
+
+	const key = `${ template.postType }/${ template.id }`;
+	const theme = select( coreStore ).getCurrentTheme?.()?.stylesheet ?? '';
+	const blocks = blocksOnScreen();
+	const root = documentOnScreen();
+	let saved;
+
+	return menus.some( ( menu ) => {
+		if (
+			templatesShowingMenu( blocks, menu, root, theme ).some(
+				( owner ) => `${ owner.postType }/${ owner.id }` === key
+			)
+		) {
+			return true;
+		}
+		if ( typeof content !== 'string' ) {
+			return false;
+		}
+		if ( saved === undefined ) {
+			try {
+				saved = parse( content );
+			} catch {
+				saved = [];
+			}
+		}
+
+		return templatesShowingMenu( saved, menu, template, theme ).length > 0;
+	} );
+}
+
+/**
+ * Resolves once the menus of the Save are answered, and fails a template's save when a
+ * menu it shows was not saved.
  *
  * A menu named by a Navigation block is written into the template's file, from the menu as
  * the site holds it. One Save sends the template and the menu at the same moment, and a
- * template that arrived first, or went on after a menu that failed, would be written with
- * the menu as it was before. A menu that failed stays failed for the rest of its Save.
+ * template that arrived first, or went on after a menu it shows failed, would be written
+ * with the menu as it was before. A menu that failed refuses each template that shows it
+ * for the rest of its Save, and so does a template already refused for one.
  *
- * @return {Promise<void>} Settles when the menus are saved.
+ * @param {?{postType: string, id: string}} template The template being saved.
+ * @param {string|undefined}                content  The markup being saved, if any.
+ * @return {Promise<void>} Settles when the menus are answered.
  */
-function menusSaved() {
-	const waited = new Map();
-	const savingMenus = () =>
-		(
-			select( coreStore ).__experimentalGetEntitiesBeingSaved?.() ?? []
-		).filter( ( { name } ) => name === 'wp_navigation' );
-	const refusal = ( message ) => ( {
-		code: 'pattern_builder_menu_not_saved',
-		message,
-		data: { status: 409 },
-	} );
+function menusSaved( template, content ) {
+	const key = template ? `${ template.postType }/${ template.id }` : '';
+	const refuse = ( message, reject ) => {
+		if ( key ) {
+			refusedForMenu.set( key, message );
+		}
+		reject( {
+			code: 'pattern_builder_menu_not_saved',
+			message,
+			data: { status: 409 },
+		} );
+	};
 
 	return new Promise( ( resolve, reject ) => {
 		const started = Date.now();
 		const check = () => {
-			const menus = savingMenus();
-			menus.forEach( ( menu ) => waited.set( menu.key, menu ) );
-			if (
-				! menus.length &&
-				[ ...waited.values() ].some( ( { kind, name, key } ) =>
-					select( coreStore ).getLastEntitySaveError(
-						kind,
-						name,
-						key
-					)
-				)
-			) {
-				menuFailed = true;
+			if ( refusedForMenu.has( key ) ) {
+				refuse( refusedForMenu.get( key ), reject );
+				return;
 			}
 
-			if ( menus.length && Date.now() - started > MENU_WAIT ) {
-				reject(
-					refusal(
+			const unanswered = menusUnanswered();
+			if ( unanswered.length && Date.now() - started <= MENU_WAIT ) {
+				setTimeout( check, 50 );
+			} else if ( unanswered.length ) {
+				if ( showsMenu( template, unanswered, content ) ) {
+					refuse(
 						__(
 							'The template was not saved, because a menu saved with it had not finished saving, and its file would have been written with the menu as it was. Save again.',
 							'pattern-builder'
-						)
-					)
-				);
-			} else if ( menus.length ) {
-				setTimeout( check, 50 );
-			} else if ( menuFailed ) {
-				reject(
-					refusal(
-						__(
-							'The template was not saved, because a menu saved with it could not be saved, and its file would have been written with the menu as it was. Save again.',
-							'pattern-builder'
-						)
-					)
+						),
+						reject
+					);
+				} else {
+					resolve();
+				}
+			} else if ( showsMenu( template, [ ...menusFailed ], content ) ) {
+				refuse(
+					__(
+						'The template was not saved, because a menu saved with it could not be saved, and its file would have been written with the menu as it was. Save again.',
+						'pattern-builder'
+					),
+					reject
 				);
 			} else {
 				resolve();
@@ -1101,19 +1292,8 @@ function followMenus() {
 		menusJustSaved.clear();
 		followingMenus = false;
 
-		const editor = select( 'core/editor' );
-		const postType = editor?.getCurrentPostType?.();
-		const root = { postType, id: editor?.getCurrentPostId?.() };
-		// A template part's blocks are a list of the part's own, which the template's
-		// tree does not hold: each block is asked for the blocks inside it.
-		const inside = ( clientId ) =>
-			(
-				select( 'core/block-editor' )?.getBlocks?.( clientId ) ?? []
-			).map( ( block ) => ( {
-				...block,
-				innerBlocks: inside( block.clientId ),
-			} ) );
-		const blocks = inside();
+		const root = documentOnScreen();
+		const blocks = blocksOnScreen();
 		const theme = core.getCurrentTheme?.()?.stylesheet ?? '';
 		let saved = false;
 
@@ -1155,7 +1335,7 @@ function followMenus() {
 				} catch ( error ) {
 					// Said here, as what it is: nobody's Save failed.
 					reported.add( error );
-					saveEnded = true;
+					endSave();
 					const message = refusalMessage( error );
 					if ( message ) {
 						dispatch( noticesStore ).createWarningNotice( message, {
@@ -1306,7 +1486,10 @@ export function installSaveToThemeMonitor() {
 					return body;
 				},
 				( error ) => {
-					menuFailed = true;
+					const menu = menuOfRequest( options );
+					if ( menusOfSave.has( menu ) ) {
+						menusFailed.add( menu );
+					}
 					throw error;
 				}
 			);
@@ -1317,15 +1500,18 @@ export function installSaveToThemeMonitor() {
 		}
 
 		const template = templateOfRequest( options );
-		if ( template ) {
-			templateSaveSent.set(
-				`${ template.postType }/${ template.id }`,
-				Date.now()
-			);
-		}
 
-		return menusSaved()
-			.then( () => withEvidence( options ) )
+		return menusSaved( template, options.data?.content )
+			.then( () => {
+				if ( template ) {
+					templateSaveSent.set(
+						`${ template.postType }/${ template.id }`,
+						Date.now()
+					);
+				}
+
+				return withEvidence( options );
+			} )
 			.then( ( evidenced ) => next( evidenced ) )
 			.then( async ( body ) => {
 				dropPreloadedLists();
@@ -1393,15 +1579,27 @@ let changedWhileWatching = false;
 const MAX_PASSES = 20;
 
 /**
- * Begins a Save the person started. A refusal of the last one stands while its entity
+ * Begins a Save the person started. What a menu that failed refuses is of one Save, so it
+ * is forgotten whether or not the last Save was seen to end, and so is the warning that a
+ * part was not updated after a menu. A refusal of the last Save stands while its entity
  * still holds the edits it was refused with: until that entity is saved in this Save,
- * whose answer then decides, or for as long as it is left out.
+ * whose answer then decides, or until this Save ends without it.
  */
 function beginSave() {
+	menusOfSave.clear();
+	menusFailed.clear();
+	refusedForMenu.clear();
+	if ( isUp( NOT_FOLLOWED_NOTICE ) ) {
+		dispatch( noticesStore ).removeNotice( NOT_FOLLOWED_NOTICE );
+	}
+
+	if ( ! saveEnded ) {
+		return;
+	}
 	saveEnded = false;
+	personSave = true;
 	saving.clear();
 	refusedWords.clear();
-	menuFailed = false;
 	stylesWentToTheme = false;
 
 	const { hasEditsForEntityRecord } = select( coreStore );
@@ -1434,12 +1632,14 @@ function watchSaves() {
 		beingSaved.length > 0 ||
 		Boolean( editor?.isSavingPost?.() && ! editor?.isAutosavingPost?.() );
 
-	if ( isSaving && ! wasSaving && saveEnded ) {
-		// The notices on screen are an earlier save's, however long they stay.
-		select( noticesStore )
-			.getNotices()
-			.forEach( ( notice ) => earlierNotices.add( notice ) );
-		replaced.clear();
+	if ( isSaving && ! wasSaving ) {
+		if ( saveEnded ) {
+			// The notices on screen are an earlier save's, however long they stay.
+			select( noticesStore )
+				.getNotices()
+				.forEach( ( notice ) => earlierNotices.add( notice ) );
+			replaced.clear();
+		}
 		if ( continuing === 0 ) {
 			beginSave();
 		}
@@ -1448,6 +1648,9 @@ function watchSaves() {
 
 	for ( const { kind, name, key } of beingSaved ) {
 		saving.set( `${ kind }/${ name }/${ key }`, { kind, name, key } );
+		if ( name === 'wp_navigation' ) {
+			menusOfSave.add( Number( key ) );
+		}
 	}
 
 	if ( canSaveToTheme( window.patternBuilderSettings ) ) {
@@ -1540,15 +1743,10 @@ export async function resetTemplate( record ) {
 		);
 	} finally {
 		// WordPress raises no notice for it.
-		saveEnded = true;
+		endSave();
 	}
 }
 
-/**
- * Raises one notice on a template or part that has something saved on the site the
- * theme's file doesn't, with the two ways out of that: Save to theme, and Reset, which
- * asks first.
- */
 /**
  * Writes all the site's styles hold into the theme, on the person's word: every save
  * before this one wrote what it changed, and left what was there.
@@ -1594,7 +1792,7 @@ export async function saveStylesToTheme( id ) {
 	} finally {
 		savingEverything = false;
 		// WordPress raises no notice for it.
-		saveEnded = true;
+		endSave();
 	}
 }
 
@@ -1683,6 +1881,13 @@ const CustomizedStyles = () => {
 	return null;
 };
 
+/**
+ * Starts the monitor, and raises one notice on a template or part that has something saved
+ * on the site the theme's file doesn't, with the two ways out of that: Save to theme, and
+ * Reset, which asks first.
+ *
+ * @return {Element} The confirmation Reset asks for, or what is said of styles.
+ */
 export const SaveToThemeMonitor = () => {
 	const [ , refresh ] = useState( 0 );
 	const [ resetting, setResetting ] = useState( false );

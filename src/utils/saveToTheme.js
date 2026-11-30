@@ -542,11 +542,19 @@ export const SAVE_PANEL_NOTICE = 'site-editor-save-success';
  * @param {string}                         save.currentPost         The editor's own entity, as `name/key`.
  * @param {string}                         save.savingFailed        WordPress's "Saving failed.", in its own text domain.
  * @param {boolean}                        save.everyFailureRefused Whether every entity of it that failed was refused.
+ * @param {Function}                       [save.decode]            Decodes HTML entities, which WordPress does to the words it says.
  * @return {boolean} Whether the notice says no more than the refusals do.
  */
 export function isRefusedFailure(
 	notice,
-	{ refusals, refusedWords, currentPost, savingFailed, everyFailureRefused }
+	{
+		refusals,
+		refusedWords,
+		currentPost,
+		savingFailed,
+		everyFailureRefused,
+		decode = String,
+	}
 ) {
 	if (
 		notice?.status !== 'error' ||
@@ -563,8 +571,9 @@ export function isRefusedFailure(
 		refusedWords.size > 0 &&
 		everyFailureRefused &&
 		( notice.id === SAVE_PANEL_NOTICE ||
-			String( notice.content ?? '' ) === savingFailed ||
-			saysAny( notice, refusedWords ) )
+			decode( String( notice.content ?? '' ) ) ===
+				decode( savingFailed ) ||
+			saysAny( notice, refusedWords, decode ) )
 	);
 }
 
@@ -578,37 +587,39 @@ export function isRefusedFailure(
  * @param {Set<string>} save.refusedWords The words of every refusal said in the Save.
  * @param {string}      save.otherWords   The words of its first failure that was not a refusal, if any had words.
  * @param {string}      save.savingFailed WordPress's "Saving failed.", in its own text domain.
- * @return {string} The words to say instead; empty to leave the notice as it is.
+ * @param {Function}    [save.decode]     Decodes HTML entities, which WordPress does to the words it says.
+ * @return {string} The words to say instead, decoded; empty to leave the notice as it is.
  */
 export function panelWordsInstead(
 	notice,
-	{ refusedWords, otherWords, savingFailed }
+	{ refusedWords, otherWords, savingFailed, decode = String }
 ) {
 	if (
 		notice?.id !== SAVE_PANEL_NOTICE ||
 		notice.status !== 'error' ||
-		! saysAny( notice, refusedWords )
+		! saysAny( notice, refusedWords, decode )
 	) {
 		return '';
 	}
 
-	const words = otherWords || savingFailed;
+	const words = decode( otherWords || savingFailed );
 
-	return words === String( notice.content ?? '' ) ? '' : words;
+	return words === decode( String( notice.content ?? '' ) ) ? '' : words;
 }
 
 /**
- * Whether a notice carries any of some words.
+ * Whether a notice carries any of some words, each side with its entities decoded.
  *
  * @param {Object}      notice A notice in the store.
  * @param {Set<string>} words  The words.
+ * @param {Function}    decode Decodes HTML entities.
  * @return {boolean} Whether its content holds one of them.
  */
-function saysAny( notice, words ) {
-	const content = String( notice?.content ?? '' );
+function saysAny( notice, words, decode ) {
+	const content = decode( String( notice?.content ?? '' ) );
 
 	return [ ...words ].some(
-		( message ) => message !== '' && content.includes( message )
+		( message ) => message !== '' && content.includes( decode( message ) )
 	);
 }
 
