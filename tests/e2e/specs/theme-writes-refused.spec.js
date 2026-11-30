@@ -511,19 +511,39 @@ for ( const host of HOSTS ) {
 						.__experimentalGetEntitiesBeingSaved().length === 0 &&
 					! window.wp.data.select( 'core/editor' ).isSavingPost()
 			);
+			const refusals = await page.evaluate(
+				( reason ) =>
+					window.wp.data
+						.select( 'core/notices' )
+						.getNotices()
+						.filter( ( { content } ) =>
+							String( content ).includes( reason )
+						)
+						.map( ( { id: noticeId, content } ) => ( {
+							id: noticeId,
+							content: String( content ),
+						} ) ),
+				host.reason
+			);
+			// A refusal is said once per wording. Where the reason names no file the
+			// part and the styles share one notice, the styles' own; where it names the
+			// file, each file refused has its own notice.
 			expect(
-				await page.evaluate(
-					( reason ) =>
-						window.wp.data
-							.select( 'core/notices' )
-							.getNotices()
-							.filter( ( { content } ) =>
-								String( content ).includes( reason )
-							)
-							.map( ( { id: noticeId } ) => noticeId ),
-					host.reason
-				)
-			).toEqual( [ 'pattern-builder/styles-refused' ] );
+				refusals.map( ( { id: noticeId } ) => noticeId )
+			).toContain( 'pattern-builder/styles-refused' );
+			expect(
+				new Set( refusals.map( ( { content } ) => content ) ).size
+			).toBe( refusals.length );
+			if ( host.blocked === 'read-only' ) {
+				expect( refusals ).toHaveLength( 2 );
+				expect(
+					refusals.some( ( { content } ) =>
+						content.includes( 'parts/header.html' )
+					)
+				).toBe( true );
+			} else {
+				expect( refusals ).toHaveLength( 1 );
+			}
 			await expect(
 				page.getByText( /Saving failed|Updating failed/ )
 			).toHaveCount( 0 );
