@@ -811,11 +811,12 @@ class Pattern_Builder_API {
 	}
 
 	/**
-	 * Re-writes every theme pattern file, applying localization and image import options
-	 * across the whole theme at once.
+	 * Re-writes every pattern file of the active theme, applying localization and image
+	 * import options across the whole theme at once.
 	 *
 	 * Nobody is editing any one pattern here, so a pattern a save made of a template's media
-	 * keeps the line that says so, and stays the template's own.
+	 * keeps the line that says so, and stays the template's own; and a parent theme's pattern
+	 * is left where it is, since writing it would put a copy of it in the active theme.
 	 *
 	 * @param \WP_REST_Request $request The request.
 	 * @return WP_REST_Response|WP_Error The counts, or the guard's refusal before any write.
@@ -837,7 +838,14 @@ class Pattern_Builder_API {
 			$options['import_images'] = false;
 		}
 
-		$patterns  = $this->store->get_theme_patterns();
+		$patterns  = array_values(
+			array_filter(
+				$this->store->get_theme_patterns(),
+				static function ( $pattern ) {
+					return 'active' === Pattern_Builder_Security::theme_of( (string) $pattern->filePath ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+				}
+			)
+		);
 		$processed = 0;
 		$errors    = array();
 		$changed   = array();

@@ -1612,6 +1612,20 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 		$this->assertSame( $before, $this->snapshot( $this->child ) );
 	}
 
+	public function test_reprocessing_the_theme_patterns_rewrites_the_active_themes_and_copies_none_of_the_parents() {
+		$own    = $this->pattern_file( $this->child, 'hero.php', 'pb-template-test/hero' );
+		$parent = $this->pattern_file( $this->parent, 'banner.php', 'pb-template-test/banner' );
+		$kept   = file_get_contents( $parent ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+
+		$response = $this->reprocess();
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertTrue( $response->get_data()['success'] );
+		$this->assertFileExists( $own );
+		$this->assertSame( array( $own ), glob( $this->child . '/patterns/*.php' ) );
+		$this->assertSame( $kept, file_get_contents( $parent ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+	}
+
 	public function test_delete_duplicate_and_rename_answer_the_guard_with_file_changes_off() {
 		new Pattern_Builder_API();
 		do_action( 'rest_api_init' );
