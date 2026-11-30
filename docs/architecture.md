@@ -2112,7 +2112,8 @@ stops treating the theme as a block theme. A template a plugin registered is rea
 ## Save goes to the theme
 
 While the switch is on, saving a template, a template part or styles in the Site
-Editor writes the theme's files. There is no export step, and nothing is left in
+Editor writes the theme's files, and a font the styles use from the Font Library
+is copied into the theme with them. There is no export step, and nothing is left in
 the database to render in place of a file afterwards. The person uses
 WordPress's own Save. What follows is a template's save; a save of styles
 differs where [Styles](#styles) says.
@@ -2899,6 +2900,22 @@ show it as chosen. A parent theme's variation saved from a child theme is
 written into the child under the same file name, which WordPress reads in place
 of the parent's.
 
+**A variation's list of presets stands in place of `theme.json`'s**, so a
+variation that has no palette, no font sizes or no fonts of its own shows the
+theme's, and a list written into its file must hold them. Where the variation
+has no list at a path, the list a save changes is `theme.json`'s (the parent's
+and the child's together), which is also what the editor was handed: a color
+the person adds is written after the theme's colors, one they change is written
+with the rest as `theme.json` has them, a list that came back unchanged is
+not written at all, and a list that came back empty empties the variation's.
+The one empty list that says nothing is one core made of the variation itself,
+as it makes of a spacing scale with no steps: it comes back as it went out.
+
+A save that may take nothing out of a file (Save to theme of everything, or a
+client that names no base) keeps a variation's presets as it keeps the theme's,
+and the list as it was sent stays in the site's styles, where the note says it
+does.
+
 **What is removed** is what the save shows removed: there before, absent from
 the request. A preset the list no longer has goes from the file's list, and a
 value a variation set and the styles no longer hold goes from the variation's
@@ -2996,10 +3013,11 @@ the same before and after:
 **What stays on the site**, in the post, with a note in the response, beside
 what stood there before the save and a list a preset brought:
 
-- a font family whose files are in the uploads folder. Its faces point at this
-  site, and bringing a font into the theme is another piece of work. Styles that
-  use the family are folded all the same, and go on working because the family
-  is still in the site's styles;
+- a font family from the Font Library that no style uses, a face of a font
+  family whose file is anywhere but the site's fonts folder, and a theme's font
+  turned off in the Font Library, all of which [Fonts](#fonts) says more about.
+  Styles that use a family are folded all the same, and go on working because
+  the face is still in the site's styles;
 - a change to WordPress's own default presets, which a theme's file has nowhere
   to say;
 - a preset the person added under the slug of one of WordPress's own, while the
@@ -3015,27 +3033,169 @@ what stood there before the save and a list a preset brought:
   as a path from the root into the uploads folder. That includes CSS with such a
   `url()`. The value stays whole; nothing is rewritten.
 
-A background image from the media library is the exception: its file is copied
-into `assets/images/` through `Pattern_Builder_Assets`, and the file gets
-`file:./assets/images/…`, which WordPress resolves against the theme. No
-background image is written with an attachment's ID, wherever its file is.
+Two things that point at this site are brought into the theme instead. A
+background image from the media library is copied into `assets/images/` through
+`Pattern_Builder_Assets`, and the file gets `file:./assets/images/…`, which
+WordPress resolves against the theme. No background image is written with an
+attachment's ID, wherever its file is. A font from the Font Library is copied
+into `assets/fonts/`, as [Fonts](#fonts) describes.
 
 **If the write fails, the save fails**, as for a template, and the post is not
 touched. If the post can't be updated after the file was written, the file is
-put back as it was and an image brought in is taken out, so a failed save leaves
-the theme as it found it.
+put back as it was and an image or a font brought in is taken out, so a failed
+save leaves the theme as it found it.
 
 **The answer is core's own**: the post as it now stands, prepared by the same
 controller, which for an emptied post is empty `settings` and `styles`. A save
 that wrote a file adds the `pattern_builder_theme_save` field and the header a
-template's save carries, naming `theme.json` or the variation's file. A save
-that wrote no file and left something on the site has the field with an empty
-path and the notes that say what and why. Either way the field carries `base`,
-the value the next save of styles is to send back.
+template's save carries, naming `theme.json` or the variation's file, and in
+`files` the font files it brought into the theme. A save that wrote no file and
+left something on the site has the field with an empty path and the notes that
+say what and why. Either way the field carries `base`, the value the next save
+of styles is to send back.
 
 **Styles that were already saved on the site** when the switch came on stay
 there, as above: a later save writes what it changes and leaves them. The editor
 says so and offers the two ways out ([below](#what-the-editor-shows)).
+
+### Fonts
+
+A font a person installs in the Font Library is a `wp_font_family` post with a
+`wp_font_face` post for each face, and files in the site's fonts folder
+(`wp_get_font_dir()`, `wp-content/uploads/fonts` unless a filter moves it).
+None of that makes it render. What does is activating it, which puts the family
+into the site's styles, under `settings.typography.fontFamilies.custom`, with
+each face's `src` an address in that folder. Moving a font into the theme is
+part of a save of styles: `Pattern_Builder_Fonts_To_Theme` is handed each
+family the saved styles add that names font files, under the same switch and
+the same guard.
+
+**A font moves when the styles use it.** The Font Library saves the site's
+styles itself, with the same request the editor's Save makes, when a font is
+uploaded or installed (it activates what it installs), when **Update** is
+pressed and when a font is deleted. Installing a font to try it is not choosing
+it for the theme, so a family is moved only once a style gives it to something:
+`is_used()` looks for `var(--wp--preset--font-family--<slug>)` or
+`var:preset|font-family|<slug>` anywhere in the saved styles or the theme's own,
+which covers the site's typography, an element, a block, a block style
+variation and CSS. A family nothing uses stays in the site's styles, where
+WordPress put it, and nothing is said about it. Every save looks at every such
+family again, so a font installed last week moves on the save that first uses
+it, and so does one activated before the switch came on.
+
+One use is not seen: a font chosen only in a block's own typography, in a
+post's content or in a template's markup. That names the font in a block
+attribute, not in styles, so the family stays on the site, and goes on working
+there. Giving it to something in Styles moves it.
+
+**What a save does with a family the styles use.** For each face the styles
+hold, which are the faces the person activated and no others:
+
+- every file the face names in the fonts folder is copied into the active
+  theme's `assets/fonts/`, under the name every font the plugin installs takes
+  (`Pattern_Builder_Fonts::filename_for()`: `<slug>-<weight>-<style>.<type>`,
+  a variable font's range written `100-900`, each part cut to 60 characters).
+  A face that names several formats has each copied. A file already there with
+  the same bytes is the copy, and nothing is written; one of that name with
+  other bytes is never overwritten, and the copy is numbered (`-2`). Under a
+  child theme a file of that name in the parent's `assets/fonts/` with other
+  bytes counts as taken too, since WordPress looks for a `file:./` path in the
+  child first and the copy would hide the parent's font;
+- the face is written with `file:./assets/fonts/…` in place of each address,
+  as a string or a list as it was saved, and with every other descriptor as it
+  is: `fontWeight` ranges, `fontStretch`, `fontDisplay`, `unicodeRange`, the
+  metric overrides. The `preview` the library keeps on a family and on a face
+  is an image for its own list and is dropped;
+- the family joins the list in `theme.json`, or in the style variation's file
+  when the save is a variation's. When the theme already has a family of that
+  slug the faces are joined: the theme's stay, and a face of the same weight,
+  style, stretch and range is replaced by the site's. Core prints the faces of
+  both origins on the front end, so this is what the site showed before;
+- the family is left out of what stays in the post. With nothing of it left on
+  the site the theme's declaration is the only one: one `@font-face` per face,
+  its `src` in the theme, and `var(--wp--preset--font-family--<slug>)` resolves
+  as it did.
+
+**The files are copied first**, then the JSON file is written, then the post.
+The guard is asked about `assets/fonts` before the first copy. A copy that
+fails refuses the save and removes the ones made before it; a save that fails
+later removes every file it brought in and no file that was there before, and
+the `assets` and `assets/fonts` folders too when the save made them and they
+are empty again.
+
+**What is copied is decided by where the file really is**, since the address
+is something a person saved and the copy lands where anyone can read it.
+`library_file()` answers a file only when the address is on this site's host
+as the site names itself (or has no host), its path is inside the fonts
+folder's address, the path resolves, links followed, to a file inside the
+fonts folder, the file has one of the extensions core accepts for a font
+(`otf`, `ttf`, `woff`, `woff2`) and its contents pass the check core makes of
+an uploaded font (`wp_check_filetype_and_ext()` with
+`WP_Font_Utils::get_allowed_font_mime_types()`), and it is no larger than
+20 MB. The file does not have to belong to a `wp_font_face` post: everything
+in that folder is already public, so the rule keeps a save from publishing a
+file from anywhere else, or anything that is not a font, and a post would add
+nothing to that. The name it is copied under is made from the family's slug
+and the face's weight and style, never from the address.
+
+**A face that is anywhere else is never written to the theme.** Whatever does
+not resolve to such a file stays in the site's styles, under a family of the
+same slug holding only those faces, and the response's note says which face
+and why; the family's other faces move. That is a face on another server,
+which a save never fetches (the note names the host and says to download the
+file and install it in the Font Library); an address that spells this site
+another way, with `www.`, a port, or the address of the site this one was
+copied from, which reads as another server and must not reach a theme file;
+another plugin's folder; a file that is gone or too large. A family wholly
+elsewhere stays whole.
+
+**The Font Library keeps its entry.** The posts and the files in the fonts
+folder are not touched: they are the person's uploads, and another theme's
+styles may use them. Once a font has moved the library lists the family twice,
+under Theme with its faces active and under its installed fonts with none
+active. Ticking the installed copy's variants and pressing Update saves styles
+again, which finds the same bytes in the theme, writes nothing and leaves the
+theme's the active one. Deleting the installed copy in the library removes the
+site's posts and files and leaves the theme's.
+
+**A theme's font is never removed by the editor.** Unticking a theme font, or
+one of its faces, in the Font Library and pressing Update is a press that is
+not Save, and the library has no way to bring a theme's own font back once its
+declaration is gone. So whatever the fold makes of the theme's list as the
+editor sent it back, `never_removed()` puts back every family and every face
+the file has (`themes_list()`). When the list as sent leaves something out, it
+is kept in the site's styles, as core stores it and whole, and the file keeps
+the font. A family moved by the same save joins that kept list, or the site's
+list would hide it. To remove a font from the theme, edit `theme.json` and
+delete the files from `assets/fonts/`.
+
+The same holds when a style variation is the site's styles. A variation with a
+list of fonts of its own keeps that list as its file has it. A variation with
+none shows the fonts of `theme.json`, and the list a save works on is that one,
+as it is for every list of presets ([above](#styles)): a list that only leaves
+families or faces out puts nothing into the variation's file, and a font moved
+into the theme is written after `theme.json`'s fonts, so the variation's new
+list still has them. What a variation save keeps on the site is laid over the
+variation as the file now reads, and each list among it, a list of presets
+under its origin or any other, is put there whole: laid item by item, a shorter
+list would take its missing items from the file's.
+
+When the list that comes back is the theme's own again, with nothing left out
+and as the editor was handed it, nothing of it is kept on the site, so a font
+the theme gains later is the site's too.
+
+**Asking is not saving.** The notice that says the site's styles hold
+customizations that aren't in the theme is decided by planning a save without
+making it (`unsaved()`), and a font is planned the same way: nothing is copied
+and no folder is made. Each file is given the name the save would give it,
+counting the names given earlier in the same plan as taken, and a font file
+is read only when a file of its size already stands under the name it would
+take. So the notice shows for a font from the library that a style uses, and
+not for one that nothing uses.
+
+**Licences.** A font file moved into a theme is distributed with it, and
+whether its licence allows that is for whoever builds the theme to check; the
+plugin does not know a font's licence and does not ask.
 
 ### The switch
 
@@ -3106,11 +3266,19 @@ WordPress's own snackbar for the save appears (`editor-save` for one entity,
 by one naming the files, up to three by name and more by count. If the same
 save also held things that didn't go to the theme, WordPress's words stay and
 the files follow them; styles count as gone to the theme when their save wrote a
-file. A header and styles saved together end in one message naming both files.
-A snackbar already on screen when a save begins is the last save's, and is left
-as it is however long it stays: the one replaced is the one WordPress raises for
-this save. WordPress raises no findable snackbar when a template is
-created, so that one is said beside it.
+file. A header and styles saved together end in one message naming both files,
+and the font files a save of styles brought in are named after its
+`theme.json`. A snackbar already on screen when a save begins is the last
+save's, and is left as it is however long it stays: the one replaced is the one
+WordPress raises for this save. WordPress raises no findable snackbar when a
+template is created, so that one is said beside it. It raises none either for
+the save the Font Library makes. That save writes the theme only when it carries
+something besides a font nobody uses yet (a font whose slug the styles already
+use, or edits to styles made before the library was opened). A snackbar raised
+while the library is open sits under its window and is gone before anyone sees
+it, so a styles save that went to the theme while it is open
+(`isFontLibraryOpen()`) is named once the window is closed, in one message for
+everything the library saved.
 
 **Why a save was refused.** WordPress says "Saving failed." and nothing more.
 The monitor shows the server's message in an error notice for a refusal in
@@ -3333,6 +3501,7 @@ the reason, until a later attempt succeeds or the theme registers them itself.
 | `Pattern_Builder_Template_Store` | The theme's templates and template parts: resolved as core resolves them, written only into the active theme. See [below](#templates-and-template-parts). |
 | `Pattern_Builder_Save_To_Theme` | The Site Editor's Save for a template, a template part or styles, answered from the theme's files: the only intercepted core routes, reference restoration, site data, and the switch. See [above](#save-goes-to-the-theme). |
 | `Pattern_Builder_Styles_To_Theme` | A save of Global Styles folded into `theme.json` or the style variation the site uses. `Pattern_Builder_Global_Styles_Checks` reaches core's own validation of that save. See [above](#styles). |
+| `Pattern_Builder_Fonts_To_Theme` | A font family the saved styles use from the site's fonts folder, copied into `assets/fonts/` and declared with `file:./` sources. See [above](#fonts). |
 | `Pattern_Builder_Template_Checks` | The markup checks, plus what a theme file may not carry and what will not travel with it. |
 | `Pattern_Builder_Usage` | Where a pattern is used: the patterns, templates, template parts and posts that place it, directly or through another pattern. See [`abilities.md`](abilities.md). |
 | `Pattern_Builder_Page_Blocks` | A post's blocks for a caller with no editor: which whole blocks a fragment of its markup names, whether they could become a pattern where they are, who has the post open, and the revision that keeps what it held. See [`abilities.md`](abilities.md#a-theme-pattern-from-blocks-on-a-page). |

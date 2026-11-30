@@ -594,8 +594,8 @@ class Test_Styles_To_Theme_Real_Themes extends Pattern_Test_Case {
 
 		$saved = $this->save( array( 'settings' => array( 'typography' => array( 'fontFamilies' => array( 'custom' => array( $font ) ) ) ) ) );
 
-		// The save that left it says so once, and Save to theme has nothing to write of it.
-		$this->assertCount( 1, $saved['notes'] );
+		// Nothing uses the font, so it stays without a word (piece 13), and Save to theme has nothing to write of it.
+		$this->assertCount( 0, $saved['notes'] );
 		$this->assertSame( array( $font ), $this->kept()['settings']['typography']['fontFamilies']['custom'] );
 		$this->assertNull( $this->unsaved() );
 		$this->assertSame( array(), $this->changed( $before ) );

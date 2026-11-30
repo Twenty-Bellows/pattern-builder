@@ -786,7 +786,7 @@ class Pattern_Builder_Fonts {
 	 * @param array  $face Face, with weight, style and src.
 	 * @return string
 	 */
-	private static function filename_for( $slug, $face ) {
+	public static function filename_for( $slug, $face ) {
 		$path      = (string) wp_parse_url( $face['src'], PHP_URL_PATH );
 		$extension = strtolower( (string) pathinfo( $path, PATHINFO_EXTENSION ) );
 

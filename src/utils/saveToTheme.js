@@ -91,9 +91,9 @@ export function customizedMessage( postType ) {
  * What a response says about where its save went.
  *
  * @param {*} response The parsed body of a REST response.
- * @return {?{path: string, notes: string[], patterns: string[]}} The file written, what a
- *     person should know about it and the patterns written with it, or null for any other
- *     response.
+ * @return {?{path: string, notes: string[], patterns: string[], files: string[]}} The file
+ *     written, what a person should know about it, the patterns written with it and the
+ *     files brought into the theme beside it, or null for any other response.
  */
 export function themeSaveOf( response ) {
 	const save = response?.[ THEME_SAVE_FIELD ];
@@ -106,7 +106,20 @@ export function themeSaveOf( response ) {
 		path: save.path,
 		notes: Array.isArray( save.notes ) ? save.notes : [],
 		patterns: Array.isArray( save.patterns ) ? save.patterns : [],
+		files: Array.isArray( save.files )
+			? save.files.filter( ( file ) => typeof file === 'string' )
+			: [],
 	};
+}
+
+/**
+ * Every theme file some saves wrote: each save's own, then the files it brought in.
+ *
+ * @param {{path: string, files?: string[]}[]} saves What `themeSaveOf()` made of each.
+ * @return {string[]} Paths inside the theme, in the order a notice names them.
+ */
+export function pathsOf( saves ) {
+	return saves.flatMap( ( save ) => [ save.path, ...( save.files ?? [] ) ] );
 }
 
 /**
@@ -139,6 +152,17 @@ export function isStylesSaveRequest( options ) {
 		[ 'POST', 'PUT' ].includes( method ) &&
 		/\/wp\/v2\/global-styles\/\d+(\?|$)/.test( target )
 	);
+}
+
+/**
+ * Whether the Font Library is open. It saves the site's styles itself as a font is
+ * installed, activated or removed, and WordPress raises no notice for that save.
+ *
+ * @param {Document|undefined} doc The editor's document.
+ * @return {boolean} Whether a styles save answering now is the Font Library's.
+ */
+export function isFontLibraryOpen( doc ) {
+	return Boolean( doc?.querySelector?.( '.font-library-modal' ) );
 }
 
 /**

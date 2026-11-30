@@ -13,6 +13,7 @@ import {
 	nextStyleClaim,
 	stylesToSave,
 	isCustomizedTemplate,
+	isFontLibraryOpen,
 	isMenuSaveRequest,
 	isPartialVariation,
 	isStylesSaveRequest,
@@ -20,6 +21,7 @@ import {
 	menuOfRequest,
 	isTemplateSaveRequest,
 	refusalMessage,
+	pathsOf,
 	savedToThemeMessage,
 	siteSaveNotesOf,
 	styleSaveNotesOf,
@@ -147,6 +149,7 @@ describe( 'themeSaveOf', () => {
 			path: 'parts/header.html',
 			notes: [ 'A note.' ],
 			patterns: [ 'acme/template-media-header-image' ],
+			files: [],
 		} );
 	} );
 
@@ -163,7 +166,80 @@ describe( 'themeSaveOf', () => {
 			themeSaveOf( {
 				pattern_builder_theme_save: { path: 'templates/index.html' },
 			} )
-		).toEqual( { path: 'templates/index.html', notes: [], patterns: [] } );
+		).toEqual( {
+			path: 'templates/index.html',
+			notes: [],
+			patterns: [],
+			files: [],
+		} );
+	} );
+
+	it( 'reads the files a save of styles brought into the theme', () => {
+		expect(
+			themeSaveOf( {
+				pattern_builder_theme_save: {
+					path: 'theme.json',
+					files: [ 'assets/fonts/inter-400-normal.woff2', 7 ],
+				},
+			} )
+		).toEqual( {
+			path: 'theme.json',
+			notes: [],
+			patterns: [],
+			files: [ 'assets/fonts/inter-400-normal.woff2' ],
+		} );
+	} );
+} );
+
+describe( 'isFontLibraryOpen', () => {
+	it( 'is true while the Font Library’s window is in the page', () => {
+		document.body.innerHTML = '<div class="font-library-modal"></div>';
+		expect( isFontLibraryOpen( document ) ).toBe( true );
+
+		document.body.innerHTML = '<div class="components-modal"></div>';
+		expect( isFontLibraryOpen( document ) ).toBe( false );
+	} );
+
+	it( 'is false where there is no page to look at', () => {
+		expect( isFontLibraryOpen( undefined ) ).toBe( false );
+	} );
+} );
+
+describe( 'pathsOf', () => {
+	it( 'names each save’s file and then the files it brought in', () => {
+		expect(
+			pathsOf( [
+				{ path: 'parts/header.html', notes: [] },
+				{
+					path: 'theme.json',
+					notes: [],
+					files: [
+						'assets/fonts/inter-400-normal.woff2',
+						'assets/fonts/inter-700-normal.woff2',
+					],
+				},
+			] )
+		).toEqual( [
+			'parts/header.html',
+			'theme.json',
+			'assets/fonts/inter-400-normal.woff2',
+			'assets/fonts/inter-700-normal.woff2',
+		] );
+	} );
+
+	it( 'makes a font and its theme.json one message', () => {
+		expect(
+			savedToThemeMessage(
+				pathsOf( [
+					{
+						path: 'theme.json',
+						files: [ 'assets/fonts/inter-400-normal.woff2' ],
+					},
+				] )
+			)
+		).toBe(
+			'Saved to theme · theme.json, assets/fonts/inter-400-normal.woff2'
+		);
 	} );
 } );
 

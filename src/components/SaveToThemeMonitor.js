@@ -55,6 +55,8 @@ import {
 	nextStyleClaim,
 	refusalMessage,
 	savedToThemeMessage,
+	isFontLibraryOpen,
+	pathsOf,
 	styleSaveNotesOf,
 	stylesToSave,
 	templateOfRequest,
@@ -371,7 +373,7 @@ export function announceSaves() {
 	unannounced = [];
 	saveEnded = true;
 
-	const message = savedToThemeMessage( saves.map( ( save ) => save.path ) );
+	const message = savedToThemeMessage( pathsOf( saves ) );
 	if ( message ) {
 		dispatch( noticesStore ).createSuccessNotice( message, {
 			id: SAVED_NOTICE,
@@ -379,6 +381,28 @@ export function announceSaves() {
 		} );
 		showNotes( saves );
 	}
+}
+
+let awaitingFontLibrary = false;
+
+/**
+ * Names the saves the Font Library made once its window is closed: a snackbar raised
+ * while it is open sits under it, and is gone before anyone sees it.
+ */
+function announceOnceFontLibraryCloses() {
+	if ( awaitingFontLibrary ) {
+		return;
+	}
+	awaitingFontLibrary = true;
+
+	const observer = new window.MutationObserver( () => {
+		if ( ! isFontLibraryOpen( document ) ) {
+			observer.disconnect();
+			awaitingFontLibrary = false;
+			announceSaves();
+		}
+	} );
+	observer.observe( document.body, { childList: true, subtree: true } );
 }
 
 /**
@@ -430,10 +454,7 @@ function replaceCoreNotice() {
 		base = notice.content;
 	}
 	const saves = [ ...( isOurs ? earlier.saves : [] ), ...unannounced ];
-	const message = savedToThemeMessage(
-		saves.map( ( save ) => save.path ),
-		base
-	);
+	const message = savedToThemeMessage( pathsOf( saves ), base );
 	unannounced = [];
 	replaced.set( notice.id, { base, message, saves } );
 
@@ -1020,6 +1041,11 @@ export function installSaveToThemeMonitor() {
 					stylesWentToTheme = true;
 					// Its notes are said already.
 					unannounced.push( { ...save, notes: [] } );
+
+					// WordPress raises no notice for the save the Font Library makes.
+					if ( isFontLibraryOpen( document ) ) {
+						announceOnceFontLibraryCloses();
+					}
 				}
 
 				return body;

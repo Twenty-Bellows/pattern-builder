@@ -146,6 +146,7 @@ class Pattern_Builder_Styles_To_Theme {
 		}
 
 		self::$imported = array();
+		Pattern_Builder_Fonts_To_Theme::done(); // Fonts (piece 13): no folder is this save's yet.
 
 		// The editor lays what it sends over the theme's styles as it read them. Laid over
 		// files that have changed since, it would take back whatever changed.
@@ -217,6 +218,7 @@ class Pattern_Builder_Styles_To_Theme {
 			$data[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ] = array(
 				'path'  => null !== $plan['data'] ? $plan['path'] : '',
 				'notes' => array_values( array_unique( $plan['notes'] ) ),
+				'files' => isset( $plan['files'] ) ? array_values( array_unique( $plan['files'] ) ) : array(), // Fonts (piece 13).
 				'base'  => self::base_token(),
 			);
 			$response->set_data( $data );
@@ -436,6 +438,7 @@ class Pattern_Builder_Styles_To_Theme {
 			Pattern_Builder_Security::safe_file_delete( $file, array( get_stylesheet_directory() ) );
 		}
 		self::$imported = array();
+		Pattern_Builder_Fonts_To_Theme::undo(); // Fonts (piece 13): the folders the save made.
 
 		if ( null !== $original ) {
 			if ( false === $original[1] ) {
@@ -525,7 +528,7 @@ class Pattern_Builder_Styles_To_Theme {
 	 *     path: the file as the theme names it; file: its full path; data: what it is to hold,
 	 *     or null when nothing in it changes; like: text whose formatting a new file takes;
 	 *     post: a callable giving { settings, styles } to keep on the site, called after the
-	 *     write; notes: string[]
+	 *     write; notes: string[]; files: the font files brought into the theme
 	 * }
 	 */
 	public static function plan( $user, $context = array() ) {
@@ -646,6 +649,7 @@ class Pattern_Builder_Styles_To_Theme {
 			'data'  => $changed ? $folded['file'] : null,
 			'like'  => $like,
 			'notes' => $notes,
+			'files' => $folded['files'],
 			'post'  => static function () use ( $kept, $variation, $path, $user ) {
 				if ( null === $variation ) {
 					return $kept;
@@ -657,10 +661,20 @@ class Pattern_Builder_Styles_To_Theme {
 					return $user;
 				}
 
-				return array(
+				$post = array(
 					'settings' => array_replace_recursive( isset( $now['normal']['settings'] ) ? $now['normal']['settings'] : array(), $kept['settings'] ),
 					'styles'   => array_replace_recursive( isset( $now['normal']['styles'] ) ? $now['normal']['styles'] : array(), $kept['styles'] ),
 				);
+
+				// Fonts (piece 13): a list the site keeps is kept whole, not laid item by item over the file's.
+				foreach ( self::leaves( $kept ) as $leaf ) {
+					// An empty one is a list only where presets are kept, by origin.
+					if ( is_array( $leaf[1] ) && array_is_list( $leaf[1] ) && ( $leaf[1] || in_array( end( $leaf[0] ), WP_Theme_JSON::VALID_ORIGINS, true ) ) ) {
+						_wp_array_set( $post, $leaf[0], $leaf[1] );
+					}
+				}
+
+				return $post;
 			},
 		);
 	}
@@ -683,7 +697,8 @@ class Pattern_Builder_Styles_To_Theme {
 	 *                         handed them, which for a theme is its presets less the ones
 	 *                         WordPress's own defaults stand in for; the base without it.
 	 * @return array|WP_Error { file: the data to write, kept: { settings, styles } that stay
-	 * on the site, notes: string[] }
+	 * on the site, notes: string[], files: the font files brought into the theme, as the
+	 * theme names them }
 	 */
 	public static function fold( $file, $user, $base, $variation = false, $options = array() ) {
 		$kept    = array(
@@ -691,6 +706,7 @@ class Pattern_Builder_Styles_To_Theme {
 			'styles'   => array(),
 		);
 		$notes   = array();
+		$files   = array();
 		$can_css = current_user_can( 'edit_css' );
 		// WordPress filters what a person without this may save, and a value it dropped is not one they removed.
 		$filtered = ! current_user_can( 'unfiltered_html' );
@@ -720,7 +736,10 @@ class Pattern_Builder_Styles_To_Theme {
 
 			// What stood in the site's styles before this save and stands unchanged is not this save's to write.
 			if ( self::has_path( $stood, $path ) && Pattern_Builder_Json_Text::same( $value, _wp_array_get( $stood, $path, null ) ) ) {
-				_wp_array_set( $kept, $path, $value );
+				// Fonts (piece 13): what is left where presets were taken out is an empty list, and nothing to keep.
+				if ( array() !== $value || self::is_whole( $path ) ) {
+					_wp_array_set( $kept, $path, $value );
+				}
 				continue;
 			}
 
@@ -817,6 +836,10 @@ class Pattern_Builder_Styles_To_Theme {
 			}
 		}
 
+		// Fonts (piece 13): no font file of this plan has a name yet, and theme.json's lists are read when asked for.
+		Pattern_Builder_Fonts_To_Theme::begin();
+		$inherited = null;
+
 		foreach ( $user_presets as $key => $preset ) {
 			$path    = $preset['path'];
 			$origins = $preset['value'];
@@ -828,6 +851,26 @@ class Pattern_Builder_Styles_To_Theme {
 			$own   = _wp_array_get( $file, $path, null );
 			$start = is_array( $own ) && array_is_list( $own ) ? $own : $read;
 			$seen  = isset( $handed[ $key ]['value']['theme'] ) && is_array( $handed[ $key ]['value']['theme'] ) ? $handed[ $key ]['value']['theme'] : array();
+
+			// Fonts (piece 13), from here: a variation with no list of its own shows theme.json's, which
+			// is what the editor was handed and what a list written into the variation stands in place of.
+			if ( $variation && ! ( is_array( $own ) && array_is_list( $own ) ) ) {
+				if ( null === $inherited ) {
+					$inherited = self::settings_and_styles( WP_Theme_JSON_Resolver::get_theme_data( array(), array( 'with_supports' => false ) )->get_raw_data() );
+					$inherited = self::take_presets( $inherited );
+				}
+				if ( isset( $inherited[ $key ]['value']['theme'] ) && is_array( $inherited[ $key ]['value']['theme'] ) ) {
+					$start = $inherited[ $key ]['value']['theme'];
+					$seen  = $start;
+
+					// An empty list core itself made of the variation, as it does of a spacing scale with no
+					// steps, comes back as it went out: nobody emptied it.
+					if ( isset( $origins['theme'], $handed[ $key ]['value']['theme'] ) && array() === $origins['theme'] && array() === $handed[ $key ]['value']['theme'] ) {
+						unset( $origins['theme'] );
+					}
+				}
+			}
+			// Fonts (piece 13), to here.
 
 			// The list as it stood before this save is what this save's list is a change to.
 			$stood_list = isset( $stood_sets[ $key ]['value']['theme'] ) && is_array( $stood_sets[ $key ]['value']['theme'] ) ? $stood_sets[ $key ]['value']['theme'] : null;
@@ -869,8 +912,50 @@ class Pattern_Builder_Styles_To_Theme {
 				? self::merged_presets( $start, $origins['theme'], $seen, $careful, $path, $declined )
 				: $start;
 
+			// Fonts (piece 13), from here: a theme's font turned off in the Font Library is the
+			// site's choice, kept as core stores it, and the file keeps the font and its faces.
+			$is_fonts = 'fontFamilies' === end( $path );
+			$off      = null;
+			$as_theme = false;
+			if ( $is_fonts && isset( $origins['theme'] ) && is_array( $origins['theme'] ) ) {
+				$fonts    = Pattern_Builder_Fonts_To_Theme::themes_list(
+					$presets,
+					$origins['theme'],
+					$start,
+					isset( $handed[ $key ]['value']['theme'] ) && is_array( $handed[ $key ]['value']['theme'] ) ? $handed[ $key ]['value']['theme'] : array()
+				);
+				$presets  = $fonts['write'];
+				$off      = $fonts['off'] ? $origins['theme'] : null;
+				$as_theme = $fonts['as_theme'];
+			}
+			// Fonts (piece 13), to here.
+
 			$shadowed = self::default_slugs_in_force( $path );
 			foreach ( isset( $origins['custom'] ) && is_array( $origins['custom'] ) ? $origins['custom'] : array() as $entry ) {
+				// Fonts (piece 13), from here: a family that names font files is placed by its own class.
+				$font = $is_fonts ? Pattern_Builder_Fonts_To_Theme::place( $entry, self::entry_of( $presets, $entry ), array( $user, $base ), self::$dry ) : null;
+				if ( is_wp_error( $font ) ) {
+					return $font;
+				}
+				if ( null !== $font ) {
+					foreach ( $font['files'] as $relative ) {
+						self::$imported[] = get_stylesheet_directory() . '/' . $relative;
+						$files[]          = $relative;
+					}
+					$notes = array_merge( $notes, $font['notes'] );
+					if ( null !== $font['family'] ) {
+						$presets = self::with_entry( $presets, $font['family'] );
+						$moved[] = $font['family'];
+					}
+					if ( null !== $font['stays'] ) {
+						$stays   = _wp_array_get( $kept, array_merge( $path, array( 'custom' ) ), array() );
+						$stays[] = $font['stays'];
+						_wp_array_set( $kept, array_merge( $path, array( 'custom' ) ), $stays );
+					}
+					continue;
+				}
+				// Fonts (piece 13), to here.
+
 				$name = is_array( $entry ) && isset( $entry['name'] ) ? $entry['name'] : ( is_array( $entry ) && isset( $entry['slug'] ) ? $entry['slug'] : '' );
 
 				// One that stood in the site's styles before this save, unchanged, is not this save's to write.
@@ -933,6 +1018,14 @@ class Pattern_Builder_Styles_To_Theme {
 				);
 			}
 
+			// Fonts (piece 13): the theme's list as the site has it, with the families this save moved.
+			if ( null !== $off ) {
+				foreach ( $moved as $entry ) {
+					$off = self::with_entry( $off, $entry );
+				}
+				_wp_array_set( $kept, array_merge( $path, array( 'theme' ) ), $off );
+			}
+
 			if ( ! Pattern_Builder_Json_Text::same( $presets, $start ) ) {
 				_wp_array_set( $file, $path, $presets );
 			}
@@ -942,7 +1035,10 @@ class Pattern_Builder_Styles_To_Theme {
 			// the site before this save and only the change to it was written.
 			$careful = $careful_before;
 			$unsaid  = array_slice( $declined, $declined_before );
-			if ( isset( $origins['theme'] ) && is_array( $origins['theme'] ) && ! $variation && ( $unsaid || null !== $stood_list ) && ! _wp_array_get( $kept, array_merge( $path, array( 'theme' ) ), null ) ) {
+			// Fonts (piece 13): `! $as_theme`, since a list of fonts that is the theme's own is not one to keep.
+			// And a variation's save keeps a list it declined to take presets from, as its note says: what
+			// is kept is laid over the variation whole.
+			if ( isset( $origins['theme'] ) && is_array( $origins['theme'] ) && ! $as_theme && ( $unsaid || ( ! $variation && null !== $stood_list ) ) && ! _wp_array_get( $kept, array_merge( $path, array( 'theme' ) ), null ) ) {
 				// With the presets this save made the theme's, which the site's list would otherwise hide.
 				$stays = $origins['theme'];
 				foreach ( $moved as $entry ) {
@@ -1021,6 +1117,7 @@ class Pattern_Builder_Styles_To_Theme {
 			'file'  => $file,
 			'kept'  => $kept,
 			'notes' => $notes,
+			'files' => $files,
 		);
 	}
 
