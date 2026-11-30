@@ -2221,7 +2221,11 @@ file and the media patterns below. The refusal names them all, and carries the
 mark of each as it is now (`files`, `marks`). When the person, shown it, chooses
 **Save anyway**, the editor sends those marks back as
 `pattern_builder_overwrite`, and the save overrides the refusal for exactly
-those files as they were when they were named. A file named that changed again
+those files as they were when they were named. Save anyway makes the refused
+save again as it was made: a save of the edits on screen, or the call of the
+plugin's own save, Save to theme on a customized template's notice among them,
+which has no edits to save when nothing was changed on screen and would send
+nothing as a save of the edits. A file named that changed again
 since, or one that changed and was not named, is refused again, with every file
 that differs from what the editor read named once more, so a second Save anyway
 covers them all. When one Save holds several templates whose files changed,
@@ -3320,6 +3324,15 @@ what a Save that partly failed wrote, and what a save of the Font Library's
 answered after its window closed wrote, is named by no snackbar, its own or a
 later save's.
 
+The notes a save's answer carries are shown beside the snackbar that names its
+file, in one warning. They gather for the Save: each snackbar that names files
+adds the notes of its saves to those of every save named since the Save began,
+each once and in the order raised, and the warning says them all
+(`showNotes()`). Nothing but the next Save's beginning clears them, so neither a
+panel Save's snackbar nor an own save's beside it, answered in either order,
+takes down or replaces the other's notes; a styles save's notes are said apart,
+and add none.
+
 **Why a save was refused.** WordPress says "Saving failed." and nothing more.
 The monitor shows the server's message for a refusal in plain words. A refusal
 of a save over files that changed has an error notice of its template's own,
@@ -3359,13 +3372,15 @@ saves, and only the lock on each entity puts it second. That second save is
 part of the same Save: its refusal stays on screen until it is answered, and is
 then replaced, taken down if the save went through, or left to WordPress's
 notice if it failed for another reason. A Save ends with WordPress's notice of
-it, whether it went through or failed, and one WordPress raises no notice for
-ends when it is answered: Save to theme on a template or on styles, Reset, and a
-save of the Font Library's that wrote nothing to the theme or failed. One of the
-Font Library's that went to the theme ends when the library's window closes,
-where what it wrote is named. One of the Font Library's answered after its
-window has already closed is the library's no longer, so nothing names what it
-wrote and nothing ends its Save there: that Save ends when the next begins,
+it, whether it went through or failed. One the plugin makes outside the Save
+panel, which WordPress raises no notice for, ends when it is answered only if
+the Save is its own (`endSaveIfOwn()`, below): Save to theme on a template, on
+styles or on a list's row, Reset, and Save anyway. A save of the Font
+Library's that wrote nothing to the theme or failed ends when it is answered.
+One of the Font Library's that went to the theme ends when the library's window
+closes, where what it wrote is named. One of the Font Library's answered after
+its window has already closed is the library's no longer, so nothing names what
+it wrote and nothing ends its Save there: that Save ends when the next begins,
 which finds through `lastSaveGoesOn()` that nothing of it goes on.
 
 Whatever begins saving while nothing was saving begins a Save the person
@@ -3409,9 +3424,10 @@ person starts a Save, whether or not the last one goes on.
 
 The saves the plugin makes outside the Save panel say what came of them
 themselves, as WordPress would have: Save to theme on the notice of a
-customized template and on styles, and Save anyway, in a snackbar that names
-the files they wrote; Save to theme on a list's row in a snackbar of its own;
-Reset in its own words, which name the template and no file. Each save to the
+customized template and on styles, Save anyway, and Save to theme on a list's
+row, in a snackbar that names the files they wrote, with the row's refusal in a
+snackbar of its own; Reset in its own words, which name the template and no
+file. Each save to the
 theme not yet named carries the entity that wrote it, as `name/key`, and each of
 these saves names, or leaves for no other save to name, only what its own
 entities wrote (`announceSaves()`, `ownSave()`). While one the monitor makes
@@ -3425,6 +3441,15 @@ module apart from the monitor, which knows of it only once it is done, so a
 file it wrote while a snackbar of the panel's was up is named by that snackbar
 as well as by its own.
 
+The own saves that name files share one snackbar, "Saved to theme", and each
+Save is numbered as it begins. An own save that names files while that
+snackbar is up for the same Save adds them after the ones it names, so Save to
+theme on a part's notice and on the styles' at once end in "Saved to theme ·
+parts/header.html, theme.json" (`nameOwnFiles()`). Save anyway counts as the
+refused Save's, which it goes on with; a snackbar of a later Save, or one gone
+from the screen, is replaced instead. Reset says what it did under an id of
+its own, so its words stand beside a snackbar that names files.
+
 Each of them ends its Save when it is answered only if the Save is its own:
 when nothing else was saved in it and nothing else is saving, the editor's own
 Save included (`endSaveIfOwn()`). A Save from the panel that runs beside it,
@@ -3436,11 +3461,14 @@ since its request names none, and its Save is its own when it held nothing but
 that template, which it saved before it had an id.
 
 The row's action says it is done with an event (`OWN_SAVE_ENDED`), naming the
-templates it sent: those that went through, and the one refused, whose refusal
-its own snackbar says under an id of the plugin's so that it is not taken for
-WordPress's word of the same failure. The monitor leaves the files of those
-templates for no other save to name and forgets a refusal of each, which for the
-one refused is said already and for the others no longer stands. A Save to theme
+templates it sent, those that went through and the one refused, and the files
+they wrote. Its refusal its own snackbar says under an id of the plugin's, so
+that it is not taken for WordPress's word of the same failure. The monitor
+leaves the files of those templates for no other save to name and forgets a
+refusal of each, which for the one refused is said already and for the others
+no longer stands. It names the files the event hands over as any own save's,
+in the snackbar an own save of the same Save may already have up, and marks the
+event as handled; the row's action names them itself only when nothing did. A Save to theme
 on several rows stops at the first refusal and never sends the rows after it, so
 a refusal of one of those, from an earlier Save, stays on screen.
 
