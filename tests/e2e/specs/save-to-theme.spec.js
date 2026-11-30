@@ -2630,9 +2630,22 @@ test.describe( 'One Save that ends in several failures', () => {
 		await expect
 			.poll( () => site.themeFile( HEADER_FILE ) )
 			.toContain( 'Mine twice' );
-		await expect(
-			snackbar( page, 'Saved to theme · parts/header.html' )
-		).toBeVisible();
+		// The Save panel's own notice says the Save went through.
+		await expect
+			.poll( () =>
+				page.evaluate(
+					() =>
+						window.wp.data
+							.select( 'core/notices' )
+							.getNotices()
+							.find(
+								( { id, status } ) =>
+									id === 'site-editor-save-success' &&
+									status === 'success'
+							)?.content
+				)
+			)
+			.toMatch( /Saved to theme · parts\/header\.html/ );
 		await settled( page );
 		await page.waitForTimeout( 1000 );
 		await expect( notice( page, 'The styles were refused.' ) ).toHaveCount(
