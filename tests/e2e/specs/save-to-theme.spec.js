@@ -2274,7 +2274,7 @@ test.describe( 'One Save that ends in several failures', () => {
 		} );
 	}
 
-	test( 'says why a template and a part waiting for a menu that failed were not saved, and leaves WordPress’s word of the menu', async ( {
+	test( 'says why a part waiting for a menu it shows that failed was not saved, writes the template that shows none, and leaves WordPress’s word of the menu', async ( {
 		admin,
 		browserErrors,
 		editor,
@@ -2311,9 +2311,9 @@ test.describe( 'One Save that ends in several failures', () => {
 			ref
 		);
 		const footer = await site.themeFile( 'parts/footer.html' );
-		const template = await site.themeFile( PAGE_FILE );
 
-		// The menu answers late, and fails: the template and the part wait for it.
+		// The menu answers late, and fails: the template and the part wait for it, and
+		// only the part shows it.
 		await page.route(
 			( url ) =>
 				decodeURIComponent( url.toString() ).includes(
@@ -2348,7 +2348,9 @@ test.describe( 'One Save that ends in several failures', () => {
 				: 'Saving failed.',
 		] );
 		expect( await site.themeFile( 'parts/footer.html' ) ).toBe( footer );
-		expect( await site.themeFile( PAGE_FILE ) ).toBe( template );
+		expect( await site.themeFile( PAGE_FILE ) ).toContain(
+			'Added to the page template'
+		);
 		expect( browserErrors.filter( ( e ) => /Uncaught/.test( e ) ) ).toEqual(
 			[]
 		);
