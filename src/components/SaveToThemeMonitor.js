@@ -52,6 +52,7 @@ import {
 	isTemplateCreateRequest,
 	menuOfRequest,
 	isTemplateSaveRequest,
+	isRefusedFailure,
 	nextStyleClaim,
 	refusalMessage,
 	savedToThemeMessage,
@@ -281,9 +282,12 @@ function unsay( id ) {
 }
 
 /**
- * The reason last shown for a refused save, to know WordPress's own notice of it by.
+ * The refusals shown for the save in progress, by the `name/key` of what was refused: the
+ * words, to know WordPress's own notices of them by, and the notice that says them.
+ *
+ * @type {Map<string, {message: string, notice: string}>}
  */
-let lastRefusal = '';
+const refusals = new Map();
 
 /**
  * The notices of WordPress's that have been looked at.
@@ -299,12 +303,6 @@ const seenNotices = new WeakSet();
  * @type {WeakSet<Object>}
  */
 const earlierNotices = new WeakSet();
-
-/**
- * Whether the editor's own notice of a failed save is still to come, and is to be taken
- * down because the reason is already on screen.
- */
-let coreFailureExpected = false;
 
 /**
  * The save errors already shown, so each is shown once.
@@ -475,18 +473,30 @@ function reportRefusals() {
 		select( coreStore );
 
 	for ( const { kind, name, key } of saving.values() ) {
+		const entity = `${ name }/${ key }`;
 		const isStyles =
 			name === STYLES_ENTITY &&
 			canSaveToTheme( window.patternBuilderSettings );
 		if (
 			! ( TEMPLATE_POST_TYPES.includes( name ) || isStyles ) ||
-			following.has( `${ name }/${ key }` ) ||
+			following.has( entity ) ||
 			isSavingEntityRecord( kind, name, key )
 		) {
 			continue;
 		}
 
 		const error = getLastEntitySaveError( kind, name, key );
+		if ( ! error && refusals.has( entity ) ) {
+			// Saved again in the same Save, and this time it went through.
+			if ( isStyles ) {
+				unsay( STYLES_REFUSED );
+			} else {
+				dispatch( noticesStore ).removeNotice(
+					refusals.get( entity ).notice
+				);
+			}
+			refusals.delete( entity );
+		}
 		if ( ! error || reported.has( error ) ) {
 			continue;
 		}
@@ -506,18 +516,18 @@ function reportRefusals() {
 					  ]
 					: [];
 
-			coreFailureExpected = true;
-			lastRefusal = message;
+			// One notice for each file, so each can be saved anyway by itself.
+			const id =
+				error.code === FILE_CHANGED
+					? `${ REFUSED_NOTICE }/${ entity }`
+					: REFUSED_NOTICE;
+			refusals.set( entity, { message, notice: id } );
 			if ( isStyles ) {
 				// Styles are saved from screens that show no notices too.
 				say( STYLES_REFUSED, 'error', message, actions );
 			} else {
 				dispatch( noticesStore ).createErrorNotice( message, {
-					// One notice for each file, so each can be saved anyway by itself.
-					id:
-						error.code === FILE_CHANGED
-							? `${ REFUSED_NOTICE }/${ name }/${ key }`
-							: REFUSED_NOTICE,
+					id,
 					// The files named changed under the editor. What is on screen is the
 					// person's to keep over those files as they are now, if they say so,
 					// now that they have been told; a file that changes again is refused
@@ -532,7 +542,7 @@ function reportRefusals() {
 										),
 										onClick: () => {
 											overwriteNext.set(
-												`${ name }/${ key }`,
+												entity,
 												error.data?.marks ?? {}
 											);
 											dispatch(
@@ -551,29 +561,25 @@ function reportRefusals() {
 		}
 	}
 
-	if ( ! coreFailureExpected ) {
+	if ( refusals.size === 0 ) {
 		return;
 	}
 
+	// One Save can raise two notices of WordPress's, in either order and before or after
+	// the refusals are in: the Save panel's, and the editor's for its own entity.
+	const editor = select( 'core/editor' );
+	const currentPost = `${ editor?.getCurrentPostType?.() }/${ editor?.getCurrentPostId?.() }`;
 	// WordPress's own words, in its own text domain, to find its notice by.
 	const savingFailed = __( 'Saving failed.' );
-	const coreFailure = select( noticesStore )
-		.getNotices()
-		.find(
-			( notice ) =>
-				notice.status === 'error' &&
-				! String( notice.id ).startsWith( 'pattern-builder/' ) &&
-				( notice.id === 'editor-save' ||
-					notice.content === savingFailed ||
-					// The Styles screen shows the server's own words, which are already up.
-					( lastRefusal !== '' &&
-						String( notice.content ).includes( lastRefusal ) ) )
-		);
 
-	if ( coreFailure ) {
-		coreFailureExpected = false;
-		saveEnded = true;
-		dispatch( noticesStore ).removeNotice( coreFailure.id );
+	for ( const notice of select( noticesStore ).getNotices() ) {
+		if (
+			! earlierNotices.has( notice ) &&
+			isRefusedFailure( notice, refusals, currentPost, savingFailed )
+		) {
+			saveEnded = true;
+			dispatch( noticesStore ).removeNotice( notice.id );
+		}
 	}
 }
 
@@ -1138,8 +1144,17 @@ export function installSaveToThemeMonitor() {
 
 		const beingSaved =
 			select( coreStore ).__experimentalGetEntitiesBeingSaved?.() ?? [];
+		// The editor saves its own entity once more after the Save panel has, and is
+		// saving it from before the panel's saves start until after they end: still the
+		// same Save.
+		const editor = select( 'core/editor' );
+		const isSaving =
+			beingSaved.length > 0 ||
+			Boolean(
+				editor?.isSavingPost?.() && ! editor?.isAutosavingPost?.()
+			);
 
-		if ( beingSaved.length && ! wasSaving && saveEnded ) {
+		if ( isSaving && ! wasSaving && saveEnded ) {
 			saveEnded = false;
 			// A new save: what the last one was refused for no longer stands, and the
 			// notice it ended with is not this one's.
@@ -1148,11 +1163,10 @@ export function installSaveToThemeMonitor() {
 				.getNotices()
 				.forEach( ( notice ) => earlierNotices.add( notice ) );
 			replaced.clear();
-			coreFailureExpected = false;
+			refusals.clear();
 			stylesWentToTheme = false;
 			unsay( STYLES_NOTES );
 			unsay( STYLES_REFUSED );
-			lastRefusal = '';
 			if (
 				select( noticesStore )
 					.getNotices()
@@ -1168,15 +1182,18 @@ export function installSaveToThemeMonitor() {
 				dispatch( noticesStore ).removeNotice( REFUSED_NOTICE );
 			}
 		}
-		wasSaving = beingSaved.length > 0;
+		wasSaving = isSaving;
 
 		for ( const { kind, name, key } of beingSaved ) {
 			saving.set( `${ kind }/${ name }/${ key }`, { kind, name, key } );
 
 			// What this file's last save was refused for no longer stands; another
-			// file's refusal does, until that file is saved again.
+			// file's refusal does, until that file is saved again. Within one Save the
+			// editor saves its own entity a second time, and the refusal of the first
+			// stands until the second is answered.
 			const refusal = `${ REFUSED_NOTICE }/${ name }/${ key }`;
 			if (
+				! refusals.has( `${ name }/${ key }` ) &&
 				select( noticesStore )
 					.getNotices()
 					.some( ( notice ) => notice.id === refusal )

@@ -520,6 +520,36 @@ export function refusalMessage( error ) {
 }
 
 /**
+ * Whether a notice is WordPress's own word that a save failed, when a refusal shown for
+ * the same Save already says why.
+ *
+ * @param {Object}                         notice       A notice in the store.
+ * @param {Map<string, {message: string}>} refusals     The refusals shown for the Save, by the `name/key` of what was refused.
+ * @param {string}                         currentPost  The editor's own entity, as `name/key`.
+ * @param {string}                         savingFailed WordPress's "Saving failed.", in its own text domain.
+ * @return {boolean} Whether the notice says no more than a refusal does.
+ */
+export function isRefusedFailure( notice, refusals, currentPost, savingFailed ) {
+	if (
+		refusals.size === 0 ||
+		notice?.status !== 'error' ||
+		String( notice.id ).startsWith( 'pattern-builder/' )
+	) {
+		return false;
+	}
+
+	const content = String( notice.content ?? '' );
+
+	return (
+		( notice.id === 'editor-save' && refusals.has( currentPost ) ) ||
+		content === savingFailed ||
+		[ ...refusals.values() ].some(
+			( { message } ) => message !== '' && content.includes( message )
+		)
+	);
+}
+
+/**
  * The request parameters the server reads beside a template: the editor's witnesses, and
  * when the editor read the template.
  */
