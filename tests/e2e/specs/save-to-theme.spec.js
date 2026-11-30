@@ -445,6 +445,76 @@ test.describe( 'A template part with customizations that aren’t in the theme',
 		expect( await site.posts( 'wp_template_part' ) ).toEqual( [] );
 		await expect( customized ).toHaveCount( 0 );
 	} );
+
+	test( 'is reset from its notice while a Save of other templates goes on, which still names every file it wrote', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await customize(
+			{ requestUtils, site },
+			'template-parts',
+			HEADER,
+			CUSTOMIZED
+		);
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await expect( noticeButton( page, 'Reset' ) ).toBeVisible();
+
+		await page.evaluate( async () => {
+			const { dispatch, resolveSelect } = window.wp.data;
+			for ( const [ type, id, words ] of [
+				[ 'wp_template_part', 'simple-theme//footer', 'Footer, saved' ],
+				[ 'wp_template', 'simple-theme//page', 'Page, saved' ],
+			] ) {
+				const record = await resolveSelect(
+					'core'
+				).getEditedEntityRecord( 'postType', type, id );
+				const content =
+					typeof record.content === 'string'
+						? record.content
+						: record.content.raw;
+				dispatch( 'core' ).editEntityRecord( 'postType', type, id, {
+					content: `${ content }\n\n<!-- wp:paragraph -->\n<p>${ words }</p>\n<!-- /wp:paragraph -->`,
+				} );
+			}
+		} );
+
+		// Reset is answered once the Save's footer has gone through and before its page has.
+		const slow = ( id, ms ) =>
+			page.route(
+				( url ) => decodeURIComponent( url.toString() ).includes( id ),
+				async ( route ) => {
+					if ( isSave( route ) ) {
+						await new Promise( ( resolve ) =>
+							setTimeout( resolve, ms )
+						);
+					}
+					return route.fallback();
+				}
+			);
+		await slow( `/template-parts/${ HEADER }`, 3000 );
+		await slow( '/templates/simple-theme//page', 7000 );
+
+		await noticeButton( page, 'Reset' ).click();
+		await page
+			.getByRole( 'dialog' )
+			.filter( {
+				hasText: 'Reset to default and clear all customizations?',
+			} )
+			.getByRole( 'button', { name: 'Reset', exact: true } )
+			.click();
+		await saveOnly( page, /Footer|Pages/ );
+
+		await expect( snackbar( page, '“Header” reset.' ) ).toBeVisible();
+		const named = snackbar( page, /templates\/page\.html/ );
+		await expect( named ).toBeVisible( { timeout: 20000 } );
+		await expect( named ).toContainText( 'parts/footer.html' );
+		expect( await site.themeFile( 'parts/footer.html' ) ).toContain(
+			'Footer, saved'
+		);
+		expect( await site.themeFile( PAGE_FILE ) ).toContain( 'Page, saved' );
+	} );
 } );
 
 test.describe( 'A customized template in the Templates list', () => {
@@ -593,6 +663,86 @@ test.describe( 'A customized template in the Templates list', () => {
 			0
 		);
 		expect( await site.themeFile( HEADER_FILE ) ).toContain( 'Mine' );
+	} );
+
+	test( 'leaves standing the refusal of a row its Save to theme never reached', async ( {
+		admin,
+		browserErrors,
+		editor,
+		page,
+		site,
+	} ) => {
+		const refused =
+			'Nothing was saved, because the header holds what belongs to this site.';
+		const footerRefused =
+			'Nothing was saved, because the footer holds what belongs to this site.';
+		const refuseSavesOf = ( id, words ) =>
+			page.route(
+				( url ) =>
+					decodeURIComponent( url.toString() ).includes(
+						`/template-parts/${ id }`
+					),
+				( route ) =>
+					isSave( route )
+						? refuse( words )( route )
+						: route.fallback()
+			);
+
+		const before = await site.themeFile( HEADER_FILE );
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await editor.canvas
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.first()
+			.fill( 'Header, refused' );
+		await refuseSavesOf( HEADER, refused );
+		await saveInSiteEditor( page );
+		await expect( notice( page, refused ) ).toBeVisible();
+		await settled( page );
+
+		// An event that says nothing of what was saved is no word that a save ended.
+		await page.evaluate( () =>
+			window.dispatchEvent(
+				new window.CustomEvent( 'pattern-builder-own-save-ended' )
+			)
+		);
+		await expect( notice( page, refused ) ).toBeVisible();
+		expect(
+			browserErrors.filter( ( error ) => error.startsWith( 'Uncaught' ) )
+		).toEqual( [] );
+
+		const sent = [];
+		page.on( 'request', ( request ) => {
+			if ( request.method() !== 'GET' ) {
+				sent.push( decodeURIComponent( request.url() ) );
+			}
+		} );
+		await refuseSavesOf( 'simple-theme//footer', footerRefused );
+
+		// The row's action on two rows, as the list runs it: the first is refused.
+		await page.evaluate(
+			async ( [ module, header ] ) => {
+				const { default: actions } = await import( module );
+				await actions[ 'pattern-builder-save-to-theme' ].callback( [
+					{ type: 'wp_template_part', id: 'simple-theme//footer' },
+					{ type: 'wp_template_part', id: header },
+				] );
+			},
+			[ '@pattern-builder/template-actions', HEADER ]
+		);
+		await expect( snackbar( page, footerRefused ) ).toBeVisible();
+		await settled( page );
+		await page.waitForTimeout( 500 );
+
+		expect( sent.filter( ( url ) => url.includes( HEADER ) ) ).toEqual(
+			[]
+		);
+		await expect( notice( page, refused ) ).toBeVisible();
+		expect(
+			( await failures( page ) ).filter(
+				( { content } ) => content === footerRefused
+			)
+		).toHaveLength( 1 );
+		expect( await site.themeFile( HEADER_FILE ) ).toBe( before );
 	} );
 } );
 
