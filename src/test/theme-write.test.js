@@ -158,11 +158,13 @@ describe( 'templateSavesNote', () => {
 		expect( templateSavesNote() ).toBe( '' );
 	} );
 
-	it( 'says that template saves stay on the site when it was', () => {
+	it( 'says that template and styles saves stay on the site when it was', () => {
 		window.patternBuilderSettings = {
 			saveToTheme: { enabled: false, heldBack: true },
 		};
 
-		expect( templateSavesNote() ).toContain( 'stay on the site' );
+		expect( templateSavesNote() ).toContain(
+			'Templates, template parts and styles saved in the Site Editor stay on the site'
+		);
 	} );
 } );
