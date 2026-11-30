@@ -108,8 +108,9 @@ class Pattern_Builder_Save_To_Theme {
 	/**
 	 * The request parameter that carries the mark of each of the template's media patterns
 	 * as the editor read them, by name, which the editor was given in `EDITOR_FIELD`. A
-	 * save that would write over one that is no longer that file is refused as a save
-	 * over the template's file is.
+	 * save that would do anything with one that is no longer that file but keep its
+	 * reference to it, which is to write over it, make a new pattern of its copy, or drop
+	 * or replace its reference, is refused as a save over the template's file is.
 	 */
 	const PATTERNS_READ = 'pattern_builder_patterns';
 
@@ -490,27 +491,75 @@ class Pattern_Builder_Save_To_Theme {
 	/**
 	 * The refusal of a save over files that changed after its editor read them, naming each
 	 * of them, and carrying the mark of each as it is now: what Save anyway sends back to
-	 * write over these files as they are, and no others.
+	 * override the refusal for these files as they are, and no others.
+	 *
+	 * Save anyway writes over the template's file and its own patterns. A pattern that is no
+	 * longer the template's own it leaves as it is, so the refusal says so of that one.
 	 *
 	 * @param string[] $changed The mark of each file now, by its path inside the theme.
+	 * @param string[] $theirs  The paths of those that are patterns no longer the template's
+	 *                          own.
 	 * @return WP_Error
 	 */
-	private static function file_changed( $changed ) {
-		$paths = array_keys( $changed );
+	private static function file_changed( $changed, $theirs = array() ) {
+		$paths  = array_keys( $changed );
+		$theirs = array_values( array_intersect( $paths, $theirs ) );
+		$ours   = array_values( array_diff( $paths, $theirs ) );
 
-		return new WP_Error(
-			self::FILE_CHANGED,
+		$said = array(
 			1 === count( $paths )
 				? sprintf(
 					/* translators: %s: the theme file's path. */
-					__( 'Nothing was saved, because %s changed after this editor read it: someone else saved it, or the file was edited. Saving now would write over that change. Reload the editor to see the file as it is, or choose Save anyway to keep what is here instead.', 'pattern-builder' ),
+					__( 'Nothing was saved, because %s changed after this editor read it: someone else saved it, or the file was edited.', 'pattern-builder' ),
 					$paths[0]
 				)
 				: sprintf(
 					/* translators: %s: the theme files' paths, as a list. */
-					__( 'Nothing was saved, because %s changed after this editor read them: someone else saved them, or the files were edited. Saving now would write over those changes. Reload the editor to see the files as they are, or choose Save anyway to keep what is here instead.', 'pattern-builder' ),
+					__( 'Nothing was saved, because %s changed after this editor read them: someone else saved them, or the files were edited.', 'pattern-builder' ),
 					wp_sprintf( '%l', $paths )
 				),
+		);
+		if ( ! $theirs ) {
+			$said[] = 1 === count( $ours )
+				? __( 'Saving now would write over that change.', 'pattern-builder' )
+				: __( 'Saving now would write over those changes.', 'pattern-builder' );
+		} elseif ( $ours ) {
+			$said[] = 1 === count( $ours )
+				? sprintf(
+					/* translators: %s: the theme file's path. */
+					__( 'Saving now would write over the change to %s.', 'pattern-builder' ),
+					$ours[0]
+				)
+				: sprintf(
+					/* translators: %s: the theme files' paths, as a list. */
+					__( 'Saving now would write over the changes to %s.', 'pattern-builder' ),
+					wp_sprintf( '%l', $ours )
+				);
+		}
+		if ( $theirs && ! $ours ) {
+			$said[] = 1 === count( $theirs )
+				? __( 'It is no longer this template’s own pattern, so Save anyway leaves it as it is.', 'pattern-builder' )
+				: __( 'They are no longer this template’s own patterns, so Save anyway leaves them as they are.', 'pattern-builder' );
+		} elseif ( $theirs ) {
+			$said[] = 1 === count( $theirs )
+				? sprintf(
+					/* translators: %s: the pattern file's path. */
+					__( '%s is no longer this template’s own pattern, so Save anyway leaves it as it is.', 'pattern-builder' ),
+					$theirs[0]
+				)
+				: sprintf(
+					/* translators: %s: the pattern files' paths, as a list. */
+					__( '%s are no longer this template’s own patterns, so Save anyway leaves them as they are.', 'pattern-builder' ),
+					wp_sprintf( '%l', $theirs )
+				);
+		}
+		$said[] = 1 === count( $paths )
+			? __( 'Reload the editor to see the file as it is, or choose Save anyway to keep what is here instead.', 'pattern-builder' )
+			: __( 'Reload the editor to see the files as they are, or choose Save anyway to keep what is here instead.', 'pattern-builder' );
+
+		return new WP_Error(
+			self::FILE_CHANGED,
+			implode( ' ', $said ),
 			array(
 				'status' => 409,
 				'files'  => $paths,
@@ -525,10 +574,12 @@ class Pattern_Builder_Save_To_Theme {
 	 * its copy, or drop or replace its reference. That is each one the file lost, and each
 	 * one a pattern the file lost places.
 	 *
-	 * @param string[] $lost The file's references nothing was found for.
+	 * @param string[] $lost   The file's references nothing was found for.
+	 * @param array    $owner  The template being saved: path, post_type, slug, title.
+	 * @param string[] $theirs Set to the paths of those no longer the template's own.
 	 * @return string[] The mark of each such pattern's file now, by its path inside the theme.
 	 */
-	private static function changed_patterns( $lost ) {
+	private static function changed_patterns( $lost, $owner, &$theirs = array() ) {
 		if ( null === self::$patterns_read || ! $lost ) {
 			return array();
 		}
@@ -543,6 +594,9 @@ class Pattern_Builder_Save_To_Theme {
 			$file = self::pattern_file( $store, (string) $slug );
 			if ( null !== $file && self::file_mark( $file['content'] ) !== $mark ) {
 				$changed[ $file['path'] ] = self::file_mark( $file['content'] );
+				if ( ! self::is_own_media_pattern( $store, (string) $slug, $owner ) ) {
+					$theirs[] = $file['path'];
+				}
 			}
 		}
 
@@ -967,7 +1021,7 @@ class Pattern_Builder_Save_To_Theme {
 			}
 		}
 
-		$stale = self::refusal_of_a_stale_save( $blocks, $changed ? null : $prepared['content'], (string) $file, $read_as, $type, $slug, $unclaimed );
+		$stale = self::refusal_of_a_stale_save( $blocks, $changed ? null : $prepared['content'], (string) $file, $read_as, $owner, $unclaimed );
 		if ( is_wp_error( $stale ) ) {
 			return $stale;
 		}
@@ -1064,7 +1118,7 @@ class Pattern_Builder_Save_To_Theme {
 	 * longer that one, unless what it would write is what is there already; and so is one
 	 * that would do anything but keep its reference to one of the template's media patterns
 	 * that changed since the editor read it (`changed_patterns()`). One refusal names every
-	 * such file, and is not given when the person, told so, chose to write over each of
+	 * such file, and is not given when the person, told so, chose Save anyway for each of
 	 * them as it is now.
 	 *
 	 * A person's request that says nothing of the file it read is not checked: that is
@@ -1077,15 +1131,13 @@ class Pattern_Builder_Save_To_Theme {
 	 * @param array[]     $read_as The template as its editor may have read it, each a
 	 *                             list of blocks: the file's own, and the editor's own
 	 *                             writing of it where it sent that.
-	 * @param string      $type    "template" or "template-part".
-	 * @param string      $slug    Template slug.
+	 * @param array       $owner   The template being saved: path, post_type, slug, title.
 	 * @param string[]    $lost    The file's references nothing was found for.
 	 * @return WP_Error|null
 	 */
-	private static function refusal_of_a_stale_save( $blocks, $markup, $file, $read_as, $type, $slug, $lost = array() ) {
-		$folders = get_block_theme_folders( get_stylesheet() );
-		$path    = $folders[ Pattern_Builder_Template_Store::post_type( $type ) ] . '/' . $slug . '.html';
-		$moves   = false;
+	private static function refusal_of_a_stale_save( $blocks, $markup, $file, $read_as, $owner, $lost = array() ) {
+		$path  = $owner['path'] . '.html';
+		$moves = false;
 		foreach ( self::every_block( $blocks ) as $block ) {
 			$moves = $moves || ! empty( $block['pbMedia'] );
 		}
@@ -1134,11 +1186,12 @@ class Pattern_Builder_Save_To_Theme {
 				$changed[ $path ] = self::file_mark( $file );
 			}
 		}
-		$changed = array_merge( $changed, self::changed_patterns( $lost ) );
+		$theirs  = array();
+		$changed = array_merge( $changed, self::changed_patterns( $lost, $owner, $theirs ) );
 
 		foreach ( $changed as $changed_path => $mark ) {
 			if ( ! self::is_overwritten( $changed_path, $mark ) ) {
-				return self::file_changed( $changed );
+				return self::file_changed( $changed, $theirs );
 			}
 		}
 
@@ -2363,13 +2416,10 @@ class Pattern_Builder_Save_To_Theme {
 				$name            = '' === $over ? $store->available_theme_name( $base ) : '';
 			}
 
-			$unmarked = false;
-			$content  = serialize_blocks( self::without_pattern_marks( array( $block ), $unmarked ) );
 			$existing = '' === $over ? null : $store->find_theme_pattern( $over );
 
 			if ( $existing ) {
-				$pattern          = $existing;
-				$pattern->content = $content;
+				$pattern = $existing;
 			} else {
 				$name = '' === $name ? $store->available_theme_name( $base ) : $name;
 				// Two of one template's pictures are told apart by title as by name.
@@ -2378,7 +2428,6 @@ class Pattern_Builder_Save_To_Theme {
 					array(
 						'title'              => $work['title'] . ' ' . $word . ( $name !== $wanted && ctype_digit( $number ) ? ' ' . $number : '' ),
 						'name'               => $name,
-						'content'            => $content,
 						'synced'             => false,
 						'inserter'           => false,
 						'source'             => 'theme',
@@ -2386,6 +2435,8 @@ class Pattern_Builder_Save_To_Theme {
 					)
 				);
 			}
+			$unmarked         = false;
+			$pattern->content = serialize_blocks( self::without_pattern_marks( array( self::without_name_of_a_deleted_pattern( $block, $pattern ) ), $unmarked ) );
 
 			$path = $existing ? $store->get_pattern_filepath( $existing ) : null;
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reading a theme's own pattern file.
@@ -2395,7 +2446,8 @@ class Pattern_Builder_Save_To_Theme {
 			$saved   = $store->update_theme_pattern( $pattern, array( 'template_media' => true ), $removed );
 
 			// Whatever the write brought into the theme goes back out with it.
-			foreach ( array_diff( self::asset_files(), $assets ) as $asset ) {
+			$brought = array_diff( self::asset_files(), $assets );
+			foreach ( $brought as $asset ) {
 				$work['undo'][] = array(
 					'path'   => $asset,
 					'before' => null,
@@ -2441,8 +2493,16 @@ class Pattern_Builder_Save_To_Theme {
 			if ( '' !== $copy ) {
 				$work['copied'][] = $copy;
 			}
+			$blocks[ $index ] = self::reference( $saved->name );
+			$work['changed']  = true;
+
+			// A pattern written again as it was, which is what a page still holding the
+			// picture it placed sends on every later save, is nothing this save did.
+			if ( null !== $before && $before === $file && ! $brought ) {
+				continue;
+			}
 			if ( '' === $copy || $copy === $saved->name ) {
-				if ( self::from_the_library( $media ) ) {
+				if ( self::from_the_library( $media ) && ( ! $existing || $brought ) ) {
 					$work['notes'][] = sprintf(
 						/* translators: 1: block name, 2: the pattern's title, in quotes. */
 						__( 'A %1$s block held a file of this site, which a template file cannot reach. The block was moved into the theme as the pattern %2$s, with its file, and the template references the pattern.', 'pattern-builder' ),
@@ -2472,12 +2532,28 @@ class Pattern_Builder_Save_To_Theme {
 				);
 			}
 			$work['notes'] = array_merge( $work['notes'], Pattern_Builder_Site_Data::messages( $removed ) );
-
-			$blocks[ $index ] = self::reference( $saved->name );
-			$work['changed']  = true;
 		}
 
 		return $blocks;
+	}
+
+	/**
+	 * A block without the name WordPress copied onto it from the pattern it is a copy of,
+	 * when that pattern's file was deleted while the editor was open and the block is
+	 * written back under the pattern's own name: nothing registered says what the pattern
+	 * was titled then, and the title it is written under is that name.
+	 *
+	 * @param array            $block   A parsed block.
+	 * @param Abstract_Pattern $pattern The pattern it is written into.
+	 * @return array The block.
+	 */
+	private static function without_name_of_a_deleted_pattern( $block, $pattern ) {
+		$metadata = isset( $block['attrs']['metadata'] ) && is_array( $block['attrs']['metadata'] ) ? $block['attrs']['metadata'] : array();
+		if ( isset( $metadata['patternName'], $metadata['name'] ) && $pattern->name === $metadata['patternName'] && $pattern->title === $metadata['name'] && ! WP_Block_Patterns_Registry::get_instance()->is_registered( $pattern->name ) ) {
+			unset( $block['attrs']['metadata']['name'] );
+		}
+
+		return $block;
 	}
 
 	/**

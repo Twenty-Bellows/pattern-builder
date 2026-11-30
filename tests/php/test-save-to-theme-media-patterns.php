@@ -1185,6 +1185,8 @@ class Test_Save_To_Theme_Media_Patterns extends Pattern_Test_Case {
 		$this->assertSame( Pattern_Builder_Save_To_Theme::FILE_CHANGED, $response->get_data()['code'] );
 		$this->assertSame( array( 'patterns/template-media-header-image.php' ), $response->get_data()['data']['files'] );
 		$this->assertStringContainsString( 'patterns/template-media-header-image.php changed after this editor read it', $this->said( $response ) );
+		$this->assertStringContainsString( 'It is no longer this template’s own pattern, so Save anyway leaves it as it is.', $this->said( $response ) );
+		$this->assertStringNotContainsString( 'write over', $this->said( $response ) );
 		$this->assertSame( $before, $this->snapshot() );
 
 		$anyway = $this->save( $markup, $this->anyway( $response ) + $this->evidence( $read ) );
@@ -1224,6 +1226,8 @@ class Test_Save_To_Theme_Media_Patterns extends Pattern_Test_Case {
 		$this->assertSame( $paths, $response->get_data()['data']['files'] );
 		$this->assertSame( array_combine( $paths, array( md5( $this->file( $paths[0] ) ), md5( $this->file( $paths[1] ) ) ) ), $response->get_data()['data']['marks'] );
 		$this->assertStringContainsString( $paths[0] . ' and ' . $paths[1] . ' changed after this editor read them', $this->said( $response ) );
+		$this->assertStringContainsString( 'Saving now would write over those changes.', $this->said( $response ) );
+		$this->assertStringNotContainsString( 'no longer this template’s own', $this->said( $response ) );
 		$this->assertSame( $before, $this->snapshot() );
 
 		// The second changes again before the person chooses.
@@ -1319,6 +1323,7 @@ class Test_Save_To_Theme_Media_Patterns extends Pattern_Test_Case {
 
 		$this->assertSame( 409, $response->get_status(), $this->said( $response ) );
 		$this->assertSame( array( 'parts/header.html', 'patterns/template-media-header-image.php' ), $response->get_data()['data']['files'] );
+		$this->assertStringContainsString( 'Saving now would write over those changes.', $this->said( $response ) );
 		$this->assertSame( $before, $this->snapshot() );
 
 		$anyway = $this->save( $markup, $this->anyway( $response ) + $this->evidence( $read, array( $slug => $given ) ) );
@@ -1326,6 +1331,98 @@ class Test_Save_To_Theme_Media_Patterns extends Pattern_Test_Case {
 		$this->assertSame( 200, $anyway->get_status(), $this->said( $anyway ) );
 		$this->assertSame( "<!-- wp:site-title /-->\n\n" . $this->reference( $slug ) . "\n\n<!-- wp:paragraph -->\n<p>New tagline</p>\n<!-- /wp:paragraph -->\n", $this->file( 'parts/header.html' ) );
 		$this->assertStringNotContainsString( 'git', $this->file( 'patterns/template-media-header-image.php' ) );
+	}
+
+	/**
+	 * The part's own file changed, and so did a pattern a person made their own in Pattern
+	 * Builder while the page was open: one refusal names both, and says which Save anyway
+	 * writes over and which it leaves as it is. It does as it says.
+	 */
+	public function test_a_refusal_naming_the_file_and_a_person_s_pattern_tells_them_apart() {
+		list( $slug, $given, $read ) = $this->header_with_its_own_picture();
+		$request = new WP_REST_Request( 'PUT', '/pattern-builder/v1/patterns/' . $slug );
+		$request->set_param( 'content', str_replace( '</figure>', '<figcaption class="wp-element-caption">Person caption</figcaption></figure>', $given ) );
+		$this->assertSame( 200, rest_get_server()->dispatch( $request )->get_status() );
+		$this->register_file( 'template-media-header-image.php' );
+		$theirs = $this->file( 'patterns/template-media-header-image.php' );
+		file_put_contents( $this->theme_dir . '/parts/header.html', $this->file( 'parts/header.html' ) . "\n<!-- wp:site-tagline /-->\n" );
+		$markup = "<!-- wp:site-title /-->\n\n" . str_replace( 'alt="first"', 'alt="page"', $given ) . "\n\n<!-- wp:paragraph -->\n<p>New tagline</p>\n<!-- /wp:paragraph -->";
+
+		$response = $this->save( $markup, $this->evidence( $read ) );
+
+		$this->assertSame( 409, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( array( 'parts/header.html', 'patterns/template-media-header-image.php' ), $response->get_data()['data']['files'] );
+		$this->assertSame(
+			'Nothing was saved, because parts/header.html and patterns/template-media-header-image.php changed after this editor read them: someone else saved them, or the files were edited. Saving now would write over the change to parts/header.html. patterns/template-media-header-image.php is no longer this template’s own pattern, so Save anyway leaves it as it is. Reload the editor to see the files as they are, or choose Save anyway to keep what is here instead.',
+			$this->said( $response )
+		);
+
+		$anyway = $this->save( $markup, $this->anyway( $response ) + $this->evidence( $read ) );
+
+		$this->assertSame( 200, $anyway->get_status(), $this->said( $anyway ) );
+		$this->assertSame( $theirs, $this->file( 'patterns/template-media-header-image.php' ) );
+		$this->assertStringNotContainsString( 'site-tagline', $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( $this->reference( $this->media( 'header-image-2' ) ), $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( 'alt="page"', $this->file( 'patterns/template-media-header-image-2.php' ) );
+	}
+
+	// What a save says.
+
+	/**
+	 * A page that placed a picture and saved still holds the picture as it placed it, and
+	 * sends it so with every later save. Those saves write the pattern again as it is, and
+	 * say nothing of moving a file; a change to the picture's block is said to be written
+	 * into the pattern, whose file is in the theme already.
+	 */
+	public function test_a_later_save_from_the_page_that_placed_a_picture_says_nothing_of_moving_it() {
+		$picture = $this->image( $this->upload(), 'first' );
+		$first   = $this->save( "<!-- wp:site-title /-->\n\n" . $picture, $this->evidence( $this->as_read() ) );
+		$this->assertSame( 200, $first->get_status(), $this->said( $first ) );
+		$this->assertStringContainsString( 'moved into the theme as the pattern “Header image”', $this->said( $first ) );
+		$read    = $first->get_data()[ Pattern_Builder_Save_To_Theme::EDITOR_FIELD ];
+		$pattern = $this->file( 'patterns/template-media-header-image.php' );
+		$before  = $this->snapshot();
+
+		$again = $this->save( "<!-- wp:site-title /-->\n\n" . $picture . "\n\n<!-- wp:paragraph -->\n<p>New tagline</p>\n<!-- /wp:paragraph -->", $this->evidence( $read ) );
+
+		$this->assertSame( 200, $again->get_status(), $this->said( $again ) );
+		$this->assertStringNotContainsString( 'Header image', $this->said( $again ) );
+		$this->assertSame( $pattern, $this->file( 'patterns/template-media-header-image.php' ) );
+		$after = $this->snapshot();
+		unset( $before['parts/header.html'], $after['parts/header.html'] );
+		$this->assertSame( $before, $after );
+		$this->assertStringContainsString( 'New tagline', $this->file( 'parts/header.html' ) );
+		$read = $again->get_data()[ Pattern_Builder_Save_To_Theme::EDITOR_FIELD ];
+
+		$changed = $this->save( "<!-- wp:site-title /-->\n\n" . str_replace( 'alt="first"', 'alt="changed"', $picture ), $this->evidence( $read ) );
+
+		$this->assertSame( 200, $changed->get_status(), $this->said( $changed ) );
+		$this->assertSame( 'What was changed here is written into the pattern “Header image”, which is this template’s own and holds its picture.', $this->said( $changed ) );
+		$this->assertStringContainsString( 'alt="changed"', $this->file( 'patterns/template-media-header-image.php' ) );
+	}
+
+	/**
+	 * The template's own pattern deleted while the page was open is made again of the page's
+	 * copy, under its own name, without the name WordPress 7.2 copied onto the copy from the
+	 * pattern's title.
+	 *
+	 * @dataProvider marks
+	 *
+	 * @param bool $mark Whether the editor marks the pattern's block.
+	 */
+	public function test_the_template_s_own_pattern_deleted_while_the_page_was_open_is_made_again_without_the_copied_name( $mark ) {
+		list( $slug, $given, $read ) = $this->header_with_its_own_picture();
+		unlink( $this->theme_dir . '/patterns/template-media-header-image.php' );
+		( new Pattern_File_Store() )->flush_pattern_caches();
+		WP_Block_Patterns_Registry::get_instance()->unregister( $slug );
+		$copy = str_replace( 'alt="first"', 'alt="edited"', $given );
+
+		$response = $this->save( "<!-- wp:site-title /-->\n\n" . ( $mark ? $this->marked( $copy, $slug, 'Header image' ) : $copy ), $this->evidence( $read ) );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( "<!-- wp:site-title /-->\n\n" . $this->reference( $slug ) . "\n", $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( 'alt="edited"', $this->file( 'patterns/template-media-header-image.php' ) );
+		$this->assertStringNotContainsString( 'metadata', $this->file( 'patterns/template-media-header-image.php' ) );
 	}
 
 	// Pattern Builder's writes of the whole theme.

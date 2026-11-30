@@ -1116,9 +1116,10 @@ class Pattern_File_Store {
 	 * @param array            $options Optional settings: 'localize' (bool),
 	 * 'import_images' (bool), 'title_only' (bool) to change the `Title:` header's line and
 	 * no other byte of the file, or "strict" to refuse where that line can't be changed
-	 * alone rather than write the file whole; 'template_media' (bool), set only by the
-	 * save that makes a pattern of a template's media, to keep the `Template Media:` line,
-	 * which every other write takes out.
+	 * alone rather than write the file whole; 'template_media' (bool) to keep the
+	 * `Template Media:` line, which every other write takes out: set by the save that
+	 * makes a pattern of a template's media, and by Reprocess All Theme Patterns for a
+	 * file that had the line.
 	 * @param array|null       $removed Set to what was removed from the markup because it
 	 * named a row of this site's database, as Pattern_Builder_Site_Data::strip() reports it.
 	 * @return Abstract_Pattern|WP_Error The pattern as re-read from disk, or an error.

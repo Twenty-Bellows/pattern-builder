@@ -158,8 +158,9 @@ The things that bite. Each is expanded in the document beside it.
   save says which file it read, and which file of each of the template's media
   patterns, and is refused when the file has changed, or one of those patterns
   has and the save would do anything but keep its reference to it. One refusal
-  names every such file; a person can then choose to save anyway, which writes
-  over those files as they are and no others, and the script's own save cannot.
+  names every such file; a person can then choose to save anyway, which
+  overrides the refusal for exactly those files as they are, and the script's
+  own save cannot.
   A file moved into `assets` never replaces a different file of the same name.
   ([architecture](docs/architecture.md#save-goes-to-the-theme))
 - **A save to the theme writes over a pattern only if it made it.** A pattern

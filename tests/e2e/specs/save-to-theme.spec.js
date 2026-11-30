@@ -908,13 +908,44 @@ test.describe( 'An image from the media library in a template part', () => {
 			'uploads/'
 		);
 
+		// Saved again without reloading, the page still holds the picture as it placed
+		// it; the save writes the pattern as it is, and says nothing of moving a file.
+		const madeFirst = await site.themeFile(
+			'patterns/template-media-header-image.php'
+		);
+		const answered = page.waitForResponse(
+			( response ) =>
+				response.request().method() !== 'GET' &&
+				/template-parts\/simple-theme\/\/header/.test(
+					decodeURIComponent( response.url() )
+				)
+		);
+		await editor.canvas
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.filter( { hasText: 'Header tagline' } )
+			.fill( 'Saved without reloading' );
+		await saveInSiteEditor( page );
+		const second = await ( await answered ).json();
+		expect(
+			second.pattern_builder_theme_save.notes.join( ' ' )
+		).not.toMatch( /Header image/ );
+		await expect(
+			notice( page, /moved into the theme as the pattern/ )
+		).toBeHidden();
+		expect( await site.themeFile( HEADER_FILE ) ).toContain(
+			'Saved without reloading'
+		);
+		expect(
+			await site.themeFile( 'patterns/template-media-header-image.php' )
+		).toBe( madeFirst );
+
 		// The editor is now sent the pattern as a copy; another save puts the same
 		// reference back, and makes no second pattern.
 		await page.reload();
 		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
 		await editor.canvas
 			.getByRole( 'document', { name: 'Block: Paragraph' } )
-			.filter( { hasText: 'Header tagline' } )
+			.filter( { hasText: 'Saved without reloading' } )
 			.fill( 'Saved again' );
 		await saveInSiteEditor( page );
 		await expect(
@@ -2548,6 +2579,12 @@ test.describe( 'A picture a save wrote into the template’s own pattern', () =>
 			notice(
 				page,
 				/Nothing was saved, because patterns\/template-media-index-image\.php changed after this editor read it/
+			)
+		).toBeVisible();
+		await expect(
+			notice(
+				page,
+				/It is no longer this template’s own pattern, so Save anyway leaves it as it is\./
 			)
 		).toBeVisible();
 		expect( await site.themeFile( MADE ) ).toBe( theirs );

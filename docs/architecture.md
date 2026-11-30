@@ -2157,12 +2157,12 @@ of its own whose mark no longer matches and that it would change: the template's
 file and the media patterns below. The refusal names them all, and carries the
 mark of each as it is now (`files`, `marks`). When the person, shown it, chooses
 **Save anyway**, the editor sends those marks back as
-`pattern_builder_overwrite`, and the save writes over exactly those files as
-they were when they were named. A file named that changed again since, or one
-that changed and was not named, is refused again, with every file that differs
-from what the editor read named once more, so a second Save anyway covers them
-all. When one Save holds several templates whose files changed, each template
-has its own notice and its own Save anyway.
+`pattern_builder_overwrite`, and the save overrides the refusal for exactly
+those files as they were when they were named. A file named that changed again
+since, or one that changed and was not named, is refused again, with every file
+that differs from what the editor read named once more, so a second Save anyway
+covers them all. When one Save holds several templates whose files changed,
+each template has its own notice and its own Save anyway.
 
 **So is a save that would undo a change to one of the template's media
 patterns.** The editor is also given, in `pattern_builder_theme.patterns`, the
@@ -2175,11 +2175,14 @@ one marked, because it was edited by hand, checked out or saved in Pattern
 Builder while the page was open, the save may keep the reference to it as it
 is, and nothing else: one that would write over it, make a new pattern of the
 page's copy of it, or drop or replace its reference is refused in the same
-words, naming the pattern's file. That is a pattern whose reference the file
+way, naming the pattern's file. That is a pattern whose reference the file
 lost, or one such a pattern places. **Save anyway** then keeps what the page
 shows: it writes over a pattern that is still the template's own, and puts the
 page's copy of one that is the person's into a pattern of its own, leaving
-theirs as it is. Each answer carries the marks as that save left them, so the
+theirs as it is. The refusal says which is which: that saving would write over
+the change to the template's file and to its own patterns, and that Save anyway
+leaves as it is each pattern that is no longer the template's own
+(`file_changed()`). Each answer carries the marks as that save left them, so the
 page's own saves, and a save after an undo, go on. A pattern the template did
 not reference when the editor read it has no mark: it is a pattern left behind,
 and is reused only while its file is no newer than the `read` time the save
@@ -2510,10 +2513,13 @@ the reference. A file already in the theme's own folder is handled the same
 way without being copied again, since the pattern write turns its address back
 into the call. An untouched pattern that holds pictures is not part of this at
 all: it stays the reference it was ([above](#references-are-restored)). The
-response says what was moved, and says it only when a file came from the media
-library: a block whose picture was the theme's already is said to be written as
-a pattern, and a pattern of the template's own written again with what was
-changed in it is said to be that.
+response says what was moved: a block of the media library's that the save made
+a pattern of, or whose file it brought into the theme. A block whose picture was
+the theme's already is said to be written as a pattern, and a pattern of the
+template's own written again with what was changed in it, its file in the theme
+already, is said to be that. A pattern written again exactly as it was is not
+mentioned. That is what a page that placed a picture sends with every later
+save until it is loaded again, since it still holds the block as it placed it.
 
 Three things are done to an address on the way. Media is found however it is
 addressed (the site's host, the other scheme, no scheme, a path from the root)
@@ -2604,6 +2610,14 @@ pattern of the template's own, named after the pattern they were ("Header
 Hero"), and the note says so and that the pattern itself was not changed. The
 copy moves as one piece, so a picture is never split from the group it came in.
 
+A pattern of the template's own whose file was deleted while the page was open
+has no file to write over, and the page's copy of it is made a new pattern,
+which takes the same name where that is free. Nothing registers the deleted
+pattern any more to say what it was titled, so when the copy goes into a
+pattern of that name, a name on it that is the new pattern's title is the one
+WordPress 7.2 copied onto it, and is left out
+(`without_name_of_a_deleted_pattern()`).
+
 WordPress 7.2 marks the one block of a one-block pattern, and 6.8 marks
 nothing; no WordPress marks a pattern of several blocks. A mark is the editor's
 word: `media_by_copy()` moves a marked block as that pattern's copy wherever it
@@ -2666,17 +2680,24 @@ copy moves whole on 6.8 as its mark moves it on 7.2. A copy that is a one-block
 pattern placed in another is named after that one-block pattern, by its mark on
 7.2 and by its place on 6.8.
 
-So an edit gives the same files on 7.2 and 6.8. The two differ only where the
-mark tells more than the shape can: when the copy is less like the pattern's
-block than another block of its name in its place; when, moved, it is less like
-it than another block of its name holding a picture that nothing was laid
-beside, or keeps none of the blocks the pattern's block holds, where it holds
-any, and none of its pictures; and when the copy of one of the template's own
-patterns is less like that pattern, by its blocks, its picture and its
-attributes, than another block of its kind is. 7.2 follows the mark and 6.8 takes the more alike block, or, for
-a moved copy that is not alike enough, no block. Either way every block is
-written and no pattern a person made or changed is written over; what differs
-is which blocks go into which pattern and what a new one is called.
+So an edit gives the same files on 7.2 and 6.8, except where the mark says
+more than the shape can. 7.2 follows the mark; 6.8 decides by shape, and can
+choose otherwise in three cases:
+
+- in the copy's place, another block of the same name is more like the
+  pattern's block than the copy is, or is as like and comes first;
+- the copy was moved, and another block of its name holding a picture that
+  nothing was laid beside is more like the pattern's block, or is as like and
+  comes first; or the copy is not alike enough at all (the pattern's block
+  holds blocks, and the copy keeps none of them and none of its pictures), and
+  then 6.8 finds no copy;
+- for one of the template's own patterns, another block of its kind is more
+  like the pattern than the copy is (by its blocks, then its picture, then its
+  attributes), or is as like and comes first.
+
+Either way every block is written and no pattern a person made or changed is
+written over; only which blocks go into which pattern, and what a new one is
+called, differ.
 
 One pattern placed twice is two places, each looked at by itself, as many as
 the save lost: when the copy inside a group is untouched and goes back as the
