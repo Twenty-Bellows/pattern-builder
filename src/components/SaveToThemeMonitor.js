@@ -906,7 +906,7 @@ function sayRefusal( { kind, name, key }, error, message ) {
 						ownSave( [ entity ], () => goOnWithSave( again.save ), {
 							nameFiles: again.nameFiles,
 							inSave,
-						} ).catch( () => {} );
+						} );
 					},
 				},
 			],
