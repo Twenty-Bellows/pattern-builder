@@ -2,8 +2,8 @@
 Contributors:      twentybellows, pbking
 Tags:              block-patterns, patterns, block-editor, gutenberg, mcp
 Requires at least: 6.8
-Tested up to:      7.1
-Stable tag:        2.3.3
+Tested up to:      7.2
+Stable tag:        2.4.0
 Requires PHP:      7.4
 License:           GPL-2.0-or-later
 License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -107,6 +107,20 @@ Yes. Anything registered as post meta with show_in_rest is offered automatically
 5. The patterns of one collection: the pages and sections of a whole site, installed as theme patterns and yours to edit.
 
 == Changelog ==
+
+= 2.4.0 =
+* Works with WordPress 7.2, and still with 6.8 and later
+* On WordPress 7.2 your theme's patterns are in the Site Editor's own Patterns list, each labelled Theme, Site or Plugin. A theme pattern's title opens it in the editor, and its Actions menu has Rename, Duplicate, Move to site, Save to my collection and Delete; a site pattern has Move to theme and a plugin's pattern Copy to theme
+* On WordPress 7.2 Appearance > Pattern Builder puts My collections, Directory and Agent first, and keeps a Theme and a Plugin tab for the patterns the Site Editor's list leaves out
+* A pattern's settings are in one place: on WordPress 7.2 a theme pattern's are fields of the editor's own sidebar, and before 7.2 a pattern has one panel and a block one of its own. A save that would lose what the pattern's placed copies hold asks first
+* On a local, development or staging site, Save in the Site Editor writes a template or template part to the theme's file instead of keeping a copy in the database. The patterns it places stay references to their files, a picture placed straight into a template moves into the theme as a pattern of its own, and a save over a file that changed since the editor opened it says which file and offers Save anyway. A template customized before stays as it was until you save it or choose Save to theme. Save to the theme, under Configuration in the editor's Pattern Builder sidebar, turns it on or off
+* Global Styles saved in the Site Editor go into theme.json or the style variation in use the same way, and a font from the Font Library that the styles use moves into the theme with its files
+* Create theme pattern, in a block's Options menu, turns the selected blocks into a theme pattern, and Add Theme Pattern uses the same short dialog
+* Nothing that belongs to this site's database is written into a theme pattern: the ids of media, of linked posts and of menus, and query filters by category or author, are taken out, and the images and media a pattern shows are copied into the theme
+* A category you add to a theme pattern is declared by the theme itself, so it stays when Pattern Builder is gone, and the categories of installed collections move there too
+* Delete names the pages and theme files that use a pattern before it removes it, Duplicate of a theme pattern makes another theme pattern, and Rename changes the title and nothing else
+* On a host that does not allow file changes, or a theme the web server cannot write, Pattern Builder says so before you start, and every save is refused with that reason rather than half done. Under a child theme the parent's files are never changed: editing one of its patterns writes a copy into the child
+* Four new agent tools, 37 in all: read the blocks of a page, make a theme pattern from some of them, duplicate a pattern and delete one
 
 = 2.3.3 =
 * The WordPress.org listing says what the plugin does and what a connected agent can do with it, in that order, and has screenshots
