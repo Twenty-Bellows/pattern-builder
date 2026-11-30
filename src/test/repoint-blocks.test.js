@@ -2,7 +2,11 @@
  * Tests for moving the references to a pattern inside a block tree.
  */
 
-import { repointBlocks } from '../utils/repointBlocks';
+import {
+	markupReferences,
+	repointBlocks,
+	repointMarkup,
+} from '../utils/repointBlocks';
 
 const createBlock = ( name, attributes ) => ( {
 	clientId: 'new',
@@ -75,5 +79,70 @@ describe( 'repointBlocks', () => {
 		expect( repointBlocks( blocks, user, theme, createBlock ) ).toBe(
 			blocks
 		);
+	} );
+} );
+
+describe( 'repointMarkup', () => {
+	const theme = { type: 'slug', value: 'acme/hero' };
+	const user = { type: 'ref', value: 42 };
+
+	it( 'turns a ref into a slug reference and keeps what it fills', () => {
+		const markup =
+			'<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->\n' +
+			'<!-- wp:block {"ref":42,"content":{"headline":{"content":"\\u003cb\\u003eYes\\u003c/b\\u003e"}}} /-->';
+
+		expect( repointMarkup( markup, user, theme ) ).toBe(
+			'<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->\n' +
+				'<!-- wp:pattern {"slug":"acme/hero","content":{"headline":{"content":"\\u003cb\\u003eYes\\u003c/b\\u003e"}}} /-->'
+		);
+	} );
+
+	it( 'turns a slug reference into a ref, namespaced or not', () => {
+		expect(
+			repointMarkup(
+				'<!-- wp:core/pattern {"slug":"acme/hero"} /-->',
+				theme,
+				user
+			)
+		).toBe( '<!-- wp:block {"ref":42} /-->' );
+	} );
+
+	it( 'leaves every other reference and the rest of the markup as typed', () => {
+		const markup =
+			'<!-- wp:block {"ref":7} /-->\n<!-- wp:pattern {"slug":"acme/footer"} /-->\n<p>  loose  </p>';
+
+		expect( repointMarkup( markup, user, theme ) ).toBe( markup );
+		expect( repointMarkup( markup, theme, user ) ).toBe( markup );
+	} );
+} );
+
+describe( 'markupReferences', () => {
+	it( 'finds a ref written as a number or a string', () => {
+		const address = { type: 'ref', value: 42 };
+
+		expect(
+			markupReferences( '<!-- wp:block {"ref":42} /-->', address )
+		).toBe( true );
+		expect(
+			markupReferences( '<!-- wp:block {"ref":"42"} /-->', address )
+		).toBe( true );
+		expect(
+			markupReferences( '<!-- wp:block {"ref":420} /-->', address )
+		).toBe( false );
+	} );
+
+	it( 'does not take a slug in prose for a reference', () => {
+		expect(
+			markupReferences( '<p>acme/hero</p>', {
+				type: 'slug',
+				value: 'acme/hero',
+			} )
+		).toBe( false );
+	} );
+
+	it( 'answers false for anything but markup', () => {
+		expect(
+			markupReferences( undefined, { type: 'ref', value: 42 } )
+		).toBe( false );
 	} );
 } );

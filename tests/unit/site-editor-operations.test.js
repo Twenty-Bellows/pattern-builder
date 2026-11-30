@@ -22,7 +22,12 @@ import {
 	previewNeedsAsking,
 	renamePattern,
 } from '../../src/site-editor/operations';
-import { syncEditorAfterConversion } from '../../src/utils/patternConversion';
+import {
+	discardUnsavedEdits,
+	findUnsavedReferences,
+	syncEditorAfterConversion,
+} from '../../src/utils/patternConversion';
+import { announceConversion } from '../../src/utils/conversionBroadcast';
 
 jest.mock( '@wordpress/api-fetch', () => jest.fn() );
 jest.mock( '@wordpress/data', () => ( {
@@ -31,12 +36,21 @@ jest.mock( '@wordpress/data', () => ( {
 } ) );
 jest.mock( '@wordpress/core-data', () => ( { store: 'core' } ) );
 jest.mock( '@wordpress/notices', () => ( { store: 'core/notices' } ) );
-jest.mock( '../../src/utils/patternConversion', () => ( {
-	addressOf: ( pattern ) =>
-		pattern.source === 'theme'
-			? { type: 'slug', value: pattern.name }
-			: { type: 'ref', value: Number( pattern.id ) },
-	syncEditorAfterConversion: jest.fn(),
+jest.mock( '@wordpress/blocks', () => ( { createBlock: jest.fn() } ) );
+jest.mock( '../../src/utils/patternConversion', () => {
+	const actual = jest.requireActual( '../../src/utils/patternConversion' );
+
+	return {
+		conversionOf: actual.conversionOf,
+		countMovedPlaces: actual.countMovedPlaces,
+		withUnsavedPlaces: actual.withUnsavedPlaces,
+		discardUnsavedEdits: jest.fn(),
+		findUnsavedReferences: jest.fn( () => [] ),
+		syncEditorAfterConversion: jest.fn( () => [] ),
+	};
+} );
+jest.mock( '../../src/utils/conversionBroadcast', () => ( {
+	announceConversion: jest.fn(),
 } ) );
 
 const notices = {
@@ -174,12 +188,50 @@ describe( 'deletePattern', () => {
 } );
 
 describe( 'moving between the theme and the site', () => {
-	it( 'asks what a move would touch', () => {
-		getConversionPreview( 'user', 12 );
+	it( 'asks what a move would touch', async () => {
+		apiFetch.mockResolvedValue( {
+			blockers: [],
+			files: [],
+			posts: [],
+			postTotal: 0,
+		} );
+
+		await getConversionPreview( 'user', 12 );
 
 		expect( apiFetch ).toHaveBeenCalledWith( {
 			path: '/pattern-builder/v1/conversion?type=user&id=12',
 		} );
+	} );
+
+	it( 'adds the places only this editor holds unsaved', async () => {
+		apiFetch.mockResolvedValue( {
+			blockers: [],
+			files: [],
+			posts: [],
+			postTotal: 0,
+		} );
+		findUnsavedReferences.mockReturnValueOnce( [
+			{ kind: 'postType', name: 'page', key: 5, title: 'Draft' },
+			{ kind: 'postType', name: 'pb_pattern', key: 'acme/x', title: 'X' },
+		] );
+
+		const preview = await getConversionPreview( 'theme', 'acme/hero' );
+
+		expect( findUnsavedReferences ).toHaveBeenCalledWith( {
+			id: 'acme/hero',
+			name: 'acme/hero',
+			source: 'theme',
+		} );
+		// A theme pattern going to the database is stopped by an unsaved theme file.
+		expect( preview.blockers ).toEqual( [
+			{ kind: 'unsaved', key: 'pb_pattern:acme/x', title: 'X' },
+		] );
+		expect( preview.unsaved.map( ( record ) => record.key ) ).toEqual( [
+			5,
+		] );
+		expect( previewNeedsAsking( { ...preview, blockers: [] } ) ).toBe(
+			true
+		);
 	} );
 
 	it( 'has something to ask only when the pattern is in use or cannot move', () => {
@@ -208,12 +260,21 @@ describe( 'moving between the theme and the site', () => {
 			method: 'PUT',
 			data: { source: 'user' },
 		} );
-		expect( syncEditorAfterConversion ).toHaveBeenCalledWith(
-			{ type: 'slug', value: 'acme/hero' },
-			{ type: 'ref', value: 40 },
-			[],
-			true
+		const conversion = {
+			previous: { id: 'acme/hero', name: 'acme/hero', source: 'theme' },
+			pattern: {
+				id: 40,
+				name: undefined,
+				source: 'user',
+				synced: true,
+			},
+			posts: [],
+		};
+		expect( syncEditorAfterConversion ).toHaveBeenCalledWith( conversion );
+		expect( discardUnsavedEdits ).toHaveBeenCalledWith(
+			conversion.previous
 		);
+		expect( announceConversion ).toHaveBeenCalledWith( conversion );
 		expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
 			'"Hero" moved to the site.',
 			{ type: 'snackbar' }
@@ -239,12 +300,36 @@ describe( 'moving between the theme and the site', () => {
 			method: 'POST',
 			data: { fromWpBlock: 12 },
 		} );
-		expect( syncEditorAfterConversion ).toHaveBeenCalledWith(
-			{ type: 'ref', value: 12 },
-			{ type: 'slug', value: 'acme/mine' },
-			[ { id: 5, postType: 'page' } ],
-			false
+		expect( syncEditorAfterConversion ).toHaveBeenCalledWith( {
+			previous: { id: 12, name: 12, source: 'user' },
+			pattern: {
+				id: 'acme/mine',
+				name: 'acme/mine',
+				source: 'theme',
+				synced: false,
+			},
+			posts: [ { id: 5, postType: 'page' } ],
+		} );
+		expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
+			'"Mine" moved to the theme. 2 places that used it now point at it there.',
+			{ type: 'snackbar' }
 		);
+	} );
+
+	it( 'counts an unsaved place the editor repointed, once even where the server rewrote it too', async () => {
+		apiFetch.mockResolvedValue( {
+			id: 'acme/mine',
+			name: 'acme/mine',
+			source: 'theme',
+			repointed: { posts: [ { id: 5, postType: 'page' } ], files: [] },
+		} );
+		syncEditorAfterConversion.mockReturnValueOnce( [
+			{ kind: 'postType', name: 'page', key: 5 },
+			{ kind: 'postType', name: 'post', key: 9 },
+		] );
+
+		await movePatternToTheme( { id: 12, title: 'Mine' } );
+
 		expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
 			'"Mine" moved to the theme. 2 places that used it now point at it there.',
 			{ type: 'snackbar' }

@@ -9,9 +9,14 @@ import { useState } from '@wordpress/element';
 
 import { navigateToPattern } from '../utils/patternNavigation';
 import {
-	addressOf,
+	conversionOf,
+	countMovedPlaces,
+	discardUnsavedEdits,
+	findUnsavedReferences,
 	syncEditorAfterConversion,
+	withUnsavedPlaces,
 } from '../utils/patternConversion';
+import { announceConversion } from '../utils/conversionBroadcast';
 import { PatternConversionDialog } from './PatternConversionDialog';
 
 /**
@@ -45,6 +50,11 @@ export function usePatternConversion( { patternPost, postType } ) {
 
 	const isThemePattern = postType === 'pb_pattern';
 	const patternType = isThemePattern ? 'theme' : 'user';
+	const thisPattern = {
+		id: patternPost?.id,
+		name: patternPost?.name ?? patternPost?.id,
+		source: patternType,
+	};
 
 	const reportFailure = ( error ) => {
 		createErrorNotice(
@@ -75,20 +85,12 @@ export function usePatternConversion( { patternPost, postType } ) {
 				} );
 			}
 
-			const posts = converted.repointed?.posts ?? [];
-			const moved =
-				posts.length + ( converted.repointed?.files?.length ?? 0 );
+			const conversion = conversionOf( thisPattern, converted );
+			const unsaved = syncEditorAfterConversion( conversion );
+			discardUnsavedEdits( thisPattern );
+			announceConversion( conversion );
 
-			syncEditorAfterConversion(
-				addressOf( {
-					id: patternPost.id,
-					name: patternPost.name ?? patternPost.id,
-					source: patternType,
-				} ),
-				addressOf( converted ),
-				posts,
-				!! converted.synced
-			);
+			const moved = countMovedPlaces( converted, unsaved );
 
 			if ( moved > 0 ) {
 				createSuccessNotice(
@@ -124,23 +126,29 @@ export function usePatternConversion( { patternPost, postType } ) {
 		}
 	};
 
-	// Asks the server what the conversion reaches. A pattern nothing uses converts straight
-	// away, as it always has; anything else is shown first.
+	// Asks the server what the conversion reaches, and this editor what it holds unsaved. A
+	// pattern nothing uses converts straight away, as it always has; anything else is shown
+	// first.
 	const startConverting = async () => {
 		setIsConverting( true );
 
 		try {
-			const found = await apiFetch( {
-				path: addQueryArgs( '/pattern-builder/v1/conversion', {
-					type: patternType,
-					id: String( patternPost.id ),
+			const found = withUnsavedPlaces(
+				await apiFetch( {
+					path: addQueryArgs( '/pattern-builder/v1/conversion', {
+						type: patternType,
+						id: String( patternPost.id ),
+					} ),
 				} ),
-			} );
+				findUnsavedReferences( thisPattern ),
+				! isThemePattern
+			);
 
 			if (
 				found.blockers.length ||
 				found.files.length ||
-				found.postTotal
+				found.postTotal ||
+				found.unsaved.length
 			) {
 				setPreview( found );
 				setIsConverting( false );

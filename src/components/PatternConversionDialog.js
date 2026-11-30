@@ -2,18 +2,27 @@ import { __, _n, sprintf } from '@wordpress/i18n';
 import { Button, Flex, FlexItem, Modal } from '@wordpress/components';
 
 /**
- * One line for a theme file or a plugin's pattern.
+ * One line for a place that stops the conversion.
  *
  * @param {Object} place A file (`{ kind, file }`, with `theme` when it is the parent
- *                       theme's) or a plugin pattern (`{ kind, name }`).
- * @return {string} What to show.
+ *                       theme's), a plugin pattern (`{ kind, name }`), or a theme pattern
+ *                       with unsaved changes in this editor (`{ kind, title }`).
+ * @return {string|Element} What to show.
  */
-function describeThemePlace( place ) {
-	if ( place.file && place.theme ) {
-		return `${ place.theme }/${ place.file }`;
+function describeBlocker( place ) {
+	if ( place.kind === 'unsaved' ) {
+		return sprintf(
+			/* translators: %s: a theme pattern's title. */
+			__( '%s (unsaved changes in this editor)', 'pattern-builder' ),
+			place.title || __( '(no title)', 'pattern-builder' )
+		);
 	}
 
-	return place.file ?? place.name;
+	if ( place.file && place.theme ) {
+		return <code>{ `${ place.theme }/${ place.file }` }</code>;
+	}
+
+	return <code>{ place.file ?? place.name }</code>;
 }
 
 /**
@@ -28,6 +37,21 @@ export function describePost( post ) {
 		__( '%1$s (%2$s)', 'pattern-builder' ),
 		post.title || __( '(no title)', 'pattern-builder' ),
 		post.postType
+	);
+}
+
+/**
+ * One line for a record whose unsaved changes in this editor move.
+ *
+ * @param {Object} record `{ kind, name, key, title }`.
+ * @return {string} What to show.
+ */
+function describeUnsaved( record ) {
+	return sprintf(
+		/* translators: 1: a post's title, 2: its post type, e.g. page. */
+		__( '%1$s (%2$s, unsaved changes)', 'pattern-builder' ),
+		record.title || __( '(no title)', 'pattern-builder' ),
+		record.name
 	);
 }
 
@@ -60,8 +84,13 @@ export function PatternConversionDialog( {
 } ) {
 	const blocked = preview.blockers.length > 0;
 	const unnamed = preview.postTotal - preview.posts.length;
+	const unsaved = preview.unsaved ?? [];
 	const inUse =
-		preview.files.length + preview.posts.length + preview.postTotal > 0;
+		preview.files.length +
+			preview.posts.length +
+			preview.postTotal +
+			unsaved.length >
+		0;
 
 	if ( blocked ) {
 		return (
@@ -94,8 +123,15 @@ export function PatternConversionDialog( {
 				</p>
 				<ul>
 					{ preview.blockers.map( ( place ) => (
-						<li key={ describeThemePlace( place ) }>
-							<code>{ describeThemePlace( place ) }</code>
+						<li
+							key={
+								place.key ??
+								[ place.theme, place.file ?? place.name ]
+									.filter( Boolean )
+									.join( '/' )
+							}
+						>
+							{ describeBlocker( place ) }
 						</li>
 					) ) }
 				</ul>
@@ -131,6 +167,14 @@ export function PatternConversionDialog( {
 						) }
 				</p>
 			) }
+			{ unsaved.length > 0 && (
+				<p>
+					{ __(
+						'Places with unsaved changes are updated in this editor, and stay unsaved until you save them.',
+						'pattern-builder'
+					) }
+				</p>
+			) }
 			{ inUse && (
 				<ul>
 					{ preview.files.map( ( place ) => (
@@ -140,6 +184,11 @@ export function PatternConversionDialog( {
 					) ) }
 					{ preview.posts.map( ( post ) => (
 						<li key={ post.id }>{ describePost( post ) }</li>
+					) ) }
+					{ unsaved.map( ( record ) => (
+						<li key={ `${ record.name }:${ record.key }` }>
+							{ describeUnsaved( record ) }
+						</li>
 					) ) }
 					{ unnamed > 0 && (
 						<li>

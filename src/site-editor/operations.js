@@ -15,9 +15,14 @@ import { warnOfWhatWasRemoved } from '../utils/createThemePattern';
 import { announceThemeStylesChanged } from '../utils/saveToTheme';
 import { instancesPath } from '../utils/patternDeletion';
 import {
-	addressOf,
+	conversionOf,
+	countMovedPlaces,
+	discardUnsavedEdits,
+	findUnsavedReferences,
 	syncEditorAfterConversion,
+	withUnsavedPlaces,
 } from '../utils/patternConversion';
+import { announceConversion } from '../utils/conversionBroadcast';
 
 const PATTERNS = '/pattern-builder/v1/patterns';
 const snackbar = { type: 'snackbar' };
@@ -198,19 +203,26 @@ export async function deletePattern( pattern, confirmed ) {
 }
 
 /**
- * What moving a pattern between the theme and the site would touch.
+ * What moving a pattern between the theme and the site would touch: what the
+ * server finds stored, and what the editor holds unsaved.
  *
  * @param {string}        type `theme` or `user`: what the pattern is now.
  * @param {string|number} id   Its slug, or its post ID.
- * @return {Promise<Object>} `{ blockers, files, posts, postTotal }`.
+ * @return {Promise<Object>} `{ blockers, files, posts, postTotal, unsaved }`.
  */
-export function getConversionPreview( type, id ) {
-	return apiFetch( {
+export async function getConversionPreview( type, id ) {
+	const found = await apiFetch( {
 		path: addQueryArgs( '/pattern-builder/v1/conversion', {
 			type,
 			id: String( id ),
 		} ),
 	} );
+
+	return withUnsavedPlaces(
+		found,
+		findUnsavedReferences( { id, name: String( id ), source: type } ),
+		type === 'user'
+	);
 }
 
 /**
@@ -221,7 +233,11 @@ export function getConversionPreview( type, id ) {
  */
 export function previewNeedsAsking( preview ) {
 	return (
-		preview.blockers.length + preview.files.length + preview.postTotal > 0
+		preview.blockers.length +
+			preview.files.length +
+			preview.postTotal +
+			( preview.unsaved?.length ?? 0 ) >
+		0
 	);
 }
 
@@ -309,20 +325,8 @@ export function countTokens( tokens ) {
 }
 
 /**
- * Says how many places a conversion repointed, when it repointed any.
- *
- * @param {Object} converted What the conversion answered.
- * @return {number} How many.
- */
-function countRepointed( converted ) {
-	return (
-		( converted.repointed?.posts?.length ?? 0 ) +
-		( converted.repointed?.files?.length ?? 0 )
-	);
-}
-
-/**
- * Brings the editor's own copies up to date and reports a move.
+ * Brings this editor's own copies and the other tabs' up to date, and reports a
+ * move.
  *
  * @param {Object} from      The pattern before: `{ id, name, source }`.
  * @param {Object} converted What the conversion answered.
@@ -330,14 +334,12 @@ function countRepointed( converted ) {
  * @return {void}
  */
 function finishMove( from, converted, message ) {
-	const moved = countRepointed( converted );
+	const conversion = conversionOf( from, converted );
+	const unsaved = syncEditorAfterConversion( conversion );
+	discardUnsavedEdits( conversion.previous );
+	announceConversion( conversion );
 
-	syncEditorAfterConversion(
-		addressOf( from ),
-		addressOf( converted ),
-		converted.repointed?.posts ?? [],
-		!! converted.synced
-	);
+	const moved = countMovedPlaces( converted, unsaved );
 
 	notifySuccess(
 		moved > 0

@@ -11,6 +11,7 @@ import { CreateThemePatternMenu } from './components/CreateThemePatternMenuItem'
 import { PatternPanelAdditionsPlugin } from './components/PatternPanelAdditions';
 import { PatternSaveMonitor } from './utils/patternSaveMonitor';
 import { SaveToThemeMonitor } from './components/SaveToThemeMonitor';
+import { ConversionListener } from './utils/conversionBroadcast';
 import { registerEditPatternToolbarButton } from './components/EditPatternToolbarButton';
 import { registerPatternPostContent } from './components/PatternPostContent';
 import { registerPatternBlockSettings } from './components/PatternBlockSettings';
@@ -39,4 +40,8 @@ registerPlugin( 'pattern-builder-save-monitor', {
 
 registerPlugin( 'pattern-builder-save-to-theme', {
 	render: SaveToThemeMonitor,
+} );
+
+registerPlugin( 'pattern-builder-conversion-listener', {
+	render: ConversionListener,
 } );

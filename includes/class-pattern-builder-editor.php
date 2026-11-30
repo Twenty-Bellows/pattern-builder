@@ -46,6 +46,7 @@ class Pattern_Builder_Editor {
 						'marksUnsynced'     => version_compare( Pattern_Builder_Cloud_Porter::wordpress_version(), '6.9', '>=' ),
 						'categoriesNote'    => Pattern_Builder_Theme_Categories::unloaded_notice(),
 						'settingsInSidebar' => Pattern_Builder_Site_Editor::shows_pattern_settings(),
+						'siteUrl'           => home_url( '/' ),
 					)
 				)
 			),
