@@ -3271,10 +3271,13 @@ and the font files a save of styles brought in are named after its
 `theme.json`. A snackbar already on screen when a save begins is the last
 save's, and is left as it is however long it stays: the one replaced is the one
 WordPress raises for this save. WordPress raises no findable snackbar when a
-template is created, so that one is said beside it. It raises none either for
-the save the Font Library makes. That save writes the theme only when it carries
-something besides a font nobody uses yet (a font whose slug the styles already
-use, or edits to styles made before the library was opened). A snackbar raised
+template is created, so that one is said beside it. Nor does it for the saves
+that follow a menu, which are nobody's Save: the templates and parts they wrote
+are named together in a snackbar of the plugin's own, beside the Save's, which
+goes on naming what the Save wrote. It raises none either for the save the Font
+Library makes. That save writes the theme only when it carries something
+besides a font nobody uses yet (a font whose slug the styles already use, or
+edits to styles made before the library was opened). A snackbar raised
 while the library is open sits under its window and is gone before anyone sees
 it, so a styles save that went to the theme while it is open
 (`isFontLibraryOpen()`) is named once the window is closed, in one message for

@@ -1223,10 +1223,13 @@ test.describe( 'A menu built from a Navigation block', () => {
 		await saveInSiteEditor( page );
 
 		// Both parts show the one menu the site has, so both now carry it; the
-		// template around them was not changed and is not written.
-		await expect(
-			snackbar( page, /Saved to theme · parts\// )
-		).toBeVisible();
+		// template around them was not changed and is not written. Each part is
+		// named once, by the Save or by the save that follows the menu: the editor
+		// sometimes gives a part's Navigation block the menu's `ref` as an edit,
+		// and then that part goes with the Save.
+		for ( const file of [ HEADER_FILE, 'parts/footer.html' ] ) {
+			await expect( snackbar( page, file ) ).toBeVisible();
+		}
 		const link =
 			'<!-- wp:navigation-link {"label":"Shop","url":"/shop/","kind":"custom"} /-->';
 		for ( const file of [ HEADER_FILE, 'parts/footer.html' ] ) {
@@ -1236,6 +1239,98 @@ test.describe( 'A menu built from a Navigation block', () => {
 		}
 		expect( await site.themeFile( PAGE_FILE ) ).toBe( pageBefore );
 		expect( await site.posts( 'wp_template_part' ) ).toEqual( [] );
+	} );
+
+	test( 'is named for the Save and for the save that follows it, each in its own snackbar', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		// The footer names the menu, so the editor never gives its block the menu as
+		// an edit, and it is always the save that follows the menu.
+		const menu = await requestUtils.createNavigationMenu( {
+			title: 'Main',
+			content:
+				'<!-- wp:navigation-link {"label":"Home","url":"/","kind":"custom"} /-->',
+		} );
+		await site.writeThemeFile(
+			'parts/footer.html',
+			`<!-- wp:navigation {"ref":${ menu.id }} /-->\n`
+		);
+
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template',
+			'simple-theme//page'
+		);
+		await page.waitForFunction(
+			() =>
+				window.wp.data
+					.select( 'core/block-editor' )
+					.getBlocksByName( 'core/navigation' ).length === 2
+		);
+		await addMenuLink( page, 'Shop' );
+		// An edit of the header's own puts it in the Save.
+		await page.evaluate( () => {
+			const { select, dispatch } = window.wp.data;
+			const { getBlocksByName, getBlockAttributes } =
+				select( 'core/block-editor' );
+			const tagline = getBlocksByName( 'core/paragraph' ).find(
+				( clientId ) =>
+					String( getBlockAttributes( clientId ).content ) ===
+					'Header tagline'
+			);
+
+			dispatch( 'core/block-editor' ).updateBlockAttributes( tagline, {
+				content: 'Said in the header',
+			} );
+		} );
+		await page.waitForFunction( () =>
+			window.wp.data
+				.select( 'core' )
+				.hasEditsForEntityRecord(
+					'postType',
+					'wp_template_part',
+					'simple-theme//header'
+				)
+		);
+
+		// The follow-up's answer arrives long after the Save's.
+		let releaseFooter;
+		const footerHeld = new Promise( ( resolve ) => {
+			releaseFooter = resolve;
+		} );
+		await page.route(
+			( url ) =>
+				decodeURIComponent( url.toString() ).includes(
+					'/template-parts/simple-theme//footer'
+				),
+			async ( route ) => {
+				if ( route.request().method() !== 'POST' ) {
+					return route.continue();
+				}
+				const response = await route.fetch();
+				await footerHeld;
+				await route.fulfill( { response } );
+			}
+		);
+
+		await saveInSiteEditor( page );
+
+		const saved = snackbar( page, 'Saved to theme' );
+		await expect( saved ).toHaveText( [
+			/^Site updated\. Saved to theme · parts\/header\.html/,
+		] );
+
+		releaseFooter();
+		await expect( saved ).toHaveText( [
+			/^Site updated\. Saved to theme · parts\/header\.html/,
+			'Saved to theme · parts/footer.html',
+		] );
+		expect( await site.themeFile( 'parts/footer.html' ) ).toContain(
+			'<!-- wp:navigation-link {"label":"Shop","url":"/shop/","kind":"custom"} /-->'
+		);
 	} );
 
 	test( 'is written again each time links are added to a menu the file carries', async ( {
