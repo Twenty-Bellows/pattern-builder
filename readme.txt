@@ -122,6 +122,13 @@ Yes. Anything registered as post meta with show_in_rest is offered automatically
 * On a host that does not allow file changes, or a theme the web server cannot write, Pattern Builder says so before you start, and every save to the theme is refused with that reason rather than half done, and templates, template parts and styles saved in the Site Editor stay on the site unless you turn Save to the theme on. Under a child theme the parent's files are never changed: editing one of its patterns writes a copy into the child
 * Four new agent tools, 37 in all: read the blocks of a page, make a theme pattern from some of them, duplicate a pattern and delete one. Agent tools need WordPress 6.9 or later, whose Abilities API they register with
 
+= 2.3.4 =
+* Converting a pattern between theme and user updates everything that uses it: pages, posts, other patterns, Site Editor customizations and the theme's own files point at the converted pattern and keep the content they fill in
+* Converting a pattern that's in use asks first and lists the places it'll update, including anything open in the editor with unsaved changes
+* A theme pattern that the theme's own files place can't be converted to a user pattern, since a theme file can't take a database ID with it to another site; the dialog names the files to change first
+* Pages open in the editor, in the same tab or another tab in the same browser, follow a conversion without a reload
+* Fixed: after a pattern was converted, the pages that used it showed nothing where it had been
+
 = 2.3.3 =
 * The WordPress.org listing says what the plugin does and what a connected agent can do with it, in that order, and has screenshots
 
