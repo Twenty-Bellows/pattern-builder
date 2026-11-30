@@ -692,19 +692,72 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 	}
 
 	/**
-	 * @dataProvider versions
+	 * Where on this site's disk the picture of a capture is, made this test's.
+	 *
+	 * @param array $capture What `captured()` returned.
+	 * @return string
 	 */
-	public function test_an_image_from_the_media_library_refuses_the_save( $version ) {
+	private function captured_upload( $capture ) {
+		$uploads = wp_get_upload_dir();
+
+		return str_replace( $uploads['baseurl'], $uploads['basedir'], $capture['ids']['mediaUrl'] );
+	}
+
+	/**
+	 * An image block placed in a template, as each WordPress sends it: the block goes into
+	 * a pattern made for the template, with its file, and the template references it.
+	 *
+	 * @dataProvider versions
+	 *
+	 * @param string $version The WordPress the editor ran on.
+	 */
+	public function test_an_image_from_the_media_library_is_moved_into_a_pattern_of_the_template_s( $version ) {
+		$capture = $this->captured( $version );
+		$this->use_the_captured_theme( $capture );
+		$upload = $this->captured_upload( $capture );
+		wp_mkdir_p( dirname( $upload ) );
+		copy( DIR_TESTDATA . '/images/test-image.png', $upload );
+
+		$response = $this->save_captured( $capture, 'withImage' );
+		unlink( $upload );
+
+		$this->assertSame( 200, $response->get_status() );
+		$file = $this->file( 'templates/page.html' );
+		$this->assertStringContainsString( '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-page-image"} /-->', $file );
+		$this->assertStringNotContainsString( 'wp:image', $file );
+		$this->assertStringNotContainsString( 'uploads', $file );
+		$pattern = $this->file( 'patterns/template-media-page-image.php' );
+		$this->assertStringContainsString( "get_theme_file_uri( 'assets/images/" . basename( $upload ), $pattern );
+		$this->assertStringContainsString( 'Template Media: templates/page', $pattern );
+		$this->assertStringNotContainsString( 'uploads', $pattern );
+		$this->assertStringNotContainsString( 'wp-image-', $pattern );
+		$this->assertFileExists( $this->theme_dir . '/assets/images/' . basename( $upload ) );
+		// The patterns the template placed are still the references they were.
+		$this->assertSame( 1, substr_count( $file, '<!-- wp:pattern {"slug":"simple-theme/theme-unsynced-pattern"} /-->' ) );
+		$this->assertSame( 0, $this->rows() );
+	}
+
+	/**
+	 * The one picture that cannot be moved is one that is not there.
+	 *
+	 * @dataProvider versions
+	 *
+	 * @param string $version The WordPress the editor ran on.
+	 */
+	public function test_an_image_that_is_not_on_this_site_s_disk_refuses_the_save( $version ) {
 		$capture = $this->captured( $version );
 		$this->use_the_captured_theme( $capture );
 		$before = $this->file( 'templates/page.html' );
+		if ( file_exists( $this->captured_upload( $capture ) ) ) {
+			unlink( $this->captured_upload( $capture ) );
+		}
 
 		$response = $this->save_captured( $capture, 'withImage' );
 
 		$this->assertSame( 400, $response->get_status() );
 		$this->assertSame( 'pattern_builder_site_data', $response->get_data()['code'] );
-		$this->assertStringContainsString( 'core/image', $response->get_data()['message'] );
-		$this->assertStringContainsString( '/wp-content/uploads/', $response->get_data()['message'] );
+		$this->assertStringContainsString( 'A core/image block shows', $response->get_data()['message'] );
+		$this->assertStringContainsString( 'there is no such file on this site’s disk', $response->get_data()['message'] );
 		$this->assertSame( $before, $this->file( 'templates/page.html' ) );
 		$this->assertSame( 0, $this->rows() );
 	}
@@ -1346,30 +1399,35 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 
 	/**
 	 * With no witness there is only the pattern's file to compare with, and some of what
-	 * the editor does cannot be told from a change. Whatever is decided then, no pattern
-	 * file is made of it, and a reference that goes is said to have gone.
+	 * the editor does cannot be told from a change. Whatever is decided then, the pattern
+	 * itself is left as it is, a reference that goes is said to have gone, and blocks that
+	 * hold the pattern's picture are in a pattern of the template's own.
 	 *
 	 * @dataProvider every_survivor
 	 *
 	 * @param string $version The WordPress the editor ran on.
 	 * @param string $slug    The pattern.
 	 */
-	public function test_without_its_witness_a_pattern_is_never_copied_into_new_files( $version, $slug ) {
+	public function test_without_its_witness_a_pattern_is_kept_or_said_gone_and_never_changed( $version, $slug ) {
 		$pattern   = $this->survivors( $version )[ $slug ];
 		$reference = '<!-- wp:pattern {"slug":"' . $slug . '"} /-->';
 		$this->register_pattern( $slug, $pattern['content'], array( 'title' => $pattern['title'] ) );
 		file_put_contents( $this->theme_dir . '/parts/header.html', $reference . "\n" );
+		$registered = WP_Block_Patterns_Registry::get_instance()->get_registered( $slug )['content'];
 
 		$response = $this->request( 'PUT', '/wp/v2/template-parts/' . get_stylesheet() . '//header', array( 'content' => $pattern['saved'] ) );
 		$data     = $response->get_data();
+		$file     = (string) $this->file( 'parts/header.html' );
 
-		$this->assertSame( array(), (array) glob( $this->theme_dir . '/patterns/*.php' ) );
-		if ( 200 !== $response->get_status() ) {
-			$this->assertSame( 'pattern_builder_site_data', $data['code'] );
-			$this->assertStringContainsString( 'The blocks placed from the pattern ' . $slug, $data['message'] );
-			$this->assertSame( $reference . "\n", $this->file( 'parts/header.html' ) );
-		} elseif ( 0 !== strpos( (string) $this->file( 'parts/header.html' ), $reference ) ) {
-			$this->assertStringContainsString( 'The file no longer references ' . $slug, implode( ' ', $data[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] ) );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( $registered, WP_Block_Patterns_Registry::get_instance()->get_registered( $slug )['content'] );
+		$this->assertStringNotContainsString( 'wp-content', $file );
+		if ( 0 !== strpos( $file, $reference ) ) {
+			$said = implode( ' ', $data[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] );
+			$this->assertTrue( false !== strpos( $said, 'The file no longer references ' . $slug ) || false !== strpos( $said, 'The blocks placed from the pattern ' . $slug ), $said );
+		}
+		foreach ( (array) glob( $this->theme_dir . '/patterns/*.php' ) as $made ) {
+			$this->assertStringStartsWith( 'template-media-header-', basename( $made ) );
 		}
 	}
 }

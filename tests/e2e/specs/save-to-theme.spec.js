@@ -908,13 +908,44 @@ test.describe( 'An image from the media library in a template part', () => {
 			'uploads/'
 		);
 
+		// Saved again without reloading, the page still holds the picture as it placed
+		// it; the save writes the pattern as it is, and says nothing of moving a file.
+		const madeFirst = await site.themeFile(
+			'patterns/template-media-header-image.php'
+		);
+		const answered = page.waitForResponse(
+			( response ) =>
+				response.request().method() !== 'GET' &&
+				/template-parts\/simple-theme\/\/header/.test(
+					decodeURIComponent( response.url() )
+				)
+		);
+		await editor.canvas
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.filter( { hasText: 'Header tagline' } )
+			.fill( 'Saved without reloading' );
+		await saveInSiteEditor( page );
+		const second = await ( await answered ).json();
+		expect(
+			second.pattern_builder_theme_save.notes.join( ' ' )
+		).not.toMatch( /Header image/ );
+		await expect(
+			notice( page, /moved into the theme as the pattern/ )
+		).toBeHidden();
+		expect( await site.themeFile( HEADER_FILE ) ).toContain(
+			'Saved without reloading'
+		);
+		expect(
+			await site.themeFile( 'patterns/template-media-header-image.php' )
+		).toBe( madeFirst );
+
 		// The editor is now sent the pattern as a copy; another save puts the same
 		// reference back, and makes no second pattern.
 		await page.reload();
 		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
 		await editor.canvas
 			.getByRole( 'document', { name: 'Block: Paragraph' } )
-			.filter( { hasText: 'Header tagline' } )
+			.filter( { hasText: 'Saved without reloading' } )
 			.fill( 'Saved again' );
 		await saveInSiteEditor( page );
 		await expect(
@@ -1239,6 +1270,1655 @@ test.describe( 'A menu built from a Navigation block', () => {
 			`<!-- wp:navigation -->\n${ home }\n\n${ link(
 				'First'
 			) }\n\n${ link( 'Second' ) }\n<!-- /wp:navigation -->\n`
+		);
+	} );
+} );
+
+/**
+ * The markup of every template and part of the theme, by path.
+ *
+ * @param {Object} site The site.
+ * @return {Promise<Object<string, string>>} Path => content.
+ */
+async function templateFiles( site ) {
+	const files = {};
+	for ( const file of await site.themeFiles() ) {
+		if ( /^(parts|templates)\//.test( file ) ) {
+			files[ file ] = await site.themeFile( file );
+		}
+	}
+
+	return files;
+}
+
+test.describe( 'A menu changed where the blocks on screen are no template’s', () => {
+	test( 'in a page in the post editor, saves the menu and writes nothing to the theme', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const menu = await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/navigation',
+			data: {
+				title: 'Main',
+				status: 'publish',
+				content:
+					'<!-- wp:navigation-link {"label":"Home","url":"/","kind":"custom"} /-->',
+			},
+		} );
+		const post = await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/pages',
+			data: {
+				title: 'Contact',
+				status: 'publish',
+				content: `<!-- wp:paragraph -->\n<p>The page’s own words.</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:navigation {"ref":${ menu.id }} /-->`,
+			},
+		} );
+		const before = await templateFiles( site );
+		const templateSaves = [];
+		page.on( 'request', ( request ) => {
+			if (
+				request.method() !== 'GET' &&
+				/wp\/v2\/(templates|template-parts)/.test(
+					decodeURIComponent( request.url() )
+				)
+			) {
+				templateSaves.push( decodeURIComponent( request.url() ) );
+			}
+		} );
+
+		await admin.editPost( post.id );
+		// The page by itself, which is how the post editor opens one.
+		await page.evaluate( () =>
+			window.wp.data
+				.dispatch( 'core/editor' )
+				.setRenderingMode( 'post-only' )
+		);
+		await page.waitForFunction( ( id ) => {
+			const { getBlocksByName, getBlockAttributes, getBlocks } =
+				window.wp.data.select( 'core/block-editor' );
+			const [ navigation ] = getBlocksByName( 'core/navigation' );
+
+			return (
+				navigation &&
+				Number( getBlockAttributes( navigation ).ref ) === id &&
+				getBlocks( navigation ).length > 0
+			);
+		}, menu.id );
+		await addMenuLink( page, 'Shop' );
+
+		await page
+			.getByRole( 'region', { name: 'Editor top bar' } )
+			.getByRole( 'button', { name: 'Save', exact: true } )
+			.click();
+		const panelSave = page
+			.getByRole( 'region', { name: /(Editor publish|Save panel)/ } )
+			.getByRole( 'button', { name: 'Save', exact: true } );
+		await expect(
+			panelSave.or( page.getByTestId( 'snackbar' ) ).first()
+		).toBeVisible();
+		if ( await panelSave.isVisible() ) {
+			await panelSave.click();
+		}
+
+		// The menu is saved, and the editor has had time to send whatever it was going to.
+		await expect
+			.poll(
+				async () =>
+					(
+						await requestUtils.rest( {
+							path: `/wp/v2/navigation/${ menu.id }`,
+							params: { context: 'edit' },
+						} )
+					).content.raw
+			)
+			.toContain( '"label":"Shop"' );
+		await page.waitForFunction(
+			() =>
+				window.wp.data
+					.select( 'core' )
+					.__experimentalGetEntitiesBeingSaved().length === 0
+		);
+		// Nothing is meant to happen next, and that takes waiting for.
+		await page.waitForTimeout( 1500 );
+
+		expect( templateSaves ).toEqual( [] );
+		expect( await templateFiles( site ) ).toEqual( before );
+		expect( await site.posts( 'wp_template' ) ).toEqual( [] );
+	} );
+} );
+
+test.describe( 'A template part someone else saved while it was open here', () => {
+	const theirs =
+		'<!-- wp:navigation /-->\n\n<!-- wp:paragraph -->\n<p>Someone else’s newer work</p>\n<!-- /wp:paragraph -->';
+
+	test( 'is not written over by the save that follows a menu, and that is said', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/navigation',
+			data: {
+				title: 'Main',
+				status: 'publish',
+				content:
+					'<!-- wp:navigation-link {"label":"Home","url":"/","kind":"custom"} /-->',
+			},
+		} );
+		await site.writeThemeFile(
+			HEADER_FILE,
+			'<!-- wp:navigation /-->\n\n<!-- wp:paragraph -->\n<p>As the file was when this editor opened it</p>\n<!-- /wp:paragraph -->\n'
+		);
+
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await page.waitForFunction( () => {
+			const { getBlocksByName, getBlockAttributes, getBlocks } =
+				window.wp.data.select( 'core/block-editor' );
+			const [ navigation ] = getBlocksByName( 'core/navigation' );
+
+			return (
+				navigation &&
+				getBlockAttributes( navigation ).ref &&
+				getBlocks( navigation ).length > 0
+			);
+		} );
+
+		// Someone else saves the part.
+		await requestUtils.rest( {
+			method: 'PUT',
+			path: `/wp/v2/template-parts/${ HEADER }`,
+			data: { content: theirs },
+		} );
+
+		// Here, only the menu is changed, and saved.
+		await addMenuLink( page, 'Shop' );
+		await saveInSiteEditor( page );
+
+		await expect(
+			notice( page, /parts\/header\.html was not updated with it/ )
+		).toBeVisible();
+		expect( await site.themeFile( HEADER_FILE ) ).toBe( theirs + '\n' );
+	} );
+
+	test( 'is not written over with an old customization by the save that follows a menu', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const file =
+			'<!-- wp:navigation /-->\n\n<!-- wp:paragraph -->\n<p>The theme file’s newer words</p>\n<!-- /wp:paragraph -->\n';
+		await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/navigation',
+			data: {
+				title: 'Main',
+				status: 'publish',
+				content:
+					'<!-- wp:navigation-link {"label":"Home","url":"/","kind":"custom"} /-->',
+			},
+		} );
+		// A newer file came from git; an old customization is still on the site.
+		await site.writeThemeFile( HEADER_FILE, file );
+		await customize(
+			{ requestUtils, site },
+			'template-parts',
+			HEADER,
+			'<!-- wp:navigation /-->\n\n<!-- wp:paragraph -->\n<p>An old customization</p>\n<!-- /wp:paragraph -->'
+		);
+		const rows = await site.posts( 'wp_template_part' );
+		expect( rows ).toHaveLength( 1 );
+
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await addMenuLink( page, 'Shop' );
+		await saveInSiteEditor( page );
+
+		await expect(
+			notice( page, /parts\/header\.html was not updated with it/ )
+		).toBeVisible();
+		expect( await site.themeFile( HEADER_FILE ) ).toBe( file );
+		expect( await site.posts( 'wp_template_part' ) ).toEqual( rows );
+	} );
+
+	test( 'is still written when it is only this editor that rewrote a part written by hand', async ( {
+		admin,
+		page,
+		site,
+	} ) => {
+		// Markup as a person writes it, which WordPress 7.2 rewrites as it parses it:
+		// a button's width, a text alignment, a Post Date.
+		const written = ( name ) =>
+			fs
+				.readFileSync( join( SURVIVORS, `${ name }.php` ), 'utf8' )
+				.replace( /^[\s\S]*?\?>\n/, '' );
+		await site.writeThemeFile(
+			HEADER_FILE,
+			'<!-- wp:navigation /-->\n\n' +
+				written( 'wide-button' ) +
+				'\n' +
+				written( 'post-date' )
+		);
+
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await addMenuLink( page, 'Shop' );
+		await saveInSiteEditor( page );
+
+		await expect(
+			snackbar( page, 'Saved to theme · parts/header.html' )
+		).toBeVisible();
+		await expect( notice( page, /was not updated with it/ ) ).toHaveCount(
+			0
+		);
+		expect( await site.themeFile( HEADER_FILE ) ).toContain(
+			'<!-- wp:navigation-link {"label":"Shop","url":"/shop/","kind":"custom"} /-->'
+		);
+	} );
+
+	test( 'offers Save anyway for each file of one Save that changed', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template',
+			'simple-theme//page'
+		);
+		await page.waitForFunction( () => {
+			const { getBlocksByName, getBlockAttributes } =
+				window.wp.data.select( 'core/block-editor' );
+			const menus = getBlocksByName( 'core/navigation' );
+
+			return (
+				menus.length === 2 &&
+				menus.every( ( id ) => getBlockAttributes( id ).ref )
+			);
+		} );
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Added to the page template' },
+		} );
+		await page.evaluate( () =>
+			window.wp.data
+				.dispatch( 'core' )
+				.editEntityRecord(
+					'postType',
+					'wp_template_part',
+					'simple-theme//footer',
+					{
+						content:
+							'<!-- wp:paragraph -->\n<p>Footer, changed here</p>\n<!-- /wp:paragraph -->',
+					}
+				)
+		);
+
+		// Both files are changed elsewhere before this editor saves.
+		await site.writeThemeFile(
+			PAGE_FILE,
+			( await site.themeFile( PAGE_FILE ) ) +
+				'\n<!-- wp:site-tagline /-->\n'
+		);
+		await site.writeThemeFile(
+			'parts/footer.html',
+			( await site.themeFile( 'parts/footer.html' ) ) +
+				'\n<!-- wp:site-tagline /-->\n'
+		);
+		await saveInSiteEditor( page );
+
+		for ( const file of [ 'templates/page.html', 'parts/footer.html' ] ) {
+			await expect(
+				notice(
+					page,
+					`Nothing was saved, because ${ file } changed after this editor read it`
+				)
+			).toBeVisible();
+		}
+		await expect( noticeButton( page, 'Save anyway' ) ).toHaveCount( 2 );
+
+		await noticeButton( page, 'Save anyway' ).first().click();
+		await expect( noticeButton( page, 'Save anyway' ) ).toHaveCount( 1 );
+		await noticeButton( page, 'Save anyway' ).click();
+
+		await expect
+			.poll( () => site.themeFile( PAGE_FILE ) )
+			.toContain( 'Added to the page template' );
+		await expect
+			.poll( () => site.themeFile( 'parts/footer.html' ) )
+			.toContain( 'Footer, changed here' );
+	} );
+
+	test( 'refuses this editor’s own Save until the person chooses to save anyway', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await site.writeThemeFile(
+			HEADER_FILE,
+			'<!-- wp:paragraph -->\n<p>As the file was</p>\n<!-- /wp:paragraph -->\n'
+		);
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		const paragraph = editor.canvas
+			.getByRole( 'document', { name: 'Block: Paragraph' } )
+			.first();
+
+		// Two saves one after the other, with nobody else about, are two saves.
+		for ( const words of [ 'Saved once', 'Saved twice' ] ) {
+			await paragraph.fill( words );
+			await saveInSiteEditor( page );
+			await expect
+				.poll( () => site.themeFile( HEADER_FILE ) )
+				.toContain( words );
+			await expect(
+				notice( page, /changed after this editor read it/ )
+			).toHaveCount( 0 );
+		}
+
+		await requestUtils.rest( {
+			method: 'PUT',
+			path: `/wp/v2/template-parts/${ HEADER }`,
+			data: { content: theirs },
+		} );
+		await paragraph.fill( 'Saved a third time' );
+		await saveInSiteEditor( page );
+
+		await expect(
+			notice(
+				page,
+				/Nothing was saved, because parts\/header\.html changed after this editor read it/
+			)
+		).toBeVisible();
+		expect( await site.themeFile( HEADER_FILE ) ).toBe( theirs + '\n' );
+
+		await noticeButton( page, 'Save anyway' ).click();
+
+		await expect
+			.poll( () => site.themeFile( HEADER_FILE ) )
+			.toBe(
+				'<!-- wp:paragraph -->\n<p>Saved a third time</p>\n<!-- /wp:paragraph -->\n'
+			);
+	} );
+} );
+
+test.describe( 'A pattern that is one block bound to a source', () => {
+	test( 'keeps its reference, whatever the pattern is titled', async ( {
+		admin,
+		page,
+		site,
+	} ) => {
+		await site.writeThemeFile(
+			'patterns/event-date.php',
+			'<?php\n/**\n * Title: Event date\n * Slug: simple-theme/event-date\n * Description: The event’s date.\n * Inserter: no\n */\n?>\n<!-- wp:paragraph {"metadata":{"bindings":{"content":{"source":"core/post-meta","args":{"key":"event_date"}}}}} -->\n<p></p>\n<!-- /wp:paragraph -->\n'
+		);
+		const reference =
+			'<!-- wp:pattern {"slug":"simple-theme/event-date"} /-->';
+		await site.writeThemeFile( 'parts/bound.html', reference + '\n' );
+
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template_part',
+			'simple-theme//bound'
+		);
+		await page.waitForFunction(
+			() =>
+				window.wp.data
+					.select( 'core/block-editor' )
+					.getBlocksByName( 'core/paragraph' ).length > 0
+		);
+		await page.evaluate( () => {
+			const { dispatch, select } = window.wp.data;
+			dispatch( 'core/block-editor' ).insertBlock(
+				window.wp.blocks.createBlock( 'core/site-tagline' ),
+				select( 'core/block-editor' ).getBlockCount(),
+				'',
+				false
+			);
+		} );
+		await saveInSiteEditor( page );
+
+		await expect(
+			snackbar( page, 'Saved to theme · parts/bound.html' )
+		).toBeVisible();
+		expect( await site.themeFile( 'parts/bound.html' ) ).toBe(
+			reference + '\n\n<!-- wp:site-tagline /-->\n'
+		);
+	} );
+} );
+
+test.describe( 'A site with a classic menu and no block menu', () => {
+	test( 'keeps the reference to a pattern whose Navigation block WordPress made a menu for', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const classic = await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/menus',
+			data: { name: 'Classic' },
+		} );
+		await requestUtils.rest( {
+			method: 'POST',
+			path: '/wp/v2/menu-items',
+			data: {
+				title: 'About',
+				url: 'https://example.org/about/',
+				menus: classic.id,
+				status: 'publish',
+			},
+		} );
+		await site.writeThemeFile(
+			'patterns/classic-header.php',
+			'<?php\n/**\n * Title: Classic Header\n * Slug: simple-theme/classic-header\n * Inserter: no\n */\n?>\n<!-- wp:group {"layout":{"type":"flex","justifyContent":"space-between"}} -->\n<div class="wp-block-group"><!-- wp:site-title /-->\n\n<!-- wp:navigation /--></div>\n<!-- /wp:group -->\n'
+		);
+		const reference =
+			'<!-- wp:pattern {"slug":"simple-theme/classic-header"} /-->';
+		await site.writeThemeFile( 'parts/classic.html', reference + '\n' );
+
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template_part',
+			'simple-theme//classic'
+		);
+		// WordPress has made a block menu of the classic one, and the block shows it.
+		await page.waitForFunction( () => {
+			const { getBlocksByName, getBlockAttributes } =
+				window.wp.data.select( 'core/block-editor' );
+			const [ navigation ] = getBlocksByName( 'core/navigation' );
+
+			return navigation && getBlockAttributes( navigation ).ref;
+		} );
+		expect( await site.posts( 'wp_navigation' ) ).toHaveLength( 1 );
+		await page.evaluate( () => {
+			const { dispatch, select } = window.wp.data;
+			dispatch( 'core/block-editor' ).insertBlock(
+				window.wp.blocks.createBlock( 'core/site-tagline' ),
+				select( 'core/block-editor' ).getBlockCount(),
+				'',
+				false
+			);
+		} );
+		await saveInSiteEditor( page );
+
+		await expect(
+			snackbar( page, 'Saved to theme · parts/classic.html' )
+		).toBeVisible();
+		expect( await site.themeFile( 'parts/classic.html' ) ).toBe(
+			reference + '\n\n<!-- wp:site-tagline /-->\n'
+		);
+	} );
+} );
+
+/**
+ * Edits a person makes inside the copy of a pattern, each by what it does in the editor
+ * and by what the file has to show for it.
+ */
+const EDITS = {
+	'the heading’s words, typed': {
+		async edit( page, canvas ) {
+			await canvas
+				.getByRole( 'document', { name: /Block: Heading/ } )
+				.click();
+			await page.keyboard.press( 'ControlOrMeta+a' );
+			await page.keyboard.type( 'Changed heading' );
+		},
+		kept: ( file ) =>
+			file.includes( 'Changed heading' ) &&
+			! file.includes( 'Original heading' ),
+	},
+	'a text colour': {
+		block: [ 'core/paragraph', 'First paragraph' ],
+		attributes: { style: { color: { text: '#ff0000' } } },
+		kept: ( file ) => /#ff0000/i.test( file ),
+	},
+	'a button’s link': {
+		block: [ 'core/button' ],
+		attributes: { url: 'https://example.com/changed' },
+		kept: ( file ) => file.includes( 'example.com/changed' ),
+	},
+	'one block deleted': {
+		async edit( page ) {
+			await page.evaluate( () => {
+				const { select, dispatch } = window.wp.data;
+				const store = select( 'core/block-editor' );
+				dispatch( 'core/block-editor' ).removeBlock(
+					store
+						.getClientIdsWithDescendants()
+						.find( ( id ) =>
+							String(
+								store.getBlockAttributes( id ).content ?? ''
+							).includes( 'Last paragraph' )
+						)
+				);
+			} );
+		},
+		kept: ( file ) =>
+			! file.includes( 'Last paragraph' ) &&
+			file.includes( 'Second paragraph' ),
+	},
+	'a space typed before a paragraph’s words': {
+		async edit( page, canvas ) {
+			await canvas.getByText( 'First paragraph text.' ).click();
+			await page.keyboard.press( 'Home' );
+			await page.keyboard.type( ' ' );
+		},
+		kept: ( file ) => /<p>(\s|&nbsp;)+First paragraph/.test( file ),
+	},
+	'a space typed after a paragraph’s words': {
+		async edit( page, canvas ) {
+			await canvas.getByText( 'First paragraph text.' ).click();
+			await page.keyboard.press( 'End' );
+			await page.keyboard.type( ' ' );
+		},
+		kept: ( file ) =>
+			/First paragraph text\.(\s|&nbsp;)+<\/p>/.test( file ),
+	},
+	'an anchor on the Spacer': {
+		block: [ 'core/spacer' ],
+		attributes: { anchor: 'jump-here' },
+		kept: ( file ) => file.includes( 'id="jump-here"' ),
+	},
+	'a class on the Spacer': {
+		block: [ 'core/spacer' ],
+		attributes: { className: 'is-mine' },
+		kept: ( file ) => file.includes( 'is-mine' ),
+	},
+	'the Spacer’s height': {
+		block: [ 'core/spacer' ],
+		attributes: { height: '64px' },
+		kept: ( file ) => file.includes( '64px' ),
+	},
+	'the heading’s level': {
+		block: [ 'core/heading' ],
+		attributes: { level: 3 },
+		kept: ( file ) => file.includes( '<h3' ),
+	},
+	'an anchor on a paragraph': {
+		block: [ 'core/paragraph', 'Second paragraph' ],
+		attributes: { anchor: 'para-anchor' },
+		kept: ( file ) => file.includes( 'id="para-anchor"' ),
+	},
+	'the group given a name': {
+		block: [ 'core/group' ],
+		attributes: { metadata: { name: 'My group' } },
+		kept: ( file ) => file.includes( 'My group' ),
+	},
+	'the group’s own name taken off': {
+		block: [ 'core/group' ],
+		attributes: { metadata: {} },
+		named: true,
+		kept: ( file ) => ! file.includes( 'Hero' ),
+	},
+};
+
+test.describe( 'An edit made inside the copy of a pattern', () => {
+	test( 'is in the file, as blocks, every time', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		test.slow();
+		const pattern = ( slug, name ) =>
+			`<?php\n/**\n * Title: Edited Here\n * Slug: simple-theme/${ slug }\n * Inserter: no\n */\n?>\n<!-- wp:group {${ name }"layout":{"type":"constrained"}} -->\n<div class="wp-block-group"><!-- wp:heading -->\n<h2 class="wp-block-heading">Original heading</h2>\n<!-- /wp:heading -->\n\n<!-- wp:paragraph -->\n<p>First paragraph text.</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:paragraph -->\n<p>Second paragraph.</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:buttons -->\n<div class="wp-block-buttons"><!-- wp:button -->\n<div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="https://example.com/original">Go</a></div>\n<!-- /wp:button --></div>\n<!-- /wp:buttons -->\n\n<!-- wp:spacer {"height":"40px"} -->\n<div style="height:40px" aria-hidden="true" class="wp-block-spacer"></div>\n<!-- /wp:spacer -->\n\n<!-- wp:paragraph -->\n<p>Last paragraph.</p>\n<!-- /wp:paragraph --></div>\n<!-- /wp:group -->\n`;
+		await site.writeThemeFile(
+			'patterns/edited-here.php',
+			pattern( 'edited-here', '' )
+		);
+		await site.writeThemeFile(
+			'patterns/edited-named.php',
+			pattern( 'edited-named', '"metadata":{"name":"Hero"},' )
+		);
+
+		const lost = [];
+		let part = 0;
+		for ( const [ what, change ] of Object.entries( EDITS ) ) {
+			const name = `edited-${ ++part }`;
+			const slug = change.named ? 'edited-named' : 'edited-here';
+			await site.writeThemeFile(
+				`parts/${ name }.html`,
+				`<!-- wp:pattern {"slug":"simple-theme/${ slug }"} /-->\n`
+			);
+
+			await openInSiteEditor(
+				{ admin, page },
+				'wp_template_part',
+				`simple-theme//${ name }`
+			);
+			await page.waitForFunction(
+				() =>
+					window.wp.data
+						.select( 'core/block-editor' )
+						.getBlocksByName( 'core/spacer' ).length > 0
+			);
+
+			if ( change.edit ) {
+				await change.edit( page, editor.canvas );
+			} else {
+				await page.evaluate(
+					( [ [ blockName, text ], attributes ] ) => {
+						const { select, dispatch } = window.wp.data;
+						const store = select( 'core/block-editor' );
+						const id = store
+							.getBlocksByName( blockName )
+							.find(
+								( candidate ) =>
+									! text ||
+									String(
+										store.getBlockAttributes( candidate )
+											.content ?? ''
+									).includes( text )
+							);
+
+						dispatch( 'core/block-editor' ).updateBlockAttributes(
+							id,
+							attributes
+						);
+					},
+					[ change.block, change.attributes ]
+				);
+			}
+			await page.waitForFunction(
+				( id ) =>
+					window.wp.data
+						.select( 'core' )
+						.hasEditsForEntityRecord(
+							'postType',
+							'wp_template_part',
+							id
+						),
+				`simple-theme//${ name }`
+			);
+			await saveInSiteEditor( page );
+			await expect(
+				snackbar( page, `Saved to theme · parts/${ name }.html` )
+			).toBeVisible();
+
+			const file = await site.themeFile( `parts/${ name }.html` );
+			if ( file.includes( 'wp:pattern' ) || ! change.kept( file ) ) {
+				lost.push( what );
+			}
+		}
+
+		expect( lost ).toEqual( [] );
+	} );
+} );
+
+/**
+ * Every text file of the theme, by path.
+ *
+ * @param {Object} site The site.
+ * @return {Promise<Object<string, string>>} Path => content.
+ */
+async function themeText( site ) {
+	const files = {};
+	for ( const file of await site.themeFiles() ) {
+		if ( /\.(html|php|json|css)$/.test( file ) ) {
+			files[ file ] = await site.themeFile( file );
+		}
+	}
+
+	return files;
+}
+
+test.describe( 'A picture of the media library placed in a template', () => {
+	test( 'goes into the theme by way of a pattern, and stays one pattern and one file', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const media = await requestUtils.uploadMedia(
+			join(
+				__dirname,
+				'../fixtures/simple-theme/assets/images/twenty_bellows_logo.png'
+			)
+		);
+		const file = media.source_url.split( '/' ).pop();
+		const index = 'simple-theme//index';
+
+		// An image block, and a group with a background image, placed in the template.
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await editor.insertBlock( {
+			name: 'core/heading',
+			attributes: { content: 'A heading elsewhere' },
+		} );
+		await editor.insertBlock( {
+			name: 'core/image',
+			attributes: {
+				id: media.id,
+				url: media.source_url,
+				alt: 'Logo',
+				sizeSlug: 'full',
+				linkDestination: 'none',
+			},
+		} );
+		await editor.insertBlock( {
+			name: 'core/group',
+			attributes: {
+				style: {
+					background: {
+						backgroundImage: {
+							url: media.source_url,
+							id: media.id,
+							source: 'file',
+							title: 'Logo',
+						},
+					},
+				},
+			},
+			innerBlocks: [
+				{
+					name: 'core/paragraph',
+					attributes: { content: 'Over the background' },
+				},
+			],
+		} );
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · templates/index.html' )
+		).toBeVisible();
+
+		const call = `<?php echo esc_url( get_theme_file_uri( 'assets/images/${ file }' ) ); ?>`;
+		const check = async () => {
+			const files = await site.themeFiles();
+			const text = await themeText( site );
+
+			// The file is the theme's.
+			expect( files ).toContain( `assets/images/${ file }` );
+			// Each block is a pattern that loads it from the theme.
+			const image = text[ 'patterns/template-media-index-image.php' ];
+			const group =
+				text[ 'patterns/template-media-index-background.php' ];
+			expect( image ).toContain( `src="${ call }"` );
+			expect( image ).toContain( 'Inserter: no' );
+			expect( image ).toContain( 'Template Media: templates/index' );
+			expect( image ).not.toContain( 'wp-image-' );
+			expect( group ).toContain( `"url":"${ call }"` );
+			expect( group ).toContain( 'Over the background' );
+			expect( group ).not.toContain( '"id":' );
+			// The template references the patterns.
+			const template = text[ 'templates/index.html' ];
+			expect( template ).toContain(
+				'<!-- wp:pattern {"slug":"simple-theme/template-media-index-image"} /-->'
+			);
+			expect( template ).toContain(
+				'<!-- wp:pattern {"slug":"simple-theme/template-media-index-background"} /-->'
+			);
+			expect( template ).not.toContain( 'wp:image' );
+			// And nothing in the theme names this site or its media library.
+			for ( const [ path, content ] of Object.entries( text ) ) {
+				expect( content, path ).not.toContain( 'uploads/' );
+				expect( content, path ).not.toContain(
+					new URL( process.env.WP_BASE_URL ).host
+				);
+			}
+
+			return files;
+		};
+		const before = await check();
+		await expect(
+			notice( page, /moved into the theme as the pattern “Index image”/ )
+		).toBeVisible();
+
+		// Opened again, something else is changed and saved.
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await editor.canvas
+			.getByRole( 'document', { name: 'Block: Heading' } )
+			.filter( { hasText: 'A heading elsewhere' } )
+			.fill( 'The heading, changed' );
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · templates/index.html' )
+		).toBeVisible();
+
+		expect( await site.themeFile( 'templates/index.html' ) ).toContain(
+			'The heading, changed'
+		);
+		// The same patterns and the same file, and no more of either.
+		expect( await check() ).toEqual( before );
+		expect( await site.posts( 'wp_template' ) ).toEqual( [] );
+		expect( await site.debugLog() ).toBe( '' );
+	} );
+
+	test( 'taken out and another placed, goes into the pattern the first one left', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const upload = ( name ) =>
+			requestUtils.uploadMedia( join( __dirname, '../fixtures', name ) );
+		const first = await upload(
+			'simple-theme/assets/images/twenty_bellows_logo.png'
+		);
+		const index = 'simple-theme//index';
+		const image = ( media ) => ( {
+			name: 'core/image',
+			attributes: { id: media.id, url: media.source_url, alt: 'Logo' },
+		} );
+		const saved = async () => {
+			await saveInSiteEditor( page );
+			await expect(
+				snackbar( page, 'Saved to theme · templates/index.html' )
+			).toBeVisible();
+		};
+		const made = async () =>
+			( await site.themeFiles() ).filter( ( file ) =>
+				file.startsWith( 'patterns/template-media-' )
+			);
+
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await editor.insertBlock( image( first ) );
+		await saved();
+		expect( await made() ).toEqual( [
+			'patterns/template-media-index-image.php',
+		] );
+
+		// Opened again, the picture is taken out.
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await page.evaluate( () => {
+			const { select, dispatch } = window.wp.data;
+			const [ picture ] =
+				select( 'core/block-editor' ).getBlocksByName( 'core/image' );
+			dispatch( 'core/block-editor' ).removeBlock( picture, false );
+		} );
+		await saved();
+		expect( await site.themeFile( 'templates/index.html' ) ).not.toContain(
+			'template-media-index-image'
+		);
+
+		// And another placed.
+		const second = await upload( 'create-theme-pattern-photo.png' );
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await editor.insertBlock( image( second ) );
+		await saved();
+
+		expect( await made() ).toEqual( [
+			'patterns/template-media-index-image.php',
+		] );
+		expect(
+			await site.themeFile( 'patterns/template-media-index-image.php' )
+		).toContain( second.source_url.split( '/' ).pop() );
+		expect( await site.themeFile( 'templates/index.html' ) ).toContain(
+			'<!-- wp:pattern {"slug":"simple-theme/template-media-index-image"} /-->'
+		);
+	} );
+
+	test( 'in a fixed or a repeated Cover, opens again with every block valid', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const media = await requestUtils.uploadMedia(
+			join(
+				__dirname,
+				'../fixtures/simple-theme/assets/images/twenty_bellows_logo.png'
+			)
+		);
+		const index = 'simple-theme//index';
+		const cover = ( setting, words ) => ( {
+			name: 'core/cover',
+			attributes: {
+				url: media.source_url,
+				id: media.id,
+				dimRatio: 30,
+				[ setting ]: true,
+			},
+			innerBlocks: [
+				{ name: 'core/paragraph', attributes: { content: words } },
+			],
+		} );
+
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await editor.insertBlock( cover( 'hasParallax', 'Fixed words' ) );
+		await editor.insertBlock( cover( 'isRepeated', 'Repeated words' ) );
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · templates/index.html' )
+		).toBeVisible();
+
+		const text = await themeText( site );
+		const made = Object.keys( text ).filter( ( file ) =>
+			file.startsWith( 'patterns/template-media-index-cover' )
+		);
+		expect( made ).toHaveLength( 2 );
+		for ( const file of made ) {
+			expect( text[ file ], file ).toContain(
+				'wp-block-cover__image-background'
+			);
+			expect( text[ file ], file ).not.toContain( 'wp-image-' );
+			expect( text[ file ], file ).not.toContain( '"id":' );
+		}
+
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await expect(
+			editor.canvas.getByText( 'Repeated words' )
+		).toBeVisible();
+		const invalid = await page.evaluate( () => {
+			const blocks = window.wp.data.select( 'core/block-editor' );
+
+			return blocks
+				.getClientIdsWithDescendants()
+				.map( ( id ) => blocks.getBlock( id ) )
+				.filter( ( block ) => block && block.isValid === false )
+				.map( ( block ) => block.name );
+		} );
+		expect( invalid ).toEqual( [] );
+		expect( await site.debugLog() ).toBe( '' );
+	} );
+} );
+
+test.describe( 'A picture a save wrote into the template’s own pattern', () => {
+	const index = 'simple-theme//index';
+	const made = async ( site ) =>
+		( await site.themeFiles() ).filter( ( file ) =>
+			file.startsWith( 'patterns/template-media-' )
+		);
+	const pictures = ( page ) =>
+		page.evaluate( () => {
+			const blocks = window.wp.data.select( 'core/block-editor' );
+
+			return blocks
+				.getBlocksByName( 'core/image' )
+				.map( ( id ) => blocks.getBlockAttributes( id ).url );
+		} );
+	const named = ( media ) =>
+		media.source_url
+			.split( '/' )
+			.pop()
+			.replace( /\.\w+$/, '' );
+	const undo = ( page ) =>
+		page.evaluate( () => window.wp.data.dispatch( 'core/editor' ).undo() );
+	const saved = async ( page ) => {
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · templates/index.html' )
+		).toBeVisible();
+	};
+
+	/**
+	 * Every pattern file of the theme but the template's own media patterns.
+	 *
+	 * @param {Object} site The site.
+	 * @return {Promise<Object>} Content by file.
+	 */
+	async function otherPatterns( site ) {
+		return Object.fromEntries(
+			Object.entries( await themeText( site ) ).filter(
+				( [ file ] ) =>
+					file.startsWith( 'patterns/' ) &&
+					! file.startsWith( 'patterns/template-media-' )
+			)
+		);
+	}
+
+	/**
+	 * Uploads two pictures, places the first in the index template and saves.
+	 *
+	 * @param {Object} fixtures              The test's fixtures.
+	 * @param {Object} fixtures.admin        The admin helper.
+	 * @param {Object} fixtures.editor       The editor helper.
+	 * @param {Object} fixtures.page         The page.
+	 * @param {Object} fixtures.requestUtils The REST client.
+	 * @return {Promise<Object[]>} The two uploads.
+	 */
+	async function placeTheFirst( { admin, editor, page, requestUtils } ) {
+		const upload = ( name ) =>
+			requestUtils.uploadMedia( join( __dirname, '../fixtures', name ) );
+		const first = await upload(
+			'simple-theme/assets/images/twenty_bellows_logo.png'
+		);
+		const second = await upload( 'create-theme-pattern-photo.png' );
+
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await editor.insertBlock( {
+			name: 'core/image',
+			attributes: { id: first.id, url: first.source_url, alt: 'Logo' },
+		} );
+		await saved( page );
+
+		return [ first, second ];
+	}
+
+	/**
+	 * Undoes, makes another change so that there is something to save, and saves; then
+	 * the template shows, opened again, the picture the editor showed, from the one
+	 * pattern of its own, and no other pattern of the theme changed.
+	 *
+	 * @param {Object} fixtures        The test's fixtures.
+	 * @param {Object} fixtures.admin  The admin helper.
+	 * @param {Object} fixtures.editor The editor helper.
+	 * @param {Object} fixtures.page   The page.
+	 * @param {Object} fixtures.site   The site.
+	 * @param {number} times           How many times to undo.
+	 * @param {Object} others          The theme's other patterns before, by file.
+	 */
+	async function undoAndSave( { admin, editor, page, site }, times, others ) {
+		for ( let undone = 0; undone < times; undone++ ) {
+			await undo( page );
+		}
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Something else changed' },
+		} );
+		const shown = await pictures( page );
+		expect( shown ).toHaveLength( 1 );
+		const name = shown[ 0 ]
+			.split( '/' )
+			.pop()
+			.replace( /(-\d+)?\.\w+$/, '' );
+		await saved( page );
+
+		expect( await made( site ) ).toEqual( [
+			'patterns/template-media-index-image.php',
+		] );
+		expect(
+			await site.themeFile( 'patterns/template-media-index-image.php' )
+		).toContain( `assets/images/${ name }` );
+		expect( await site.themeFile( 'templates/index.html' ) ).toContain(
+			'<!-- wp:pattern {"slug":"simple-theme/template-media-index-image"} /-->'
+		);
+		const text = await themeText( site );
+		for ( const [ file, content ] of Object.entries( others ) ) {
+			expect( text[ file ], file ).toBe( content );
+		}
+
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await expect
+			.poll( () => pictures( page ) )
+			.toEqual( [
+				expect.stringContaining( `assets/images/${ name }` ),
+			] );
+		expect( await site.debugLog() ).toBe( '' );
+	}
+
+	test( 'changed in it, is what the editor shows, and what it saves after an undo', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const others = await otherPatterns( site );
+		const [ , second ] = await placeTheFirst( {
+			admin,
+			editor,
+			page,
+			requestUtils,
+		} );
+
+		// Opened again, the pattern's picture is changed and saved: the pattern is
+		// written over with it, and the editor shows it from the pattern.
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await page.evaluate( ( media ) => {
+			const { select, dispatch } = window.wp.data;
+			const [ picture ] =
+				select( 'core/block-editor' ).getBlocksByName( 'core/image' );
+			dispatch( 'core/block-editor' ).updateBlockAttributes( picture, {
+				id: media.id,
+				url: media.source_url,
+			} );
+		}, second );
+		await saved( page );
+		expect(
+			await site.themeFile( 'patterns/template-media-index-image.php' )
+		).toContain( named( second ) );
+		await expect
+			.poll( () => pictures( page ) )
+			.toEqual( [ expect.stringContaining( named( second ) ) ] );
+
+		await undoAndSave( { admin, editor, page, site }, 1, others );
+	} );
+
+	test( 'that reused one left behind, is what the editor shows, and what it saves after an undo', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const others = await otherPatterns( site );
+		const [ , second ] = await placeTheFirst( {
+			admin,
+			editor,
+			page,
+			requestUtils,
+		} );
+
+		// Opened again, the picture is taken out and saved, and another placed and
+		// saved, which reuses the pattern the first left behind.
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+		await page.evaluate( () => {
+			const { select, dispatch } = window.wp.data;
+			const [ picture ] =
+				select( 'core/block-editor' ).getBlocksByName( 'core/image' );
+			dispatch( 'core/block-editor' ).removeBlock( picture, false );
+		} );
+		await saved( page );
+		await editor.insertBlock( {
+			name: 'core/image',
+			attributes: { id: second.id, url: second.source_url, alt: 'Photo' },
+		} );
+		await saved( page );
+		expect( await made( site ) ).toEqual( [
+			'patterns/template-media-index-image.php',
+		] );
+		expect(
+			await site.themeFile( 'patterns/template-media-index-image.php' )
+		).toContain( named( second ) );
+		await expect
+			.poll( () => pictures( page ) )
+			.toEqual( [ expect.stringContaining( named( second ) ) ] );
+
+		await undoAndSave( { admin, editor, page, site }, 2, others );
+	} );
+
+	const MADE = 'patterns/template-media-index-image.php';
+	const captioned = ( markup ) =>
+		markup.replace(
+			'</figure>',
+			'<figcaption class="wp-element-caption">Caption from elsewhere</figcaption></figure>'
+		);
+
+	test( 'changed by hand while the template was open, is not written over by the page’s copy until the person saves anyway', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await placeTheFirst( { admin, editor, page, requestUtils } );
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+
+		// Meanwhile the pattern's file is changed by hand, or by git.
+		await site.writeThemeFile(
+			MADE,
+			captioned( await site.themeFile( MADE ) )
+		);
+		const theirs = await site.themeFile( MADE );
+
+		// Here, something else is changed and saved.
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Something else changed' },
+		} );
+		await saveInSiteEditor( page );
+
+		await expect(
+			notice(
+				page,
+				/Nothing was saved, because patterns\/template-media-index-image\.php changed after this editor read it/
+			)
+		).toBeVisible();
+		expect( await site.themeFile( MADE ) ).toBe( theirs );
+		expect( await site.themeFile( 'templates/index.html' ) ).not.toContain(
+			'Something else changed'
+		);
+
+		await noticeButton( page, 'Save anyway' ).click();
+
+		await expect
+			.poll( () => site.themeFile( 'templates/index.html' ) )
+			.toContain( 'Something else changed' );
+		expect( await site.themeFile( MADE ) ).not.toContain(
+			'Caption from elsewhere'
+		);
+		expect( await site.debugLog() ).toBe( '' );
+	} );
+
+	test( 'changed in Pattern Builder while the template was open, keeps the change, and is the person’s', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await placeTheFirst( { admin, editor, page, requestUtils } );
+		await page.reload();
+		await openInSiteEditor( { admin, page }, 'wp_template', index );
+
+		// Meanwhile the pattern is given a caption in Pattern Builder's editor.
+		const path =
+			'/pattern-builder/v1/patterns/simple-theme/template-media-index-image';
+		const pattern = await requestUtils.rest( {
+			method: 'GET',
+			path,
+			params: { context: 'edit' },
+		} );
+		const content =
+			typeof pattern.content === 'string'
+				? pattern.content
+				: pattern.content.raw;
+		await requestUtils.rest( {
+			method: 'PUT',
+			path,
+			data: { content: captioned( content ) },
+		} );
+		const theirs = await site.themeFile( MADE );
+		expect( theirs ).toContain( 'Caption from elsewhere' );
+		expect( theirs ).not.toContain( 'Template Media:' );
+
+		// Here, something else is changed and saved.
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Something else changed' },
+		} );
+		await saved( page );
+
+		expect( await site.themeFile( MADE ) ).toBe( theirs );
+		const template = await site.themeFile( 'templates/index.html' );
+		expect( template ).toContain( 'Something else changed' );
+		expect( template ).toContain(
+			'<!-- wp:pattern {"slug":"simple-theme/template-media-index-image"} /-->'
+		);
+		expect( await made( site ) ).toEqual( [ MADE ] );
+		expect( await site.debugLog() ).toBe( '' );
+	} );
+
+	test( 'changed in Pattern Builder after the page’s own save made it, is not copied into a new pattern until the person saves anyway', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		// The page that placed the picture stays open: it is not loaded again.
+		await placeTheFirst( { admin, editor, page, requestUtils } );
+
+		// Meanwhile the pattern is given a caption in Pattern Builder's editor.
+		const path =
+			'/pattern-builder/v1/patterns/simple-theme/template-media-index-image';
+		const pattern = await requestUtils.rest( {
+			method: 'GET',
+			path,
+			params: { context: 'edit' },
+		} );
+		await requestUtils.rest( {
+			method: 'PUT',
+			path,
+			data: {
+				content: captioned(
+					typeof pattern.content === 'string'
+						? pattern.content
+						: pattern.content.raw
+				),
+			},
+		} );
+		const theirs = await site.themeFile( MADE );
+		expect( theirs ).toContain( 'Caption from elsewhere' );
+
+		// Here, something else is changed and saved.
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Something else changed' },
+		} );
+		await saveInSiteEditor( page );
+
+		await expect(
+			notice(
+				page,
+				/Nothing was saved, because patterns\/template-media-index-image\.php changed after this editor read it/
+			)
+		).toBeVisible();
+		await expect(
+			notice(
+				page,
+				/It is no longer this template’s own pattern, so Save anyway leaves it as it is\./
+			)
+		).toBeVisible();
+		expect( await site.themeFile( MADE ) ).toBe( theirs );
+		expect( await made( site ) ).toEqual( [ MADE ] );
+		expect( await site.themeFile( 'templates/index.html' ) ).not.toContain(
+			'Something else changed'
+		);
+
+		// Kept anyway, the page's copy is a pattern of its own, and the person's is as
+		// they left it.
+		await noticeButton( page, 'Save anyway' ).click();
+
+		await expect
+			.poll( () => site.themeFile( 'templates/index.html' ) )
+			.toContain( 'Something else changed' );
+		expect( await site.themeFile( 'templates/index.html' ) ).toContain(
+			'<!-- wp:pattern {"slug":"simple-theme/template-media-index-image-2"} /-->'
+		);
+		expect( await site.themeFile( MADE ) ).toBe( theirs );
+		expect( await made( site ) ).toEqual( [
+			'patterns/template-media-index-image-2.php',
+			MADE,
+		] );
+		expect( await site.debugLog() ).toBe( '' );
+	} );
+
+	test( 'and another, both changed by hand while the template was open, are named in one notice and both saved anyway', async ( {
+		admin,
+		editor,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		const SECOND = 'patterns/template-media-index-image-2.php';
+		const [ , second ] = await placeTheFirst( {
+			admin,
+			editor,
+			page,
+			requestUtils,
+		} );
+		await editor.insertBlock( {
+			name: 'core/image',
+			attributes: { id: second.id, url: second.source_url, alt: 'Photo' },
+		} );
+		await saveInSiteEditor( page );
+		await expect.poll( () => made( site ) ).toEqual( [ SECOND, MADE ] );
+
+		// Meanwhile both files are changed by hand, or by git.
+		for ( const file of [ MADE, SECOND ] ) {
+			await site.writeThemeFile(
+				file,
+				captioned( await site.themeFile( file ) )
+			);
+		}
+
+		await editor.insertBlock( {
+			name: 'core/paragraph',
+			attributes: { content: 'Something else changed' },
+		} );
+		await saveInSiteEditor( page );
+
+		await expect(
+			notice(
+				page,
+				'Nothing was saved, because patterns/template-media-index-image.php and patterns/template-media-index-image-2.php changed after this editor read them'
+			)
+		).toBeVisible();
+		await expect( noticeButton( page, 'Save anyway' ) ).toHaveCount( 1 );
+
+		await noticeButton( page, 'Save anyway' ).click();
+
+		await expect
+			.poll( () => site.themeFile( 'templates/index.html' ) )
+			.toContain( 'Something else changed' );
+		for ( const file of [ MADE, SECOND ] ) {
+			expect( await site.themeFile( file ) ).not.toContain(
+				'Caption from elsewhere'
+			);
+		}
+		expect( await made( site ) ).toEqual( [ SECOND, MADE ] );
+		expect( await site.debugLog() ).toBe( '' );
+	} );
+} );
+
+test.describe( 'A pattern that holds a picture, edited in a template part', () => {
+	const call =
+		"<?php echo esc_url( get_theme_file_uri( 'assets/images/twenty_bellows_logo.png' ) ); ?>";
+	const header = ( slug, title, content ) =>
+		`<?php\n/**\n * Title: ${ title }\n * Slug: simple-theme/${ slug }\n * Inserter: no\n */\n?>\n${ content }\n`;
+	const picture = `<!-- wp:group -->\n<div class="wp-block-group"><!-- wp:paragraph -->\n<p>Beside the picture</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:image -->\n<figure class="wp-block-image"><img src="${ call }" alt=""/></figure>\n<!-- /wp:image --></div>\n<!-- /wp:group -->`;
+	const heading =
+		'<!-- wp:heading -->\n<h2 class="wp-block-heading">Welcome</h2>\n<!-- /wp:heading -->';
+
+	/**
+	 * Opens a part, changes the words of one block in it, and saves.
+	 *
+	 * @param {Object} fixtures        The test's fixtures.
+	 * @param {Object} fixtures.admin  The admin helper.
+	 * @param {Object} fixtures.editor The editor helper.
+	 * @param {Object} fixtures.page   The page.
+	 * @param {string} part            The part's slug.
+	 * @param {string} role            The block's label, as its role names it.
+	 * @param {string} from            Words the block holds.
+	 * @param {string} to              The words to give it.
+	 */
+	async function edit( { admin, editor, page }, part, role, from, to ) {
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template_part',
+			`simple-theme//${ part }`
+		);
+		await editor.canvas
+			.getByRole( 'document', { name: role } )
+			.filter( { hasText: from } )
+			.fill( to );
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, `Saved to theme · parts/${ part }.html` )
+		).toBeVisible();
+	}
+
+	test( 'moves whole into a pattern of the part’s own, the same on every WordPress', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		const own = header( 'with-picture', 'With Picture', picture );
+		await site.writeThemeFile( 'patterns/with-picture.php', own );
+		await site.writeThemeFile(
+			'parts/pictured.html',
+			'<!-- wp:pattern {"slug":"simple-theme/with-picture"} /-->\n'
+		);
+		const assets = ( await site.themeFiles() ).filter( ( file ) =>
+			file.startsWith( 'assets/' )
+		);
+
+		await edit(
+			{ admin, editor, page },
+			'pictured',
+			'Block: Paragraph',
+			'Beside the picture',
+			'Beside the picture, here'
+		);
+
+		// One reference to one pattern: the picture is not split from its group.
+		expect( await site.themeFile( 'parts/pictured.html' ) ).toBe(
+			'<!-- wp:pattern {"slug":"simple-theme/template-media-pictured-with-picture"} /-->\n'
+		);
+		const made = await site.themeFile(
+			'patterns/template-media-pictured-with-picture.php'
+		);
+		expect( made ).toContain( 'Beside the picture, here' );
+		expect( made ).toContain( `src="${ call }"` );
+		expect( made ).toContain( 'Template Media: parts/pictured' );
+		// The pattern it came from is as it was, and no file was copied.
+		expect( await site.themeFile( 'patterns/with-picture.php' ) ).toBe(
+			own
+		);
+		expect(
+			( await site.themeFiles() ).filter( ( file ) =>
+				file.startsWith( 'assets/' )
+			)
+		).toEqual( assets );
+		await expect(
+			notice( page, /simple-theme\/with-picture itself was not changed/ )
+		).toBeVisible();
+	} );
+
+	test( 'moves the block of a several-block pattern that holds the picture, and writes the rest as blocks', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		const own = header(
+			'two-with-picture',
+			'Two With Picture',
+			heading + '\n\n' + picture
+		);
+		await site.writeThemeFile( 'patterns/two-with-picture.php', own );
+		await site.writeThemeFile(
+			'parts/pictured-two.html',
+			'<!-- wp:pattern {"slug":"simple-theme/two-with-picture"} /-->\n'
+		);
+
+		await edit(
+			{ admin, editor, page },
+			'pictured-two',
+			'Block: Heading',
+			'Welcome',
+			'Welcome, changed'
+		);
+
+		expect( await site.themeFile( 'parts/pictured-two.html' ) ).toBe(
+			heading.replace( 'Welcome', 'Welcome, changed' ) +
+				'\n\n<!-- wp:pattern {"slug":"simple-theme/template-media-pictured-two-two-with-picture"} /-->\n'
+		);
+		const made = await site.themeFile(
+			'patterns/template-media-pictured-two-two-with-picture.php'
+		);
+		expect( made ).toContain( 'Beside the picture' );
+		expect( made ).toContain( `src="${ call }"` );
+		expect( made ).not.toContain( 'Welcome' );
+		expect( await site.themeFile( 'patterns/two-with-picture.php' ) ).toBe(
+			own
+		);
+	} );
+
+	test( 'with no picture in it, a several-block pattern edited here is written as blocks', async ( {
+		admin,
+		editor,
+		page,
+		site,
+	} ) => {
+		const second =
+			'<!-- wp:paragraph -->\n<p>The second block</p>\n<!-- /wp:paragraph -->';
+		await site.writeThemeFile(
+			'patterns/two-plain.php',
+			header( 'two-plain', 'Two Plain', heading + '\n\n' + second )
+		);
+		await site.writeThemeFile(
+			'parts/plain-two.html',
+			'<!-- wp:pattern {"slug":"simple-theme/two-plain"} /-->\n'
+		);
+
+		await edit(
+			{ admin, editor, page },
+			'plain-two',
+			'Block: Heading',
+			'Welcome',
+			'Welcome, changed'
+		);
+
+		expect( await site.themeFile( 'parts/plain-two.html' ) ).toBe(
+			heading.replace( 'Welcome', 'Welcome, changed' ) +
+				'\n\n' +
+				second +
+				'\n'
+		);
+		await expect(
+			notice(
+				page,
+				/The file no longer references simple-theme\/two-plain/
+			)
+		).toBeVisible();
+		expect(
+			( await site.themeFiles() ).filter( ( file ) =>
+				file.startsWith( 'patterns/template-media-' )
+			)
+		).toEqual( [] );
+	} );
+
+	test( 'taken out, with a picture placed in its group instead, leaves the group in the part', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await site.writeThemeFile(
+			'patterns/hero.php',
+			header(
+				'hero',
+				'Hero',
+				`<!-- wp:group {"layout":{"type":"constrained"}} -->\n<div class="wp-block-group"><!-- wp:image -->\n<figure class="wp-block-image"><img src="${ call }" alt=""/></figure>\n<!-- /wp:image --></div>\n<!-- /wp:group -->`
+			)
+		);
+		await site.writeThemeFile(
+			'parts/headed.html',
+			'<!-- wp:group {"tagName":"header","layout":{"type":"constrained"}} -->\n<header class="wp-block-group"><!-- wp:site-title /-->\n\n<!-- wp:paragraph -->\n<p>Tagline stays here</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:pattern {"slug":"simple-theme/hero"} /--></header>\n<!-- /wp:group -->\n'
+		);
+		const media = await requestUtils.uploadMedia(
+			join(
+				__dirname,
+				'../fixtures/simple-theme/assets/images/twenty_bellows_logo.png'
+			)
+		);
+
+		await openInSiteEditor(
+			{ admin, page },
+			'wp_template_part',
+			'simple-theme//headed'
+		);
+		// The pattern's copy goes, and a picture is placed in the header group.
+		await page.evaluate(
+			( { id, url } ) => {
+				const { select, dispatch } = window.wp.data;
+				const blocks = select( 'core/block-editor' );
+				const [ headerGroup ] = blocks.getBlocks();
+				const inside = blocks.getBlocks( headerGroup.clientId );
+
+				dispatch( 'core/block-editor' ).removeBlock(
+					inside[ inside.length - 1 ].clientId,
+					false
+				);
+				dispatch( 'core/block-editor' ).insertBlock(
+					window.wp.blocks.createBlock( 'core/image', {
+						id,
+						url,
+						alt: 'Logo',
+					} ),
+					blocks.getBlocks( headerGroup.clientId ).length,
+					headerGroup.clientId,
+					false
+				);
+			},
+			{ id: media.id, url: media.source_url }
+		);
+		await saveInSiteEditor( page );
+		await expect(
+			snackbar( page, 'Saved to theme · parts/headed.html' )
+		).toBeVisible();
+
+		const file = await site.themeFile( 'parts/headed.html' );
+		expect( file ).toContain( '<p>Tagline stays here</p>' );
+		expect( file ).toContain( '<!-- wp:site-title /-->' );
+		expect( file ).toContain(
+			'<!-- wp:pattern {"slug":"simple-theme/template-media-headed-image"} /-->'
+		);
+		expect( file ).not.toContain( 'simple-theme/hero' );
+		const made = ( await site.themeFiles() ).filter( ( path ) =>
+			path.startsWith( 'patterns/template-media-' )
+		);
+		expect( made ).toEqual( [
+			'patterns/template-media-headed-image.php',
+		] );
+		expect(
+			await site.themeFile( 'patterns/template-media-headed-image.php' )
+		).not.toContain( 'Tagline' );
+		await expect(
+			notice( page, /The file no longer references simple-theme\/hero/ )
+		).toBeVisible();
+		await expect( notice( page, /placed from the pattern/ ) ).toHaveCount(
+			0
 		);
 	} );
 } );

@@ -18,6 +18,7 @@ import {
 	isPartialVariation,
 	isStylesSaveRequest,
 	isTemplateCreateRequest,
+	menuOfRequest,
 	isTemplateSaveRequest,
 	refusalMessage,
 	pathsOf,
@@ -141,11 +142,13 @@ describe( 'themeSaveOf', () => {
 				pattern_builder_theme_save: {
 					path: 'parts/header.html',
 					notes: [ 'A note.' ],
+					patterns: [ 'acme/template-media-header-image' ],
 				},
 			} )
 		).toEqual( {
 			path: 'parts/header.html',
 			notes: [ 'A note.' ],
+			patterns: [ 'acme/template-media-header-image' ],
 			files: [],
 		} );
 	} );
@@ -158,12 +161,17 @@ describe( 'themeSaveOf', () => {
 		).toBeNull();
 	} );
 
-	it( 'gives a save without notes an empty list', () => {
+	it( 'gives a save without notes or patterns empty lists', () => {
 		expect(
 			themeSaveOf( {
 				pattern_builder_theme_save: { path: 'templates/index.html' },
 			} )
-		).toEqual( { path: 'templates/index.html', notes: [], files: [] } );
+		).toEqual( {
+			path: 'templates/index.html',
+			notes: [],
+			patterns: [],
+			files: [],
+		} );
 	} );
 
 	it( 'reads the files a save of styles brought into the theme', () => {
@@ -177,6 +185,7 @@ describe( 'themeSaveOf', () => {
 		).toEqual( {
 			path: 'theme.json',
 			notes: [],
+			patterns: [],
 			files: [ 'assets/fonts/inter-400-normal.woff2' ],
 		} );
 	} );
@@ -865,6 +874,18 @@ describe( 'witnessesOf', () => {
 			witnessesOf( [ 'a/one' ], undefined, parse, serialize )
 		).toEqual( {} );
 	} );
+
+	it( 'leaves out a pattern a save wrote since the editor was given it', () => {
+		expect(
+			witnessesOf(
+				[ 'a/one', 'a/two' ],
+				patterns,
+				parse,
+				serialize,
+				new Set( [ 'a/one' ] )
+			)
+		).toEqual( { 'a/two': 'editor(TWO)' } );
+	} );
 } );
 
 describe( 'isMenuSaveRequest', () => {
@@ -896,6 +917,35 @@ describe( 'isMenuSaveRequest', () => {
 				path: '/wp/v2/templates/a//b',
 			} )
 		).toBe( false );
+	} );
+} );
+
+describe( 'menuOfRequest', () => {
+	it( 'is the menu a save updates', () => {
+		expect(
+			menuOfRequest( {
+				method: 'POST',
+				path: '/wp/v2/navigation/9?_locale=user',
+			} )
+		).toBe( 9 );
+		expect(
+			menuOfRequest( {
+				method: 'POST',
+				path: '/wp/v2/navigation',
+				data: { id: 12 },
+			} )
+		).toBe( 12 );
+	} );
+
+	it( 'is none for a save that makes a new menu', () => {
+		expect(
+			menuOfRequest( {
+				method: 'POST',
+				path: '/wp/v2/navigation?_locale=user',
+				data: { title: 'Classic', content: '' },
+			} )
+		).toBe( 0 );
+		expect( menuOfRequest( undefined ) ).toBe( 0 );
 	} );
 } );
 
@@ -951,6 +1001,56 @@ describe( 'templatesShowingMenu', () => {
 				postType: 'wp_template_part',
 				id: 'simple-theme//header',
 				blocks,
+			},
+		] );
+	} );
+
+	it( 'is nothing for a page’s own blocks, whichever template shows the page', () => {
+		const page = [ group( nav( 9 ) ), nav( 9 ) ];
+
+		for ( const root of [
+			{ postType: 'page', id: 3 },
+			{ postType: 'post', id: 4 },
+			{ postType: 'wp_navigation', id: 9 },
+			{ postType: undefined, id: undefined },
+			null,
+		] ) {
+			expect(
+				templatesShowingMenu( page, 9, root, 'simple-theme' )
+			).toEqual( [] );
+		}
+	} );
+
+	it( 'is the part a page places, and never what is inside another document', () => {
+		const header = [ nav( 9 ) ];
+		const blocks = [
+			part( 'header', header ),
+			{
+				name: 'core/post-content',
+				attributes: {},
+				innerBlocks: [ nav( 9 ) ],
+			},
+			part( 'footer', [
+				{
+					name: 'core/block',
+					attributes: { ref: 5 },
+					innerBlocks: [ nav( 9 ) ],
+				},
+			] ),
+		];
+
+		expect(
+			templatesShowingMenu(
+				blocks,
+				9,
+				{ postType: 'page', id: 3 },
+				'simple-theme'
+			)
+		).toEqual( [
+			{
+				postType: 'wp_template_part',
+				id: 'simple-theme//header',
+				blocks: header,
 			},
 		] );
 	} );

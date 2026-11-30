@@ -596,14 +596,25 @@ class Pattern_File_Store {
 	 * @return string A namespaced name nothing in the theme has.
 	 */
 	public function available_theme_name( $title ) {
+		$name = $this->theme_name_for( $title );
+
+		return $this->theme_name_is_taken( $name ) ? $this->unused_theme_name( $name ) : $name;
+	}
+
+	/**
+	 * The name a title comes to in the active theme's namespace, before it is numbered.
+	 *
+	 * @param string $title A title.
+	 * @return string A namespaced name, which the theme may already use.
+	 */
+	public function theme_name_for( $title ) {
 		$slug = sanitize_title_with_dashes( remove_accents( (string) $title ), '', 'save' );
 		// What has no Latin form comes back as percent-encoded octets: the rest is the name.
 		$slug = (string) preg_replace( array( '/%[0-9a-f]{2}/i', '/[^a-z0-9_-]+/', '/-{2,}/' ), array( '', '', '-' ), $slug );
 		// A file name has a limit, and the slug is most of it.
 		$slug = trim( substr( $slug, 0, 80 ), '-' );
-		$name = get_stylesheet() . '/' . ( '' === $slug ? 'pattern' : $slug );
 
-		return $this->theme_name_is_taken( $name ) ? $this->unused_theme_name( $name ) : $name;
+		return get_stylesheet() . '/' . ( '' === $slug ? 'pattern' : $slug );
 	}
 
 	/**
@@ -1105,7 +1116,10 @@ class Pattern_File_Store {
 	 * @param array            $options Optional settings: 'localize' (bool),
 	 * 'import_images' (bool), 'title_only' (bool) to change the `Title:` header's line and
 	 * no other byte of the file, or "strict" to refuse where that line can't be changed
-	 * alone rather than write the file whole.
+	 * alone rather than write the file whole; 'template_media' (bool) to keep the
+	 * `Template Media:` line, which every other write takes out: set by the save that
+	 * makes a pattern of a template's media, and by Reprocess All Theme Patterns for a
+	 * file that had the line.
 	 * @param array|null       $removed Set to what was removed from the markup because it
 	 * named a row of this site's database, as Pattern_Builder_Site_Data::strip() reports it.
 	 * @return Abstract_Pattern|WP_Error The pattern as re-read from disk, or an error.
@@ -1159,6 +1173,9 @@ class Pattern_File_Store {
 		$writable = $this->refuse_if_file_has_custom_php( $pattern );
 		if ( is_wp_error( $writable ) ) {
 			return $writable;
+		}
+		if ( empty( $options['template_media'] ) ) {
+			$pattern->additionalMetadata = self::without_template_media_line( $pattern->additionalMetadata ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
 		}
 		$portable = $this->refuse_new_site_pattern_references( $pattern, (array) ( $options['carried_site_patterns'] ?? array() ) );
 		if ( is_wp_error( $portable ) ) {
@@ -1929,6 +1946,37 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * Whether a pattern's file carries the `Template Media:` line, which says a save made it
+	 * of a template's media.
+	 *
+	 * @param Abstract_Pattern $pattern A theme pattern, as read from its file.
+	 * @return bool
+	 */
+	public static function has_template_media_line( Abstract_Pattern $pattern ) {
+		return 1 === preg_match( '/^[ \t\/*#@]*' . preg_quote( Pattern_Builder_Save_To_Theme::MEDIA_PATTERN_HEADER, '/' ) . '\s*:/im', (string) $pattern->additionalMetadata ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+	}
+
+	/**
+	 * A pattern's preserved header lines without the `Template Media:` line, which says a
+	 * pattern is the one a save made of a template's media. A pattern written any other
+	 * way is someone's, and a save to the theme never writes over it or reuses it.
+	 *
+	 * @param string $text The pattern's `$additionalMetadata`.
+	 * @return string
+	 */
+	private static function without_template_media_line( $text ) {
+		$made = '/^[ \t\/*#@]*' . preg_quote( Pattern_Builder_Save_To_Theme::MEDIA_PATTERN_HEADER, '/' ) . '\s*:/i';
+		$kept = array();
+		foreach ( explode( "\n", str_replace( array( "\r\n", "\r" ), "\n", (string) $text ) ) as $line ) {
+			if ( ! preg_match( $made, $line ) ) {
+				$kept[] = $line;
+			}
+		}
+
+		return trim( implode( "\n", $kept ), "\n" );
+	}
+
+	/**
 	 * Builds the PHP header metadata block for a pattern file.
 	 *
 	 * @param Abstract_Pattern $pattern The pattern object.
@@ -1953,11 +2001,17 @@ class Pattern_File_Store {
 		$origin        = $pattern->origin ? "\n * Origin: " . self::header_value( $pattern->origin ) : '';
 		$cloud         = $pattern->cloud ? "\n * Cloud: " . self::header_value( $pattern->cloud ) : '';
 
+		// A pattern made of a template's media has nothing to say about itself, and its file
+		// carries no header it has no use for.
+		$made      = '/^\s*' . preg_quote( Pattern_Builder_Save_To_Theme::MEDIA_PATTERN_HEADER, '/' ) . ':/mi';
+		$described = '' !== trim( $description ) || ! preg_match( $made, (string) $pattern->additionalMetadata ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+		$rest      = $categories . $keywords . $blockTypes . $postTypes . $templateTypes . $viewportWidth . $inserter . $synced . $origin . $cloud; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
+
 		$metadata  = "<?php\n";
 		$metadata .= "/**\n";
 		$metadata .= " * Title: $title\n";
-		$metadata .= " * Slug: $name\n";
-		$metadata .= " * Description: $description$categories$keywords$blockTypes$postTypes$templateTypes$viewportWidth$inserter$synced$origin$cloud\n";
+		$metadata .= " * Slug: $name";
+		$metadata .= ( $described ? "\n * Description: $description" : '' ) . $rest . "\n";
 		$metadata .= $this->build_additional_metadata( $pattern->additionalMetadata ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
 		$metadata .= " */\n";
 		$metadata .= "?>\n";
@@ -2194,6 +2248,23 @@ class Pattern_File_Store {
 			(string) $pattern->content
 		);
 
+		// And the same file named by a style, which a pattern file writes as the same call.
+		$pattern->content = preg_replace_callback(
+			'/\burl\(\s*(&quot;|&#0?39;|["\']?)(' . $bases . ')\/([A-Za-z0-9\/._~%-]+)\1\s*\)/',
+			static function ( $matches ) use ( $child ) {
+				$path = $matches[3];
+
+				if ( preg_match( '#(^|/)\.{1,2}(/|$)#', $path ) ) {
+					return $matches[0];
+				}
+
+				$from_parent = $child !== $matches[2] && file_exists( get_stylesheet_directory() . '/' . $path );
+
+				return 'url(' . Pattern_Builder_Assets::theme_reference( $path, $from_parent ) . ')';
+			},
+			(string) $pattern->content
+		);
+
 		return $pattern;
 	}
 
@@ -2316,7 +2387,13 @@ class Pattern_File_Store {
 				return false;
 			}
 
-			$download_file = download_url( $url );
+			// A file of the media library that is on this server's disk is copied from
+			// there: a site cannot always reach itself over HTTP, and need not.
+			$on_disk       = self::upload_on_disk( $url );
+			$download_file = '' === $on_disk ? download_url( $url ) : wp_tempnam( basename( $url ) );
+			if ( '' !== $on_disk && ( ! $download_file || ! copy( $on_disk, $download_file ) ) ) {
+				$download_file = download_url( $url );
+			}
 
 			if ( is_wp_error( $download_file ) ) {
 				$parsed_url = wp_parse_url( $url );
@@ -2329,8 +2406,16 @@ class Pattern_File_Store {
 				return false;
 			}
 
-			$filename         = sanitize_file_name( basename( $url ) );
-			$destination_path = get_stylesheet_directory() . $directory . $filename;
+			// A file already in the theme under this name is the theme's, or another
+			// pattern's: it is used when it is this very file, and never written over.
+			list( $filename, $is_there ) = self::asset_name( $download_file, get_stylesheet_directory() . $directory, sanitize_file_name( basename( $url ) ) );
+			$destination_path            = get_stylesheet_directory() . $directory . $filename;
+			if ( $is_there ) {
+				wp_delete_file( $download_file );
+				$moved[ $url ] = $directory . $filename;
+
+				return $moved[ $url ];
+			}
 
 			$allowed_dirs = array(
 				dirname( $download_file ),
@@ -2386,7 +2471,76 @@ class Pattern_File_Store {
 			$pattern->content = $in_attributes;
 		}
 
+		// A picture a style names, as a background written into a block's own HTML is.
+		$in_styles = preg_replace_callback(
+			'/\burl\(\s*(&quot;|&#0?39;|["\']?)(' . preg_quote( $home_url, '/' ) . '[^"\'()&\s]+)\1\s*\)/',
+			function ( $matches ) use ( $download_and_save ) {
+				$new_url = $download_and_save( $matches[2] );
+				if ( $new_url ) {
+					return 'url(' . Pattern_Builder_Assets::theme_reference( $new_url ) . ')';
+				}
+				return $matches[0];
+			},
+			(string) $pattern->content
+		);
+
+		if ( is_string( $in_styles ) ) {
+			$pattern->content = $in_styles;
+		}
+
 		return $pattern;
+	}
+
+	/**
+	 * Where on this server's disk a file of the media library is, by its address.
+	 *
+	 * @param string $url An address.
+	 * @return string The path; empty when the address is not under the uploads folder, names
+	 *                a query, or no such file is there.
+	 */
+	private static function upload_on_disk( $url ) {
+		$uploads = wp_get_upload_dir();
+		$base    = trailingslashit( $uploads['baseurl'] );
+		if ( 0 !== strpos( $url, $base ) || false !== strpos( $url, '?' ) || false !== strpos( $url, '#' ) ) {
+			return '';
+		}
+
+		$relative = rawurldecode( substr( $url, strlen( $base ) ) );
+		if ( preg_match( '#(^|/)\.{1,2}(/|$)#', $relative ) ) {
+			return '';
+		}
+
+		$path = trailingslashit( $uploads['basedir'] ) . $relative;
+
+		return is_file( $path ) && is_readable( $path ) ? $path : '';
+	}
+
+	/**
+	 * The name a file takes in one of the theme's asset folders: its own, when nothing is
+	 * there under it or what is there is the same file; otherwise its own with a number.
+	 *
+	 * @param string $source The file about to be moved in.
+	 * @param string $folder The folder, with a trailing slash.
+	 * @param string $name   The name the file would like.
+	 * @return array The name to use, and whether the same file is already there under it.
+	 */
+	private static function asset_name( $source, $folder, $name ) {
+		$dot       = strrpos( $name, '.' );
+		$stem      = false === $dot ? $name : substr( $name, 0, $dot );
+		$extension = false === $dot ? '' : substr( $name, $dot );
+		$candidate = $name;
+		$suffix    = 2;
+
+		while ( file_exists( $folder . $candidate ) ) {
+			if ( is_file( $folder . $candidate ) && filesize( $folder . $candidate ) === filesize( $source ) && md5_file( $folder . $candidate ) === md5_file( $source ) ) {
+				return array( $candidate, true );
+			}
+
+			$candidate = $stem . '-' . $suffix . $extension;
+			++$suffix;
+		}
+
+		return array( $candidate, false );
 	}
 
 	/**

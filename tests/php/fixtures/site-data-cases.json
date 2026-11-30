@@ -24,6 +24,22 @@
         ]
     },
     {
+        "name": "A fixed cover, its picture a background",
+        "before": "<!-- wp:cover {\"url\":\"http://example.org/wp-content/uploads/2026/01/photo.jpg\",\"id\":12,\"hasParallax\":true,\"dimRatio\":50,\"alt\":\"A photo\"} -->\n<div class=\"wp-block-cover has-parallax\"><div role=\"img\" aria-label=\"A photo\" class=\"wp-block-cover__image-background wp-image-12 has-parallax\" style=\"background-position:50% 50%;background-image:url(http://example.org/wp-content/uploads/2026/01/photo.jpg)\"></div><span aria-hidden=\"true\" class=\"wp-block-cover__background has-background-dim\"></span><div class=\"wp-block-cover__inner-container\"><!-- wp:paragraph -->\n<p>Over the image</p>\n<!-- /wp:paragraph --></div></div>\n<!-- /wp:cover -->",
+        "after": "<!-- wp:cover {\"url\":\"http://example.org/wp-content/uploads/2026/01/photo.jpg\",\"hasParallax\":true,\"dimRatio\":50,\"alt\":\"A photo\"} -->\n<div class=\"wp-block-cover has-parallax\"><div role=\"img\" aria-label=\"A photo\" class=\"wp-block-cover__image-background has-parallax\" style=\"background-position:50% 50%;background-image:url(http://example.org/wp-content/uploads/2026/01/photo.jpg)\"></div><span aria-hidden=\"true\" class=\"wp-block-cover__background has-background-dim\"></span><div class=\"wp-block-cover__inner-container\"><!-- wp:paragraph -->\n<p>Over the image</p>\n<!-- /wp:paragraph --></div></div>\n<!-- /wp:cover -->",
+        "removed": [
+            "core/cover id"
+        ]
+    },
+    {
+        "name": "A repeated cover, its picture a background",
+        "before": "<!-- wp:cover {\"url\":\"http://example.org/wp-content/uploads/2026/01/photo.jpg\",\"id\":12,\"isRepeated\":true,\"dimRatio\":50,\"alt\":\"A photo\"} -->\n<div class=\"wp-block-cover is-repeated\"><div role=\"img\" aria-label=\"A photo\" class=\"wp-block-cover__image-background wp-image-12 is-repeated\" style=\"background-position:50% 50%;background-image:url(http://example.org/wp-content/uploads/2026/01/photo.jpg)\"></div><span aria-hidden=\"true\" class=\"wp-block-cover__background has-background-dim\"></span><div class=\"wp-block-cover__inner-container\"><!-- wp:paragraph -->\n<p>Over the image</p>\n<!-- /wp:paragraph --></div></div>\n<!-- /wp:cover -->",
+        "after": "<!-- wp:cover {\"url\":\"http://example.org/wp-content/uploads/2026/01/photo.jpg\",\"isRepeated\":true,\"dimRatio\":50,\"alt\":\"A photo\"} -->\n<div class=\"wp-block-cover is-repeated\"><div role=\"img\" aria-label=\"A photo\" class=\"wp-block-cover__image-background is-repeated\" style=\"background-position:50% 50%;background-image:url(http://example.org/wp-content/uploads/2026/01/photo.jpg)\"></div><span aria-hidden=\"true\" class=\"wp-block-cover__background has-background-dim\"></span><div class=\"wp-block-cover__inner-container\"><!-- wp:paragraph -->\n<p>Over the image</p>\n<!-- /wp:paragraph --></div></div>\n<!-- /wp:cover -->",
+        "removed": [
+            "core/cover id"
+        ]
+    },
+    {
         "name": "Media & Text with an image, a size and a link to its attachment page kept aside",
         "before": "<!-- wp:media-text {\"mediaId\":12,\"mediaLink\":\"http://example.org/photo/\",\"mediaType\":\"image\",\"mediaSizeSlug\":\"full\"} -->\n<div class=\"wp-block-media-text is-stacked-on-mobile\"><figure class=\"wp-block-media-text__media\"><img src=\"http://example.org/wp-content/uploads/2026/01/photo.jpg\" alt=\"\" class=\"wp-image-12 size-full\"/></figure><div class=\"wp-block-media-text__content\"><!-- wp:paragraph -->\n<p>Beside the image</p>\n<!-- /wp:paragraph --></div></div>\n<!-- /wp:media-text -->",
         "after": "<!-- wp:media-text {\"mediaType\":\"image\",\"mediaSizeSlug\":\"full\"} -->\n<div class=\"wp-block-media-text is-stacked-on-mobile\"><figure class=\"wp-block-media-text__media\"><img src=\"http://example.org/wp-content/uploads/2026/01/photo.jpg\" alt=\"\"/></figure><div class=\"wp-block-media-text__content\"><!-- wp:paragraph -->\n<p>Beside the image</p>\n<!-- /wp:paragraph --></div></div>\n<!-- /wp:media-text -->",
