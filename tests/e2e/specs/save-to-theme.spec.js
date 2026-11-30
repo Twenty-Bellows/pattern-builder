@@ -614,80 +614,101 @@ test.describe( 'A template part with customizations that aren’t in the theme',
 } );
 
 test.describe( 'Styles with customizations that aren’t in the theme', () => {
-	test( 'are saved to the theme from their notice while a Save of templates goes on, and each names only its own files', async ( {
-		admin,
-		page,
-		requestUtils,
-		site,
-	} ) => {
-		await site.setSaveToTheme( false );
-		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
-		const id = await page.evaluate( () =>
-			window.wp.data
-				.resolveSelect( 'core' )
-				.__experimentalGetCurrentGlobalStylesId()
-		);
-		await requestUtils.rest( {
-			method: 'POST',
-			path: `/wp/v2/global-styles/${ id }`,
-			data: {
-				settings: {},
-				styles: { color: { background: '#c0ffee' } },
-			},
-		} );
-		await site.setSaveToTheme( true );
-
-		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
-		await page.evaluate( async ( stylesId ) => {
-			const { resolveSelect } = window.wp.data;
-			await resolveSelect( 'core' ).getEditedEntityRecord(
-				'root',
-				'globalStyles',
-				stylesId
+	for ( const [ when, stylesMs, pageMs ] of [
+		[ 'before the Save’s page', 2000, 6000 ],
+		[ 'after the Save’s notice', 4000, 0 ],
+	] ) {
+		test( `are saved to the theme from their notice while a Save of templates goes on, answered ${ when }, and each names only its own files`, async ( {
+			admin,
+			page,
+			requestUtils,
+			site,
+		} ) => {
+			await site.setSaveToTheme( false );
+			await openInSiteEditor(
+				{ admin, page },
+				'wp_template_part',
+				HEADER
 			);
-			await resolveSelect(
-				'core'
-			).__experimentalGetCurrentThemeBaseGlobalStyles();
-		}, id );
-		await expect(
-			notice(
-				page,
-				'These styles have customizations that aren’t in the theme.'
-			)
-		).toBeVisible();
-		const successes = await keepSuccesses( page );
+			const id = await page.evaluate( () =>
+				window.wp.data
+					.resolveSelect( 'core' )
+					.__experimentalGetCurrentGlobalStylesId()
+			);
+			await requestUtils.rest( {
+				method: 'POST',
+				path: `/wp/v2/global-styles/${ id }`,
+				data: {
+					settings: {},
+					styles: { color: { background: '#c0ffee' } },
+				},
+			} );
+			await site.setSaveToTheme( true );
 
-		await addParagraphs( page, [
-			[ 'wp_template_part', 'simple-theme//footer', 'Footer, saved' ],
-			[ 'wp_template', 'simple-theme//page', 'Page, saved' ],
-		] );
+			await openInSiteEditor(
+				{ admin, page },
+				'wp_template_part',
+				HEADER
+			);
+			await page.evaluate( async ( stylesId ) => {
+				const { resolveSelect } = window.wp.data;
+				await resolveSelect( 'core' ).getEditedEntityRecord(
+					'root',
+					'globalStyles',
+					stylesId
+				);
+				await resolveSelect(
+					'core'
+				).__experimentalGetCurrentThemeBaseGlobalStyles();
+			}, id );
+			await expect(
+				notice(
+					page,
+					'These styles have customizations that aren’t in the theme.'
+				)
+			).toBeVisible();
+			const successes = await keepSuccesses( page );
 
-		// The styles are answered once the Save's footer has gone through and before its page has.
-		await holdSaves( page, '/global-styles/', 2000 );
-		await holdSaves( page, '/templates/simple-theme//page', 6000 );
+			await addParagraphs( page, [
+				[ 'wp_template_part', 'simple-theme//footer', 'Footer, saved' ],
+				[ 'wp_template', 'simple-theme//page', 'Page, saved' ],
+			] );
 
-		await saveOnly( page, /Footer|Pages/ );
-		await noticeButton( page, 'Save to theme' ).click();
+			await holdSaves( page, '/global-styles/', stylesMs );
+			await holdSaves( page, '/templates/simple-theme//page', pageMs );
 
-		const named = snackbar( page, /templates\/page\.html/ );
-		await expect( named ).toBeVisible( { timeout: 20000 } );
-		await expect( named ).toContainText( 'parts/footer.html' );
-		await expect( named ).not.toContainText( 'theme.json' );
-		expect(
-			( await successes() ).filter( ( words ) =>
-				/theme\.json/.test( words )
-			)
-		).toEqual( [ 'Saved to theme · theme.json' ] );
+			await saveOnly( page, /Footer|Pages/ );
+			await noticeButton( page, 'Save to theme' ).click();
 
-		expect(
-			JSON.parse( await site.themeFile( 'theme.json' ) ).styles.color
-				.background
-		).toBe( '#c0ffee' );
-		expect( await site.themeFile( 'parts/footer.html' ) ).toContain(
-			'Footer, saved'
-		);
-		expect( await site.themeFile( PAGE_FILE ) ).toContain( 'Page, saved' );
-	} );
+			const named = snackbar( page, /templates\/page\.html/ );
+			await expect( named ).toBeVisible( { timeout: 20000 } );
+			await expect( named ).toContainText( 'parts/footer.html' );
+			await expect
+				.poll( async () =>
+					( await successes() ).filter( ( words ) =>
+						/theme\.json/.test( words )
+					)
+				)
+				.toEqual( [ 'Saved to theme · theme.json' ] );
+			await settled( page );
+			expect(
+				( await successes() ).filter( ( words ) =>
+					/theme\.json/.test( words )
+				)
+			).toEqual( [ 'Saved to theme · theme.json' ] );
+
+			expect(
+				JSON.parse( await site.themeFile( 'theme.json' ) ).styles.color
+					.background
+			).toBe( '#c0ffee' );
+			expect( await site.themeFile( 'parts/footer.html' ) ).toContain(
+				'Footer, saved'
+			);
+			expect( await site.themeFile( PAGE_FILE ) ).toContain(
+				'Page, saved'
+			);
+		} );
+	}
 } );
 
 test.describe( 'A customized template in the Templates list', () => {

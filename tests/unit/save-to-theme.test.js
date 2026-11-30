@@ -31,6 +31,7 @@ import {
 	siteSaveNotesOf,
 	styleSaveNotesOf,
 	stylesOfRequest,
+	templateMadeBy,
 	templateOfRequest,
 	templatesShowingMenu,
 	themeSaveOf,
@@ -1171,6 +1172,47 @@ describe( 'stylesOfRequest', () => {
 			stylesOfRequest( { path: '/wp/v2/global-styles/12/revisions' } )
 		).toBeNull();
 		expect( stylesOfRequest( undefined ) ).toBeNull();
+	} );
+} );
+
+describe( 'templateMadeBy', () => {
+	it( 'names the template or part a create made, by its answer', () => {
+		expect(
+			templateMadeBy(
+				{ method: 'POST', path: '/wp/v2/templates?_locale=user' },
+				{ id: 'simple-theme//single-post' }
+			)
+		).toEqual( {
+			postType: 'wp_template',
+			id: 'simple-theme//single-post',
+		} );
+		expect(
+			templateMadeBy(
+				{
+					method: 'POST',
+					url: 'https://example.org/wp/v2/template-parts',
+				},
+				{ id: 'simple-theme//aside' }
+			)
+		).toEqual( {
+			postType: 'wp_template_part',
+			id: 'simple-theme//aside',
+		} );
+	} );
+
+	it( 'names nothing for a save of one template, or an answer with no id', () => {
+		expect(
+			templateMadeBy(
+				{ method: 'POST', path: '/wp/v2/templates/simple-theme//page' },
+				{ id: 'simple-theme//page' }
+			)
+		).toBeNull();
+		expect(
+			templateMadeBy( { method: 'POST', path: '/wp/v2/templates' }, {} )
+		).toBeNull();
+		expect(
+			templateMadeBy( { method: 'POST', path: '/wp/v2/templates' } )
+		).toBeNull();
 	} );
 } );
 

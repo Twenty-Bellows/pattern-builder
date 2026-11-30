@@ -139,22 +139,6 @@ export function isTemplateSaveRequest( options ) {
 }
 
 /**
- * Whether a request is one that saves the site's styles.
- *
- * @param {Object} options The options `apiFetch` was called with.
- * @return {boolean} Whether its response can carry a save to the theme.
- */
-export function isStylesSaveRequest( options ) {
-	const method = String( options?.method ?? 'GET' ).toUpperCase();
-	const target = String( options?.path ?? options?.url ?? '' );
-
-	return (
-		[ 'POST', 'PUT' ].includes( method ) &&
-		/\/wp\/v2\/global-styles\/\d+(\?|$)/.test( target )
-	);
-}
-
-/**
  * The site's Global Styles a request saves.
  *
  * @param {Object} options The options `apiFetch` was called with.
@@ -166,6 +150,21 @@ export function stylesOfRequest( options ) {
 	);
 
 	return match ? match[ 1 ] : null;
+}
+
+/**
+ * Whether a request is one that saves the site's styles.
+ *
+ * @param {Object} options The options `apiFetch` was called with.
+ * @return {boolean} Whether its response can carry a save to the theme.
+ */
+export function isStylesSaveRequest( options ) {
+	const method = String( options?.method ?? 'GET' ).toUpperCase();
+
+	return (
+		[ 'POST', 'PUT' ].includes( method ) &&
+		stylesOfRequest( options ) !== null
+	);
 }
 
 /**
@@ -486,6 +485,32 @@ export function isTemplateCreateRequest( options ) {
 			String( options.path ?? options.url ?? '' )
 		)
 	);
+}
+
+/**
+ * The template a request that makes one made, as its answer names it.
+ *
+ * @param {Object} options  The options `apiFetch` was called with.
+ * @param {*}      response The parsed body of its response.
+ * @return {?{postType: string, id: string}} The template, or null for any other request
+ *                                           or an answer that names none.
+ */
+export function templateMadeBy( options, response ) {
+	if (
+		! isTemplateCreateRequest( options ) ||
+		typeof response?.id !== 'string'
+	) {
+		return null;
+	}
+
+	return {
+		postType: /\/wp\/v2\/templates\/?(\?|$)/.test(
+			String( options.path ?? options.url ?? '' )
+		)
+			? 'wp_template'
+			: 'wp_template_part',
+		id: response.id,
+	};
 }
 
 /**

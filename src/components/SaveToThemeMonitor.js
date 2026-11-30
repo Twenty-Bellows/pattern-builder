@@ -55,6 +55,7 @@ import {
 	isTemplateCreateRequest,
 	menuOfRequest,
 	isTemplateSaveRequest,
+	templateMadeBy,
 	isRefusedFailure,
 	nextStyleClaim,
 	panelWordsInstead,
@@ -93,12 +94,23 @@ const STYLES_REFUSED = 'pattern-builder/styles-refused';
 export const SETTINGS_CHANGED = 'pattern-builder-settings-changed';
 
 /**
- * The saves to the theme no notice has named yet, each with the entity that wrote it as
- * `name/key`, when the request named one.
+ * The saves to the theme no notice has named yet. Each holds what `themeSaveOf()` read
+ * from its answer, the file written as `path`, the `notes` a person should read, the
+ * `patterns` written with it and the `files` brought in beside it, and the `entity` that
+ * wrote it, as `name/key`, or null when nothing names it.
  *
- * @type {{path: string, notes: string[], entity: ?string}[]}
+ * @type {{path: string, notes: string[], patterns: string[], files: string[], entity: ?string}[]}
  */
 let unannounced = [];
+
+/**
+ * The entities of each save the plugin makes outside the Save panel that is under way, as
+ * `name/key`: what they write is theirs to name, and no notice of a Save beside them names
+ * it.
+ *
+ * @type {Set<string[]>}
+ */
+const ownSaves = new Set();
 
 /**
  * The entities of the save in progress, or of the last one, as `kind/name/key`. The
@@ -423,13 +435,17 @@ function showNotes( saves ) {
 }
 
 /**
- * Names the saves to the theme in a snackbar of the plugin's own, for a save WordPress
- * raises no notice for.
+ * Names what some entities wrote to the theme in a snackbar of the plugin's own, for a
+ * save WordPress raises no notice for. What anything else wrote, a Save under way beside
+ * it included, is left for its own notice to name.
+ *
+ * @param {string[]} entities The entities, as `name/key`.
  */
-export function announceSaves() {
-	const saves = unannounced;
-	unannounced = [];
-	endSave();
+function announceSaves( entities ) {
+	const saves = unannounced.filter( ( entry ) =>
+		entities.includes( entry.entity )
+	);
+	forgetSavesOf( entities );
 
 	const message = savedToThemeMessage( pathsOf( saves ) );
 	if ( message ) {
@@ -455,19 +471,61 @@ function forgetSavesOf( entities ) {
 }
 
 /**
- * Runs a save the plugin makes outside the Save panel, which says what came of it in words
- * of its own or in none, and ends the Save.
+ * Whether the editor's own Save of its post is under way. It counts as saving from before
+ * the Save panel's saves start.
  *
- * @param {string[]} entities What it saves, as `name/key`.
- * @param {Function} save     Starts the save, and returns its promise.
+ * @return {boolean} Whether it is.
+ */
+function isEditorSaving() {
+	const editor = select( 'core/editor' );
+
+	return Boolean(
+		editor?.isSavingPost?.() && ! editor?.isAutosavingPost?.()
+	);
+}
+
+/**
+ * Ends the Save when it is a save of some entities alone: when nothing else was saved in
+ * it and nothing else is saving. A Save beside it, from the panel or the editor, ends with
+ * WordPress's notice of it, and one it went on with, with what that is still waiting for.
+ *
+ * @param {string[]} entities The entities, as `name/key`.
+ */
+function endSaveIfOwn( entities ) {
+	const others = [
+		...saving.values(),
+		...( select( coreStore ).__experimentalGetEntitiesBeingSaved?.() ??
+			[] ),
+	].some( ( { name, key } ) => ! entities.includes( `${ name }/${ key }` ) );
+
+	if ( ! others && ! isEditorSaving() ) {
+		endSave();
+	}
+}
+
+/**
+ * Runs a save the plugin makes outside the Save panel, which says what came of it: in a
+ * snackbar that names the files its entities wrote, or in words of its own or none, which
+ * leaves those files for no other save to name. It ends the Save when the Save is its own.
+ *
+ * @param {string[]} entities            What it saves, as `name/key`.
+ * @param {Function} save                Starts the save, and returns its promise.
+ * @param {Object}   [options]
+ * @param {boolean}  [options.nameFiles] Whether the files are named here.
  * @return {Promise<*>} What the save settles with.
  */
-async function ownSave( entities, save ) {
+async function ownSave( entities, save, { nameFiles = false } = {} ) {
+	ownSaves.add( entities );
 	try {
 		return await save();
 	} finally {
-		forgetSavesOf( entities );
-		endSave();
+		ownSaves.delete( entities );
+		if ( nameFiles ) {
+			announceSaves( entities );
+		} else {
+			forgetSavesOf( entities );
+		}
+		endSaveIfOwn( entities );
 	}
 }
 
@@ -495,7 +553,7 @@ function endOwnSave( event ) {
 	const entities = records.map( ( { name, key } ) => `${ name }/${ key }` );
 	forgetSavesOf( entities );
 	entities.forEach( forgetRefusal );
-	endSave();
+	endSaveIfOwn( entities );
 }
 
 /**
@@ -527,10 +585,21 @@ async function goOnWithSave( save ) {
 let awaitingFontLibrary = false;
 
 /**
- * Names the saves the Font Library made once its window is closed: a snackbar raised
- * while it is open sits under it, and is gone before anyone sees it.
+ * The entities the Font Library saved to the theme while its window is open, as
+ * `name/key`.
+ *
+ * @type {Set<string>}
  */
-function announceOnceFontLibraryCloses() {
+const fontLibrarySaves = new Set();
+
+/**
+ * Names the saves the Font Library made once its window is closed, and ends the Save: a
+ * snackbar raised while it is open sits under it, and is gone before anyone sees it.
+ *
+ * @param {string} entity The entity it saved, as `name/key`.
+ */
+function announceOnceFontLibraryCloses( entity ) {
+	fontLibrarySaves.add( entity );
 	if ( awaitingFontLibrary ) {
 		return;
 	}
@@ -540,7 +609,9 @@ function announceOnceFontLibraryCloses() {
 		if ( ! isFontLibraryOpen( document ) ) {
 			observer.disconnect();
 			awaitingFontLibrary = false;
-			announceSaves();
+			announceSaves( [ ...fontLibrarySaves ] );
+			fontLibrarySaves.clear();
+			endSave();
 		}
 	} );
 	observer.observe( document.body, { childList: true, subtree: true } );
@@ -576,7 +647,12 @@ function replaceCoreNotice() {
 		seenNotices.add( notice );
 		endSave( true );
 	}
-	if ( unannounced.length === 0 ) {
+	const own = ( entry ) =>
+		[ ...ownSaves ].some( ( entities ) =>
+			entities.includes( entry.entity )
+		);
+	const arrived = unannounced.filter( ( entry ) => ! own( entry ) );
+	if ( arrived.length === 0 ) {
 		return;
 	}
 
@@ -594,9 +670,9 @@ function replaceCoreNotice() {
 	} else if ( ! onlyTemplates ) {
 		base = notice.content;
 	}
-	const saves = [ ...( isOurs ? earlier.saves : [] ), ...unannounced ];
+	const saves = [ ...( isOurs ? earlier.saves : [] ), ...arrived ];
 	const message = savedToThemeMessage( pathsOf( saves ), base );
-	unannounced = [];
+	unannounced = unannounced.filter( own );
 	replaced.set( notice.id, { base, message, saves } );
 
 	dispatch( noticesStore ).createSuccessNotice( message, {
@@ -736,13 +812,16 @@ function sayRefusal( { kind, name, key }, error, message ) {
 					onClick: () => {
 						overwriteNext.set( entity, error.data?.marks ?? {} );
 						// WordPress raises no notice for it: what it wrote is named here.
-						goOnWithSave( () =>
-							dispatch( coreStore ).saveEditedEntityRecord(
-								kind,
-								name,
-								key
-							)
-						).finally( announceSaves );
+						ownSave(
+							[ entity ],
+							() =>
+								goOnWithSave( () =>
+									dispatch(
+										coreStore
+									).saveEditedEntityRecord( kind, name, key )
+								),
+							{ nameFiles: true }
+						);
 					},
 				},
 			],
@@ -1423,7 +1502,7 @@ function followMenus() {
 		const root = documentOnScreen();
 		const blocks = blocksOnScreen();
 		const theme = core.getCurrentTheme?.()?.stylesheet ?? '';
-		let saved = false;
+		const saved = [];
 
 		for ( const [ menu, sent ] of menus ) {
 			for ( const owner of templatesShowingMenu(
@@ -1459,7 +1538,7 @@ function followMenus() {
 							{ throwOnError: true }
 						)
 					);
-					saved = true;
+					saved.push( key );
 				} catch ( error ) {
 					// Said here, as what it is: nobody's Save failed.
 					reported.add( error );
@@ -1475,8 +1554,9 @@ function followMenus() {
 			}
 		}
 
-		if ( saved ) {
-			announceSaves();
+		if ( saved.length ) {
+			announceSaves( saved );
+			endSave();
 		}
 	};
 
@@ -1550,18 +1630,15 @@ export function installSaveToThemeMonitor() {
 						// site's styles, and the theme's have to hold it by then.
 						await refreshThemeStyles();
 						stylesWentToTheme = true;
+						const entity = `${ STYLES_ENTITY }/${ stylesOfRequest(
+							options
+						) }`;
 						// Its notes are said already.
-						unannounced.push( {
-							...save,
-							notes: [],
-							entity: `${ STYLES_ENTITY }/${ stylesOfRequest(
-								options
-							) }`,
-						} );
+						unannounced.push( { ...save, notes: [], entity } );
 
 						// WordPress raises no notice for the save the Font Library makes.
 						if ( isFontLibraryOpen( document ) ) {
-							announceOnceFontLibraryCloses();
+							announceOnceFontLibraryCloses( entity );
 						}
 					} else if ( isFontLibraryOpen( document ) ) {
 						endSaveOnceAnswered();
@@ -1655,18 +1732,24 @@ export function installSaveToThemeMonitor() {
 				if ( save?.patterns.length ) {
 					await patternsReadAgain( save.patterns );
 				}
+				const written = template ?? templateMadeBy( options, body );
+				const entity = written
+					? `${ written.postType }/${ written.id }`
+					: null;
 				if ( save ) {
-					unannounced.push( {
-						...save,
-						entity: template
-							? `${ template.postType }/${ template.id }`
-							: null,
-					} );
+					unannounced.push( { ...save, entity } );
 
 					// WordPress says a new template was created, in a snackbar with no name
 					// to find it by, so where it went is said beside it.
-					if ( isTemplateCreateRequest( options ) ) {
-						setTimeout( announceSaves );
+					if ( isTemplateCreateRequest( options ) && entity ) {
+						setTimeout( () => {
+							announceSaves( [ entity ] );
+							// Saved before it had an id, it is in the Save under none.
+							endSaveIfOwn( [
+								entity,
+								`${ written.postType }/undefined`,
+							] );
+						} );
 					}
 				}
 
@@ -1782,9 +1865,7 @@ function watchSaves() {
 	// as saving from before the panel's saves start: a moment between the two saves
 	// of that entity, when nothing else is saving, is still the same Save.
 	const editor = select( 'core/editor' );
-	const editorSaving = Boolean(
-		editor?.isSavingPost?.() && ! editor?.isAutosavingPost?.()
-	);
+	const editorSaving = isEditorSaving();
 	const isSaving = beingSaved.length > 0 || editorSaving;
 
 	if ( isSaving && ! wasSaving ) {
@@ -1847,17 +1928,21 @@ function watchSaves() {
  * @param {string} id       The template's id.
  * @return {Promise<boolean>} Whether it was saved.
  */
-export async function saveTemplateToTheme( postType, id ) {
+export function saveTemplateToTheme( postType, id ) {
 	const { hasEditsForEntityRecord } = select( coreStore );
 	const { saveEditedEntityRecord, saveEntityRecord } = dispatch( coreStore );
 
-	const saved = hasEditsForEntityRecord( 'postType', postType, id )
-		? await saveEditedEntityRecord( 'postType', postType, id )
-		: await saveEntityRecord( 'postType', postType, { id } );
-
-	announceSaves();
-
-	return Boolean( saved );
+	// WordPress raises no notice for it.
+	return ownSave(
+		[ `${ postType }/${ id }` ],
+		async () =>
+			Boolean(
+				hasEditsForEntityRecord( 'postType', postType, id )
+					? await saveEditedEntityRecord( 'postType', postType, id )
+					: await saveEntityRecord( 'postType', postType, { id } )
+			),
+		{ nameFiles: true }
+	);
 }
 
 /**
@@ -1952,19 +2037,21 @@ export async function saveStylesToTheme( id ) {
 	savingEverything = true;
 	try {
 		// WordPress raises no notice for it.
-		await ownSave( [ `${ STYLES_ENTITY }/${ id }` ], async () => {
-			await dispatch( coreStore ).saveEntityRecord(
-				'root',
-				STYLES_ENTITY,
-				{
-					id,
-					settings: record?.settings ?? {},
-					styles: record?.styles ?? {},
-				},
-				{ throwOnError: true }
-			);
-			announceSaves();
-		} );
+		await ownSave(
+			[ `${ STYLES_ENTITY }/${ id }` ],
+			() =>
+				dispatch( coreStore ).saveEntityRecord(
+					'root',
+					STYLES_ENTITY,
+					{
+						id,
+						settings: record?.settings ?? {},
+						styles: record?.styles ?? {},
+					},
+					{ throwOnError: true }
+				),
+			{ nameFiles: true }
+		);
 
 		return true;
 	} catch ( error ) {
