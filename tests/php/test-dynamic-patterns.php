@@ -337,6 +337,10 @@ class Test_Dynamic_Patterns extends WP_UnitTestCase {
 	}
 
 	public function test_an_agent_is_told_and_refused() {
+		if ( ! function_exists( 'wp_register_ability' ) ) {
+			$this->markTestSkipped( 'This WordPress has no Abilities API.' );
+		}
+
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
 		$this->given_file( 'single-qa-replay', $this->program_file() );
 		$before = $this->file_for( 'single-qa-replay' );
@@ -845,6 +849,10 @@ class Test_Dynamic_Patterns extends WP_UnitTestCase {
 	}
 
 	public function test_an_agent_writing_php_is_told_why() {
+		if ( ! function_exists( 'wp_register_ability' ) ) {
+			$this->markTestSkipped( 'This WordPress has no Abilities API.' );
+		}
+
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
 
 		$result = wp_get_ability( 'pattern-builder/create-pattern' )->execute(

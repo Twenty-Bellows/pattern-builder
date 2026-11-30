@@ -183,6 +183,7 @@ class Pattern_Builder_Cloud_Abilities {
 						'page'   => array( 'type' => 'integer' ),
 					),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',
@@ -270,6 +271,7 @@ class Pattern_Builder_Cloud_Abilities {
 						),
 					),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',
@@ -346,6 +348,7 @@ class Pattern_Builder_Cloud_Abilities {
 						'page'       => array( 'type' => 'integer' ),
 					),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',
@@ -418,6 +421,7 @@ class Pattern_Builder_Cloud_Abilities {
 					),
 					'required'             => array( 'owner', 'slug' ),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',
@@ -489,6 +493,7 @@ class Pattern_Builder_Cloud_Abilities {
 					),
 					'required'             => array( 'id' ),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',
@@ -547,7 +552,7 @@ class Pattern_Builder_Cloud_Abilities {
 					'type'                 => 'object',
 					'properties'           => array(
 						'id'         => array(
-							'type'        => 'string',
+							'type'        => array( 'string', 'integer' ),
 							'description' => 'A local pattern: a namespaced theme pattern name, or a user pattern’s post id.',
 						),
 						'title'      => array( 'type' => 'string' ),
@@ -561,6 +566,7 @@ class Pattern_Builder_Cloud_Abilities {
 						),
 					),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',
@@ -613,12 +619,15 @@ class Pattern_Builder_Cloud_Abilities {
 				$type = 'theme';
 			}
 		} elseif ( ! empty( $input['title'] ) && ! empty( $input['content'] ) ) {
+			// wp_insert_post() takes slashed data, and block attributes are full of backslashes.
 			$post_id = wp_insert_post(
-				array(
-					'post_type'    => 'wp_block',
-					'post_status'  => 'publish',
-					'post_title'   => sanitize_text_field( (string) $input['title'] ),
-					'post_content' => (string) $input['content'],
+				wp_slash(
+					array(
+						'post_type'    => 'wp_block',
+						'post_status'  => 'publish',
+						'post_title'   => sanitize_text_field( (string) $input['title'] ),
+						'post_content' => (string) $input['content'],
+					)
 				),
 				true
 			);
@@ -677,6 +686,7 @@ class Pattern_Builder_Cloud_Abilities {
 					),
 					'required'             => array( 'name', 'slug' ),
 					'additionalProperties' => false,
+					'default'              => array(),
 				),
 				'output_schema'       => array(
 					'type'       => 'object',

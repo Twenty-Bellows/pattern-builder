@@ -214,6 +214,12 @@ class Pattern_Builder_Template_Store {
 			return $refused;
 		}
 
+		$path     = $this->own_path( $post_type, $slug );
+		$writable = Pattern_Builder_Security::guard_theme_write( $path );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
 		$content = self::as_stored( $content );
 		if ( false !== strpos( $content, '<?' ) ) {
 			return new WP_Error(
@@ -228,8 +234,7 @@ class Pattern_Builder_Template_Store {
 			$meta = $this->with_customization_metadata( $post_type, $slug, $meta, $customization );
 		}
 
-		$path    = $this->own_path( $post_type, $slug );
-		$written = Pattern_Builder_Security::safe_file_write( $path, $content, $this->own_folders() );
+		$written = Pattern_Builder_Security::safe_file_replace( $path, $content, $this->own_folders() );
 		if ( is_wp_error( $written ) ) {
 			return $written;
 		}
@@ -251,6 +256,24 @@ class Pattern_Builder_Template_Store {
 			'folded'   => $folded,
 			'warnings' => $warnings,
 		);
+	}
+
+	/**
+	 * Whether a template or template part could be written now, for a caller with other
+	 * files to write first: who is asking, the slug, the theme, and the guard.
+	 *
+	 * @param string $type "template" or "template-part".
+	 * @param string $slug Template slug.
+	 * @return true|WP_Error
+	 */
+	public function can_write( $type, $slug ) {
+		$post_type = self::post_type( $type );
+		$refused   = $this->refuse_write( $post_type, $slug );
+		if ( is_wp_error( $refused ) ) {
+			return $refused;
+		}
+
+		return Pattern_Builder_Security::guard_theme_write( $this->own_path( $post_type, $slug ) );
 	}
 
 	/**
@@ -309,6 +332,12 @@ class Pattern_Builder_Template_Store {
 				__( 'The index template cannot be removed: it is the last fallback every request reaches, and WordPress stops treating a theme with no templates/index.html as a block theme at all.', 'pattern-builder' ),
 				array( 'status' => 409 )
 			);
+		}
+
+		// Before anything goes: a customization removed and a file left would not be a delete.
+		$writable = $own_file ? Pattern_Builder_Security::guard_theme_write( $own_path, true ) : true;
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
 		}
 
 		$removed = array(

@@ -23,7 +23,9 @@ nonce- and capability-gated proxy routes (`/pattern-builder/v1/cloud/*`,
 `Pattern_Builder_Cloud_Controller`), which relay every refusal as it came,
 upgrade link included: the service decides, the plugin only says so.
 
-Both cloud tabs show the connect panel until a token exists, and the proxy
+Both cloud tabs show the connect panel until a token exists — which is why the
+browse screen opens on Theme, not on a cloud tab, for someone who has none
+([architecture](architecture.md#the-browse-page)) — and the proxy
 enforces the same rule — a disconnected `/cloud/directory`, `/cloud/collections`
 or directory `/cloud/download` answers 401. So what a site downloads is
 downloaded by somebody. The website's own directory stays public.
@@ -40,7 +42,19 @@ does not hide one, since anything left pointing at this site is refused there.
 An image on another host, or one of a type a package cannot carry (JPEG, PNG,
 GIF, WebP only), fails the export with that URL named. Attachment ids and
 `wp-image-N` classes are dropped on the way out, since id 57 names nothing on
-another site.
+another site. `Pattern_Builder_Site_Data::strip_attachment_identity()` does it,
+in the broad form the export has always had: the attribute on six media blocks,
+then the class, an emptied `class` attribute and `data-id` wherever they occur
+in the document. A theme pattern write is narrower in where it edits and wider
+in what it removes
+([`architecture.md`](architecture.md#what-a-theme-write-removes)). The export
+keeps its form byte for byte, because packages written that way are on the
+service already; it works on a copy that leaves the site, and a package is left
+as its author built it beyond the attachment.
+
+An upload records the cloud name in the local pattern's `Cloud:` header, and
+changes that line only. The markup of the local file is not rewritten by an
+upload.
 
 **A link to one of this site's own pages travels as `pbp-home:` plus its path**
 — `href="pbp-home:/about/"`, a navigation link's `"url":"pbp-home:/contact/"`,
@@ -67,7 +81,13 @@ re-sanitize, whose KSES would strip either scheme, and a placeholder left over �
 an asset that was not delivered, or a link whose path is not one the export
 writes — refuses the install before the pattern is written. A user pattern's
 blocks are pointed at the attachments just created; a theme pattern's images
-move into the theme's own `assets/images`, so it carries no ids. Assets are
+move into the theme's own `assets/images`, and the save removes whatever names
+a row of a database, so it carries no ids, and the install's answer carries
+`removed`, what that save took out. A package whose markup places a site
+pattern by its post ID can't be installed into the theme, for the reason no
+theme write can carry one: `pb_cloud_pattern_did_not_travel` says the pattern
+it places stayed in its author's database, rather than naming whatever post has
+that number here. Assets are
 always fetched from the configured service origin — URLs are re-rooted onto it,
 never fetched from the host they name — so a service self-identifying by a
 different URL than the one this site reaches it by just works.
@@ -183,7 +203,10 @@ The link lives **on the pattern itself**: the `Cloud:` file header, or
 `{handle}/{collection}/{slug}`, written by an upload (the name the service
 answers with) and by an install (the name the package carries), carried through
 theme↔user conversion, a rename and `update-pattern`, and dropped by
-duplication.
+duplication. A parent theme's pattern can't carry it, since a parent's files
+are never changed, so uploading one from a child theme writes a copy of the
+pattern into the child to hold the header
+([`architecture.md`](architecture.md#writing-to-the-theme)).
 
 It is a separate field from `Origin:` because a pattern can be somebody else's
 work *and* have a copy of its own; overwriting attribution with a
@@ -203,7 +226,8 @@ card's Edit button, the collection view's installed markers, the tiles'
 
 ## The per-pattern control
 
-Connected users get `PatternCloudControls` inside the Pattern Source panel, so
+Connected users get `PatternCloudControls` — in the browse screen's Pattern
+Source panel, and in the editor in a Cloud panel under the pattern's own — so
 it appears in both the browse sidebar and the editor:
 
 - *Update pattern on the cloud* and *Delete from cloud* when

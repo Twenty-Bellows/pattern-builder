@@ -10,8 +10,6 @@
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { dispatch, select } from '@wordpress/data';
 import { store as coreStore } from '@wordpress/core-data';
-import { store as blockEditorStore } from '@wordpress/block-editor';
-import { store as editorStore } from '@wordpress/editor';
 import { store as noticesStore } from '@wordpress/notices';
 import { useEffect } from '@wordpress/element';
 
@@ -23,32 +21,38 @@ import {
 import { navigateToPattern } from './patternNavigation';
 
 const MESSAGE = 'pattern-builder/converted';
+// Named rather than imported, so the Site Editor's script modules, which announce through
+// this file, do not load the editor packages with it.
+const EDITOR_STORE = 'core/editor';
+const BLOCK_EDITOR_STORE = 'core/block-editor';
 const NOTICE_ID = 'pattern-builder-converted-elsewhere';
-
-let channel;
 
 /**
  * This site's channel, opened the first time it is asked for.
  *
+ * Every bundle and script module on the page carries its own copy of this file, so the
+ * channel is kept on the window: one per tab, which never hears what it posts itself.
+ *
  * @return {BroadcastChannel|null} The channel, or null where there can be none.
  */
 function getChannel() {
-	if ( channel === undefined ) {
-		const site = window.patternBuilderSettings?.siteUrl;
+	const site = window.patternBuilderSettings?.siteUrl;
 
-		channel =
-			site && typeof window.BroadcastChannel === 'function'
-				? new window.BroadcastChannel( `pattern-builder:${ site }` )
-				: null;
+	if ( ! site || typeof window.BroadcastChannel !== 'function' ) {
+		return null;
 	}
 
-	return channel;
+	window.patternBuilderConversionChannel ??= new window.BroadcastChannel(
+		`pattern-builder:${ site }`
+	);
+
+	return window.patternBuilderConversionChannel;
 }
 
 /**
  * Tells the other tabs about a conversion this one made.
  *
- * A channel never hears its own messages, so this tab does not apply it twice.
+ * The tab's one channel never hears its own messages, so this tab does not apply it twice.
  *
  * @param {import('./patternConversion').Conversion} conversion The conversion.
  */
@@ -63,7 +67,7 @@ export function announceConversion( conversion ) {
  * @return {boolean} Whether it is the current post.
  */
 function isEditing( pattern ) {
-	const { getCurrentPostType, getCurrentPostId } = select( editorStore );
+	const { getCurrentPostType, getCurrentPostId } = select( EDITOR_STORE );
 
 	return isPatternRecord(
 		{
@@ -84,14 +88,14 @@ function openConverted( { previous, pattern } ) {
 	dispatch( noticesStore ).removeNotice( NOTICE_ID );
 
 	if ( isEditing( previous ) ) {
-		select( editorStore )
+		select( EDITOR_STORE )
 			.getEditorSettings()
 			.onNavigateToPreviousEntityRecord?.();
 	}
 
 	navigateToPattern(
 		pattern,
-		select( blockEditorStore ).getSettings().onNavigateToEntityRecord
+		select( BLOCK_EDITOR_STORE ).getSettings().onNavigateToEntityRecord
 	);
 }
 

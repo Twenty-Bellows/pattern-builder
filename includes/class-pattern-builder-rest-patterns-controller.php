@@ -65,7 +65,7 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 				array(
 					'methods'             => WP_REST_Server::CREATABLE,
 					'callback'            => array( $this, 'create_item' ),
-					'permission_callback' => array( $this, 'update_items_permissions_check' ),
+					'permission_callback' => array( $this, 'create_item_permissions_check' ),
 					'args'                => $this->get_endpoint_args_for_item_schema( WP_REST_Server::CREATABLE ),
 				),
 				'schema' => array( $this, 'get_public_item_schema' ),
@@ -91,12 +91,28 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 					'methods'             => WP_REST_Server::EDITABLE,
 					'callback'            => array( $this, 'update_item' ),
 					'permission_callback' => array( $this, 'update_items_permissions_check' ),
-					'args'                => $this->get_endpoint_args_for_item_schema( WP_REST_Server::EDITABLE ),
+					'args'                => array_merge(
+						$this->get_endpoint_args_for_item_schema( WP_REST_Server::EDITABLE ),
+						array(
+							'confirmedOverrides' => array(
+								'description' => __( 'Whether to save a change that turns off or renames overrides other places fill. Without it such a change is not saved and the answer is those places, under the error code pattern_builder_overrides_in_use; any other change is saved either way.', 'pattern-builder' ),
+								'type'        => 'boolean',
+								'default'     => false,
+							),
+						)
+					),
 				),
 				array(
 					'methods'             => WP_REST_Server::DELETABLE,
 					'callback'            => array( $this, 'delete_item' ),
 					'permission_callback' => array( $this, 'update_items_permissions_check' ),
+					'args'                => array(
+						'confirmed' => array(
+							'description' => __( 'Whether to delete a pattern that is in use. Without it, a pattern placed anywhere is not deleted and the answer is its instances, under the error code pattern_builder_pattern_in_use; a pattern nothing places is deleted either way. Every place that used a deleted pattern shows nothing from then on.', 'pattern-builder' ),
+							'type'        => 'boolean',
+							'default'     => false,
+						),
+					),
 				),
 				'schema' => array( $this, 'get_public_item_schema' ),
 			)
@@ -137,6 +153,47 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 			__( 'Sorry, you are not allowed to manage theme patterns.', 'pattern-builder' ),
 			array( 'status' => rest_authorization_required_code() )
 		);
+	}
+
+	/**
+	 * Checks whether the user can create a pattern: a theme pattern for whoever manages the
+	 * theme, and a duplicate of a user pattern for whoever may read it and create another.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return true|WP_Error
+	 */
+	public function create_item_permissions_check( $request ) {
+		$source = $this->user_pattern_to_duplicate( $request );
+
+		if ( null !== $source
+			&& current_user_can( get_post_type_object( 'wp_block' )->cap->create_posts )
+			&& current_user_can( 'read_post', (int) $source->id ) ) {
+			return true;
+		}
+
+		return $this->update_items_permissions_check( $request );
+	}
+
+	/**
+	 * The user pattern a request asks to duplicate, which is one the library lists.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return Abstract_Pattern|null
+	 */
+	protected function user_pattern_to_duplicate( $request ) {
+		$id = (string) $request['duplicateOf'];
+
+		if ( ! ctype_digit( $id ) ) {
+			return null;
+		}
+
+		foreach ( $this->store->get_user_patterns() as $pattern ) {
+			if ( (int) $pattern->id === (int) $id ) {
+				return $pattern;
+			}
+		}
+
+		return null;
 	}
 
 	/**
@@ -185,6 +242,10 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 	public function create_item( $request ) {
 		$from_post = null;
 
+		if ( ! empty( $request['duplicateOf'] ) ) {
+			return $this->duplicate_pattern( $request );
+		}
+
 		if ( ! empty( $request['fromPlugin'] ) ) {
 			return $this->copy_plugin_pattern( $request );
 		}
@@ -215,7 +276,10 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 
 		$pattern = $this->apply_request_to_pattern( $pattern, $request );
 
-		if ( false === strpos( $pattern->name, '/' ) ) {
+		if ( ! $from_post && ( ! is_string( $request['name'] ) || '' === $request['name'] ) ) {
+			// A title is what was typed: the name comes from it, numbered if the theme has it.
+			$pattern->name = $this->store->available_theme_name( $pattern->title );
+		} elseif ( false === strpos( $pattern->name, '/' ) ) {
 			$pattern->name = get_stylesheet() . '/' . $pattern->name;
 		}
 
@@ -232,18 +296,22 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 		}
 
 		$repointed = null;
+		$removed   = array();
 
 		if ( $from_post ) {
-			$saved = $this->store->convert_user_pattern_to_theme( $from_post, $pattern, $this->get_save_options( $request ), $repointed );
+			$saved = $this->store->convert_user_pattern_to_theme( $from_post, $pattern, $this->get_save_options( $request ), $repointed, $removed );
 		} else {
-			$saved = $this->store->update_theme_pattern( $pattern, $this->get_save_options( $request ) );
+			$saved = $this->store->update_theme_pattern( $pattern, $this->get_save_options( $request ), $removed );
 		}
 
 		if ( is_wp_error( $saved ) ) {
 			return $this->as_rest_error( $saved );
 		}
 
-		$response = rest_ensure_response( $this->with_repointed( $this->prepare_pattern_for_response( $saved, $request ), $repointed ) );
+		$data            = $this->with_repointed( $this->prepare_pattern_for_response( $saved, $request ), $repointed );
+		$data['removed'] = Pattern_Builder_Site_Data::report( $removed );
+
+		$response = rest_ensure_response( $data );
 		$response->set_status( 201 );
 
 		return $response;
@@ -266,8 +334,33 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 		$pattern  = $this->apply_request_to_pattern( $pattern, $request );
 		$renamed  = $pattern->name !== $original->name;
 		if ( $renamed ) {
+			// The old file goes once the new one is written, so whether it can is asked first.
+			$movable = $this->store->guard_slug_change( $original );
+			if ( is_wp_error( $movable ) ) {
+				return $this->as_rest_error( $movable );
+			}
+
 			$pattern->filePath = null;
 			$pattern->id       = $pattern->name;
+		}
+
+		if ( 'user' !== $request['source'] && ! rest_sanitize_boolean( $request['confirmedOverrides'] ) ) {
+			$stranded = self::overrides_in_use_error( $original, (string) $pattern->content );
+			if ( $stranded ) {
+				return $stranded;
+			}
+		}
+
+		$options = $this->get_save_options( $request );
+
+		// A rename: the one header line changes and the rest of the file is not rewritten.
+		if ( 'user' !== $request['source'] && $pattern->title !== $original->title ) {
+			$as_titled        = clone $original;
+			$as_titled->title = $pattern->title;
+
+			if ( get_object_vars( $as_titled ) === get_object_vars( $pattern ) ) {
+				$options['title_only'] = true;
+			}
 		}
 
 		if ( 'user' === $request['source'] ) {
@@ -281,21 +374,79 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 			return rest_ensure_response( $this->with_repointed( $this->prepare_pattern_for_response( $converted, $request ), $repointed ) );
 		}
 
-		$saved = $this->store->update_theme_pattern( $pattern, $this->get_save_options( $request ) );
+		if ( $renamed ) {
+			// Under a new name the pattern holds what its file held under the old one.
+			$options['carried_site_patterns'] = $this->store->site_patterns_held_by( $original );
+		}
+
+		$removed = array();
+		$saved   = $this->store->update_theme_pattern( $pattern, $options, $removed );
 
 		if ( is_wp_error( $saved ) ) {
 			return $this->as_rest_error( $saved );
 		}
 
 		if ( $renamed ) {
-			$this->store->delete_theme_pattern( $original );
+			$deleted = $this->store->delete_theme_pattern( $original );
+
+			if ( is_wp_error( $deleted ) ) {
+				return $this->as_rest_error( $deleted );
+			}
 		}
 
-		return rest_ensure_response( $this->prepare_pattern_for_response( $saved, $request ) );
+		$data            = $this->prepare_pattern_for_response( $saved, $request );
+		$data['removed'] = Pattern_Builder_Site_Data::report( $removed );
+
+		return rest_ensure_response( $data );
 	}
 
 	/**
-	 * Deletes a theme pattern's file.
+	 * The refusal of an update that would take a name away from places that fill it: a block's
+	 * overrides turned off, or the block renamed. Each such place would show the pattern's own
+	 * content again with nothing to say so, so the update is made only once someone has been
+	 * shown them.
+	 *
+	 * @param Abstract_Pattern $original The pattern as it is stored.
+	 * @param string           $content  The markup about to be stored.
+	 * @return WP_Error|null The refusal, carrying `removed`, `added` and `places`; null when
+	 * nothing fills a name that goes.
+	 */
+	protected static function overrides_in_use_error( Abstract_Pattern $original, $content ) {
+		if ( (string) $original->content === $content ) {
+			return null;
+		}
+
+		$lost = Pattern_Builder_Usage::overrides_lost( $original, $content );
+		if ( ! $lost['places'] ) {
+			return null;
+		}
+
+		$places = array();
+		foreach ( $lost['places'] as $place ) {
+			$place['names'] = $place['keys'];
+			unset( $place['keys'] );
+			$places[] = $place;
+		}
+
+		return new WP_Error(
+			'pattern_builder_overrides_in_use',
+			sprintf(
+				/* translators: %s: the names of blocks, e.g. "Title, Price". */
+				__( 'The pattern was not saved. These blocks no longer allow overrides under the name other places fill: %s. Each of those places would show the pattern’s own content instead. To go ahead, save the pattern on its own, and confirm when asked.', 'pattern-builder' ),
+				implode( ', ', array_values( array_unique( array_merge( ...array_column( $places, 'names' ) ) ) ) )
+			),
+			array(
+				'status'  => 409,
+				'removed' => $lost['removed'],
+				'added'   => $lost['added'],
+				'places'  => $places,
+			)
+		);
+	}
+
+	/**
+	 * Deletes a theme pattern's file. One that is placed somewhere is deleted only when the
+	 * request says `confirmed`; otherwise the answer is where it is placed.
 	 *
 	 * @param WP_REST_Request $request The request.
 	 * @return WP_REST_Response|WP_Error
@@ -308,7 +459,7 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 		}
 
 		$previous = $this->prepare_pattern_for_response( $pattern, $request );
-		$deleted  = $this->store->delete_theme_pattern( $pattern );
+		$deleted  = $this->store->delete_pattern( $pattern, rest_sanitize_boolean( $request['confirmed'] ) );
 
 		if ( is_wp_error( $deleted ) ) {
 			return $this->as_rest_error( $deleted );
@@ -320,6 +471,54 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 				'previous' => $previous,
 			)
 		);
+	}
+
+	/**
+	 * Duplicates a pattern: a theme pattern into a theme pattern, a user pattern into a user
+	 * pattern.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response|WP_Error The new pattern.
+	 */
+	protected function duplicate_pattern( WP_REST_Request $request ) {
+		$id      = (string) $request['duplicateOf'];
+		$pattern = $this->store->find_theme_pattern( $id );
+
+		if ( null === $pattern ) {
+			$pattern = $this->user_pattern_to_duplicate( $request );
+		}
+
+		if ( null === $pattern ) {
+			$pattern = $this->store->find_plugin_pattern( $id );
+		}
+
+		if ( null === $pattern ) {
+			return new WP_Error(
+				'pattern_builder_pattern_not_found',
+				__( 'No pattern was found to duplicate.', 'pattern-builder' ),
+				array( 'status' => 404 )
+			);
+		}
+
+		$title = $request['title'];
+		if ( is_array( $title ) && isset( $title['raw'] ) ) {
+			$title = $title['raw'];
+		}
+
+		$removed = array();
+		$copy    = $this->store->duplicate_pattern( $pattern, is_string( $title ) ? $title : '', $removed );
+
+		if ( is_wp_error( $copy ) ) {
+			return $this->as_rest_error( $copy );
+		}
+
+		$data            = $this->prepare_pattern_for_response( $copy, $request );
+		$data['removed'] = Pattern_Builder_Site_Data::report( $removed );
+
+		$response = rest_ensure_response( $data );
+		$response->set_status( 201 );
+
+		return $response;
 	}
 
 	/**
@@ -377,10 +576,12 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 			return $this->as_rest_error( $copied );
 		}
 
-		$data               = $this->prepare_pattern_for_response( $copied['pattern'], $request );
-		$data['created']    = $copied['created'];
-		$data['copied']     = $copied['copied'];
-		$data['unresolved'] = $copied['unresolved'];
+		$data                   = $this->prepare_pattern_for_response( $copied['pattern'], $request );
+		$data['created']        = $copied['created'];
+		$data['copied']         = $copied['copied'];
+		$data['unresolved']     = $copied['unresolved'];
+		$data['categoriesLeft'] = $copied['categoriesLeft'];
+		$data['removed']        = Pattern_Builder_Site_Data::report( $copied['removed'] );
 
 		$response = rest_ensure_response( $data );
 		$response->set_status( $copied['created'] ? 201 : 200 );
@@ -478,7 +679,8 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 			$pattern->synced = rest_sanitize_boolean( $request['synced'] );
 		}
 
-		if ( null !== $request['viewportWidth'] ) {
+		// Sent as null to take the width away, which is not the same as not being sent.
+		if ( $request->has_param( 'viewportWidth' ) ) {
 			$width                  = (int) $request['viewportWidth'];
 			$pattern->viewportWidth = $width > 0 ? $width : null;
 		}
@@ -749,6 +951,10 @@ class Pattern_Builder_REST_Patterns_Controller extends WP_REST_Controller {
 				'fromWpBlock'        => array(
 					'description' => __( 'On creation, the ID of a wp_block post to convert into this theme pattern.', 'pattern-builder' ),
 					'type'        => 'integer',
+				),
+				'duplicateOf'        => array(
+					'description' => __( 'On creation, the pattern to duplicate: a theme pattern’s namespaced name, which makes another theme pattern, or a user pattern’s post ID, which makes another user pattern. The copy carries everything but the slug, the cloud reference and a plugin origin, and is titled as WordPress titles a duplicate unless a title is sent. Only the title is read from the rest of the request. A plugin pattern is copied with fromPlugin instead.', 'pattern-builder' ),
+					'type'        => array( 'string', 'integer' ),
 				),
 				'fromPlugin'         => array(
 					'description' => __( 'On creation, the registered name of a plugin pattern to copy into the theme, with every pattern it places. The plugin keeps its own. A plugin pattern the theme already carries a copy of is answered with that copy rather than copied again, so the request is safe to repeat.', 'pattern-builder' ),

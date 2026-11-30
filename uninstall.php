@@ -11,6 +11,8 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 
 delete_option( 'pattern_builder_version' );
 delete_option( 'pattern_builder_migration_report' );
+delete_option( 'pattern_builder_save_to_theme' );
+delete_option( 'pattern_builder_categories_report' );
 global $wpdb;
 
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching

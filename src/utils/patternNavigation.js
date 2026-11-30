@@ -5,36 +5,9 @@
 import { resolveSelect } from '@wordpress/data';
 import { store as coreStore } from '@wordpress/core-data';
 
-/**
- * The Appearance → Pattern Builder browse screen.
- *
- * @return {string} Admin URL.
- */
-export function getBrowseUrl() {
-	return (
-		window.patternBuilderSettings?.adminEditorUrl ||
-		window.patternBuilderAdmin?.adminUrl ||
-		'themes.php?page=pattern-builder'
-	);
-}
+import { getAdminEditorUrl } from './patternEditorUrl';
 
-/**
- * The Appearance → Pattern Builder edit-mode URL for a theme pattern — the page hosts the
- * WordPress editor (edit-post) bound to the pattern's entity.
- *
- * @param {Object} pattern The pattern.
- * @return {string} Admin URL.
- */
-export function getAdminEditorUrl( pattern ) {
-	return (
-		getBrowseUrl() +
-		'&pattern=' +
-		encodeURIComponent( pattern.id ?? pattern.name ?? '' ) +
-		( pattern.source === 'theme' ? '' : '&type=user' ) +
-		'&back=' +
-		encodeURIComponent( window.location.href )
-	);
-}
+export { getAdminEditorUrl, getBrowseUrl } from './patternEditorUrl';
 
 /**
  * Whether this screen is the Site Editor.

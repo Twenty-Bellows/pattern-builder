@@ -52,6 +52,15 @@ class Test_Pattern_Block extends Pattern_Test_Case {
 	}
 
 	/**
+	 * Skips where core has no `core/post-data` source to bind to.
+	 */
+	private function require_post_data_source() {
+		if ( ! WP_Block_Bindings_Registry::get_instance()->is_registered( 'core/post-data' ) ) {
+			$this->markTestSkipped( 'The core/post-data binding source arrives in WordPress 6.9.' );
+		}
+	}
+
+	/**
 	 * A binding to another source resolves inside a rendered pattern.
 	 *
 	 * The runtime attaches the pattern's blocks as inner blocks, so they
@@ -60,6 +69,8 @@ class Test_Pattern_Block extends Pattern_Test_Case {
 	 * writes core's `metadata.bindings` and core's own source reads it.
 	 */
 	public function test_a_source_binding_resolves_inside_a_pattern() {
+		$this->require_post_data_source();
+
 		$post_id = $this->set_up_global_post();
 		$slug    = $this->register_pattern( 'test/dated', $this->linked_paragraph() );
 
@@ -76,6 +87,8 @@ class Test_Pattern_Block extends Pattern_Test_Case {
 	 * another source survives into the markup core renders.
 	 */
 	public function test_filling_slots_leaves_other_bindings_to_core() {
+		$this->require_post_data_source();
+
 		$post_id = $this->set_up_global_post();
 		$slug    = $this->register_pattern(
 			'test/mixed',

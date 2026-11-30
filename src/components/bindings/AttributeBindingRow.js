@@ -1,5 +1,11 @@
 import { __, sprintf } from '@wordpress/i18n';
-import { Button, Dropdown, MenuGroup, MenuItem } from '@wordpress/components';
+import {
+	Button,
+	Dropdown,
+	MenuGroup,
+	MenuItem,
+	SelectControl,
+} from '@wordpress/components';
 
 import {
 	OVERRIDES_SOURCE,
@@ -27,11 +33,12 @@ function matchField( binding, source ) {
  * a source the current post type does not reach — is named rather than hidden,
  * so it can be seen and changed.
  *
- * @param {?Object} binding The attribute's binding.
- * @param {Array}   sources The registered sources.
+ * @param {?Object} binding        The attribute's binding.
+ * @param {Array}   sources        The registered sources.
+ * @param {string}  overridesLabel What WordPress calls the pattern overrides source.
  * @return {{text: string, tone: string}} The label, and `muted` or `connected`.
  */
-function describeBinding( binding, sources ) {
+export function describeBinding( binding, sources, overridesLabel ) {
 	if ( ! binding ) {
 		return {
 			text: __( 'Not connected', 'pattern-builder' ),
@@ -40,10 +47,7 @@ function describeBinding( binding, sources ) {
 	}
 
 	if ( isOverride( binding ) ) {
-		return {
-			text: __( 'Overridable', 'pattern-builder' ),
-			tone: 'connected',
-		};
+		return { text: overridesLabel, tone: 'connected' };
 	}
 
 	const source = sources.find(
@@ -60,20 +64,24 @@ function describeBinding( binding, sources ) {
 
 	return {
 		text: value ? `${ label } · ${ value }` : label,
-		tone: 'muted',
+		tone: 'connected',
 	};
 }
 
 /**
- * One bindable attribute of one block.
+ * One bindable attribute of one block: what it is connected to, and a menu to change that.
  *
- * @param {Object}   props             Component props.
- * @param {string}   props.attribute   The attribute name.
- * @param {string}   props.type        The type its bindings must match.
- * @param {?Object}  props.binding     The attribute's current binding.
- * @param {Array}    props.sources     The registered sources.
- * @param {boolean}  props.canOverride Whether the block is named.
- * @param {Function} props.onChange    Called with the new binding, or `undefined`.
+ * @param {Object}   props                Component props.
+ * @param {string}   props.attribute      The attribute name.
+ * @param {string}   props.type           The type its connections must match.
+ * @param {?Object}  props.binding        The attribute's current binding.
+ * @param {Array}    props.sources        The sources, with the fields of the chosen post type.
+ * @param {boolean}  props.canOverride    Whether the block allows overrides.
+ * @param {string}   props.overridesLabel What WordPress calls the pattern overrides source.
+ * @param {string}   props.postType       The post type whose fields are listed, or ''.
+ * @param {Array}    props.postTypes      The post types to choose from: `{ label, value }`.
+ * @param {Function} props.onPostType     Called with the post type chosen.
+ * @param {Function} props.onChange       Called with the new binding, or `undefined`.
  */
 export const AttributeBindingRow = ( {
 	attribute,
@@ -81,9 +89,19 @@ export const AttributeBindingRow = ( {
 	binding,
 	sources,
 	canOverride,
+	overridesLabel,
+	postType,
+	postTypes,
+	onPostType,
 	onChange,
 } ) => {
-	const { text, tone } = describeBinding( binding, sources );
+	const { text, tone } = describeBinding( binding, sources, overridesLabel );
+	const offered = sources
+		.map( ( source ) => ( {
+			...source,
+			fields: source.fields.filter( ( field ) => field.type === type ),
+		} ) )
+		.filter( ( source ) => source.fields.length > 0 );
 
 	return (
 		<div className="pattern-builder-bindings__row">
@@ -106,9 +124,6 @@ export const AttributeBindingRow = ( {
 					>
 						<span className="pattern-builder-bindings__attribute">
 							{ attribute }
-							<span className="pattern-builder-bindings__type">
-								{ type }
-							</span>
 						</span>
 						<span
 							className={ `pattern-builder-bindings__value is-${ tone }` }
@@ -124,13 +139,8 @@ export const AttributeBindingRow = ( {
 					};
 
 					return (
-						<>
-							<MenuGroup
-								label={ __(
-									'This pattern',
-									'pattern-builder'
-								) }
-							>
+						<div className="pattern-builder-bindings__menu">
+							<MenuGroup>
 								<MenuItem
 									role="menuitemradio"
 									isSelected={ ! binding }
@@ -138,69 +148,81 @@ export const AttributeBindingRow = ( {
 								>
 									{ __( 'Not connected', 'pattern-builder' ) }
 								</MenuItem>
-								<MenuItem
-									role="menuitemradio"
-									isSelected={ isOverride( binding ) }
-									disabled={ ! canOverride }
-									info={
-										canOverride
-											? OVERRIDES_SOURCE
-											: __(
-													'Name the block first',
-													'pattern-builder'
-											  )
-									}
-									onClick={ () =>
-										pick( { source: OVERRIDES_SOURCE } )
-									}
-								>
-									{ __( 'Overridable', 'pattern-builder' ) }
-								</MenuItem>
+								{ canOverride && (
+									<MenuItem
+										role="menuitemradio"
+										isSelected={ isOverride( binding ) }
+										onClick={ () =>
+											pick( { source: OVERRIDES_SOURCE } )
+										}
+									>
+										{ overridesLabel }
+									</MenuItem>
+								) }
 							</MenuGroup>
 
-							{ sources.map( ( source ) => {
-								const compatible = source.fields.filter(
-									( field ) => field.type === type
-								);
+							<MenuGroup>
+								<SelectControl
+									__next40pxDefaultSize
+									__nextHasNoMarginBottom
+									className="pattern-builder-bindings__post-type"
+									label={ __(
+										'Post type',
+										'pattern-builder'
+									) }
+									value={ postType }
+									options={ [
+										{
+											label: __(
+												'— Select —',
+												'pattern-builder'
+											),
+											value: '',
+										},
+										...postTypes,
+									] }
+									onChange={ onPostType }
+								/>
+								{ !! postType && offered.length === 0 && (
+									<p className="pattern-builder-bindings__empty">
+										{ __(
+											'This post type has no fields this attribute can connect to.',
+											'pattern-builder'
+										) }
+									</p>
+								) }
+							</MenuGroup>
 
-								if ( compatible.length === 0 ) {
-									return null;
-								}
+							{ offered.map( ( source ) => (
+								<MenuGroup
+									key={ source.name }
+									label={ source.label }
+								>
+									{ source.fields.map( ( field ) => {
+										const value = {
+											source: source.name,
+											args: field.args,
+										};
 
-								return (
-									<MenuGroup
-										key={ source.name }
-										label={ source.label }
-									>
-										{ compatible.map( ( field ) => {
-											const value = {
-												source: source.name,
-												args: field.args,
-											};
-
-											return (
-												<MenuItem
-													key={ JSON.stringify(
-														field.args
-													) }
-													role="menuitemradio"
-													isSelected={ isSameBinding(
-														binding,
-														value
-													) }
-													info={ source.name }
-													onClick={ () =>
-														pick( value )
-													}
-												>
-													{ field.label }
-												</MenuItem>
-											);
-										} ) }
-									</MenuGroup>
-								);
-							} ) }
-						</>
+										return (
+											<MenuItem
+												key={ JSON.stringify(
+													field.args
+												) }
+												role="menuitemradio"
+												isSelected={ isSameBinding(
+													binding,
+													value
+												) }
+												onClick={ () => pick( value ) }
+											>
+												{ field.label }
+											</MenuItem>
+										);
+									} ) }
+								</MenuGroup>
+							) ) }
+						</div>
 					);
 				} }
 			/>

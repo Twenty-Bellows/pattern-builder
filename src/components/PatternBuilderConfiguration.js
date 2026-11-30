@@ -15,6 +15,7 @@ import {
 	__experimentalDivider as Divider,
 } from '@wordpress/components';
 
+import { SETTINGS_CHANGED } from './SaveToThemeMonitor';
 import {
 	getLocalizePatternsSetting,
 	setLocalizePatternsSetting,
@@ -26,6 +27,9 @@ export const PatternBuilderConfiguration = () => {
 	const [ localizePatterns, setLocalizePatterns ] = useState( false );
 	const [ importImages, setImportImages ] = useState( true );
 	const [ isProcessing, setIsProcessing ] = useState( false );
+	const [ saveToTheme, setSaveToTheme ] = useState(
+		window.patternBuilderSettings?.saveToTheme?.enabled === true
+	);
 
 	const { createSuccessNotice, createErrorNotice } =
 		useDispatch( noticesStore );
@@ -43,6 +47,33 @@ export const PatternBuilderConfiguration = () => {
 	const handleImportImagesToggle = ( value ) => {
 		setImportImages( value );
 		setImportImagesSetting( value );
+	};
+	const handleSaveToThemeToggle = async ( value ) => {
+		setSaveToTheme( value );
+
+		try {
+			const state = await apiFetch( {
+				path: '/pattern-builder/v1/save-to-theme',
+				method: 'POST',
+				data: { enabled: value },
+			} );
+
+			if ( window.patternBuilderSettings ) {
+				window.patternBuilderSettings.saveToTheme = state;
+			}
+			setSaveToTheme( state.enabled === true );
+			window.dispatchEvent( new window.Event( SETTINGS_CHANGED ) );
+		} catch ( error ) {
+			setSaveToTheme( ! value );
+			createErrorNotice(
+				error?.message ||
+					__(
+						'The setting could not be changed.',
+						'pattern-builder'
+					),
+				{ isDismissible: true }
+			);
+		}
 	};
 	const handleReprocessPatterns = async () => {
 		setIsProcessing( true );
@@ -80,12 +111,13 @@ export const PatternBuilderConfiguration = () => {
 					}
 				);
 			}
-		} catch {
+		} catch ( error ) {
 			createErrorNotice(
-				__(
-					'Error reprocessing theme patterns. Please try again.',
-					'pattern-builder'
-				),
+				error?.message ||
+					__(
+						'Error reprocessing theme patterns. Please try again.',
+						'pattern-builder'
+					),
 				{
 					isDismissible: true,
 				}
@@ -115,6 +147,15 @@ export const PatternBuilderConfiguration = () => {
 				checked={ importImages }
 				onChange={ handleImportImagesToggle }
 			/>
+			<ToggleControl
+				label={ __( 'Save to the theme', 'pattern-builder' ) }
+				help={ __(
+					'When enabled, saving a template, a template part or styles in the Site Editor writes the theme’s files, and nothing is kept in the database. WordPress keeps no revisions of what is saved this way: the theme’s history is git. On a multisite network the theme is shared, so its files change for every site that uses it.',
+					'pattern-builder'
+				) }
+				checked={ saveToTheme }
+				onChange={ handleSaveToThemeToggle }
+			/>
 			<Divider />
 			<VStack spacing={ 2 }>
 				<Button
@@ -132,7 +173,7 @@ export const PatternBuilderConfiguration = () => {
 				</Button>
 				<p style={ { fontSize: '12px', color: '#757575', margin: 0 } }>
 					{ __(
-						'Reprocess all theme patterns with the current configuration settings.',
+						'Rewrite the active theme’s own pattern files with the current configuration settings. A parent theme’s are left as they are.',
 						'pattern-builder'
 					) }
 				</p>

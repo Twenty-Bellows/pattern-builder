@@ -535,4 +535,228 @@ class Test_Template_Abilities extends Pattern_Test_Case {
 		$this->assertSame( 'templates/landing.html', $response->get_data()['removed']['file'] );
 		$this->assertFileDoesNotExist( $this->theme_dir . '/templates/landing.html' );
 	}
+	/**
+	 * Answers a request for a file of the media library from the uploads folder, for a
+	 * server that copies from disk this is never asked.
+	 *
+	 * @param string $name A file of the WordPress test data.
+	 * @return array The attachment's ID and address.
+	 */
+	private function upload( $name = 'canola.jpg' ) {
+		$id = self::factory()->attachment->create_upload_object( DIR_TESTDATA . '/images/' . $name );
+
+		return array( $id, wp_get_attachment_url( $id ) );
+	}
+
+	/**
+	 * An agent that places a picture of the media library in a template gets what a Save in
+	 * the Site Editor gives: the block in a pattern made for the template, the file in the
+	 * theme, and the template referencing the pattern.
+	 */
+	public function test_create_moves_a_picture_into_a_pattern_of_the_template_s_own() {
+		list( $id, $url ) = $this->upload();
+		$image            = '<!-- wp:image {"id":' . $id . ',"sizeSlug":"full"} -->' . "\n" . '<figure class="wp-block-image size-full"><img src="' . $url . '" alt="" class="wp-image-' . $id . '"/></figure>' . "\n" . '<!-- /wp:image -->';
+		$group            = '<!-- wp:group {"style":{"background":{"backgroundImage":{"url":"' . $url . '","id":' . $id . ',"source":"file"}}}} -->' . "\n" . '<div class="wp-block-group"><!-- wp:post-title /--></div>' . "\n" . '<!-- /wp:group -->';
+
+		$created = $this->call(
+			'create-template',
+			array(
+				'type'    => 'template',
+				'slug'    => 'landing',
+				'title'   => 'Landing',
+				'content' => $image . "\n\n" . $group . "\n\n<!-- wp:post-content /-->",
+			)
+		);
+
+		$this->assertNotWPError( $created );
+		$theme = get_stylesheet();
+		$this->assertSame(
+			'<!-- wp:pattern {"slug":"' . $theme . '/template-media-landing-image"} /-->' . "\n\n" . '<!-- wp:pattern {"slug":"' . $theme . '/template-media-landing-background"} /-->' . "\n\n<!-- wp:post-content /-->\n",
+			file_get_contents( $this->theme_dir . '/templates/landing.html' )
+		);
+		$name = basename( $url );
+		$this->assertFileExists( $this->theme_dir . '/assets/images/' . $name );
+		foreach ( array( 'image', 'background' ) as $made ) {
+			$pattern = file_get_contents( $this->theme_dir . '/patterns/template-media-landing-' . $made . '.php' );
+			$this->assertStringContainsString( "get_theme_file_uri( 'assets/images/$name' )", $pattern );
+			$this->assertStringContainsString( 'Inserter: no', $pattern );
+			$this->assertStringContainsString( 'Template Media: templates/landing', $pattern );
+			$this->assertStringNotContainsString( 'uploads', $pattern );
+			$this->assertStringNotContainsString( 'wp-image-', $pattern );
+			$this->assertStringNotContainsString( '"id":', $pattern );
+		}
+		$this->assertSame( array( 'template_media_moved', 'template_media_moved' ), array_column( $created['warnings'], 'code' ) );
+		$this->assertStringContainsString( '“Landing image”', $created['warnings'][0]['message'] );
+
+		return array( $id, $url );
+	}
+
+	/**
+	 * Written again as get-template returned it, nothing more is made; with another
+	 * picture in the block's place, the template's own pattern is written over.
+	 */
+	public function test_update_reuses_the_template_s_own_pattern() {
+		list( $id, $url ) = $this->upload();
+		$image            = static function ( $address ) {
+			return '<!-- wp:image -->' . "\n" . '<figure class="wp-block-image"><img src="' . $address . '" alt=""/></figure>' . "\n" . '<!-- /wp:image -->';
+		};
+		$this->call(
+			'create-template',
+			array(
+				'type'    => 'template-part',
+				'slug'    => 'banner',
+				'title'   => 'Banner',
+				'content' => $image( $url ) . "\n\n<!-- wp:site-title /-->",
+			)
+		);
+		$reference = '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-banner-image"} /-->';
+		$this->assertSame( $reference . "\n\n<!-- wp:site-title /-->\n", file_get_contents( $this->theme_dir . '/parts/banner.html' ) );
+
+		$same = $this->call(
+			'update-template',
+			array(
+				'type'    => 'template-part',
+				'slug'    => 'banner',
+				'content' => $reference . "\n\n<!-- wp:site-title /-->\n\n<!-- wp:site-tagline /-->",
+			)
+		);
+		$this->assertNotWPError( $same );
+		$this->assertArrayNotHasKey( 'warnings', $same );
+		$this->assertCount( 1, glob( $this->theme_dir . '/patterns/template-media-*.php' ) );
+
+		list( , $other ) = $this->upload( 'test-image.png' );
+		$changed         = $this->call(
+			'update-template',
+			array(
+				'type'    => 'template-part',
+				'slug'    => 'banner',
+				'content' => $image( $other ) . "\n\n<!-- wp:site-title /-->",
+			)
+		);
+
+		$this->assertNotWPError( $changed );
+		$this->assertSame( $reference . "\n\n<!-- wp:site-title /-->\n", file_get_contents( $this->theme_dir . '/parts/banner.html' ) );
+		$this->assertCount( 1, glob( $this->theme_dir . '/patterns/template-media-*.php' ) );
+		$this->assertStringContainsString( basename( $other ), file_get_contents( $this->theme_dir . '/patterns/template-media-banner-image.php' ) );
+	}
+
+	/**
+	 * Something throws while the template is stored, after its file was written: a plugin's
+	 * hook on removing the customization the write folds in. The file references the
+	 * picture's pattern, so the pattern and its file stay, and what was thrown goes on,
+	 * which the Abilities API answers as an error of its own.
+	 */
+	public function test_an_update_that_throws_after_the_template_s_file_was_written_keeps_its_pattern() {
+		$row = self::factory()->post->create(
+			array(
+				'post_type'    => 'wp_template_part',
+				'post_name'    => 'header',
+				'post_status'  => 'publish',
+				'post_content' => '<!-- wp:site-tagline /-->',
+			)
+		);
+		wp_set_post_terms( $row, array( get_stylesheet() ), 'wp_theme' );
+		list( , $url ) = $this->upload();
+		$throw         = static function () {
+			throw new RuntimeException( 'Thrown while the customization was removed.' );
+		};
+		add_action( 'before_delete_post', $throw );
+
+		$updated = $this->call(
+			'update-template',
+			array(
+				'type'    => 'template-part',
+				'slug'    => 'header',
+				'content' => '<!-- wp:image -->' . "\n" . '<figure class="wp-block-image"><img src="' . $url . '" alt=""/></figure>' . "\n" . '<!-- /wp:image -->',
+			)
+		);
+		remove_action( 'before_delete_post', $throw );
+
+		$this->assertWPError( $updated );
+		$this->assertStringContainsString( 'Thrown while the customization was removed.', $updated->get_error_message() );
+		$this->assertSame( '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-header-image"} /-->' . "\n", file_get_contents( $this->theme_dir . '/parts/header.html' ) );
+		$this->assertSame( array( $this->theme_dir . '/patterns/template-media-header-image.php' ), glob( $this->theme_dir . '/patterns/template-media-*.php' ) );
+		$this->assertSame( array( $this->theme_dir . '/assets/images/' . basename( $url ) ), glob( $this->theme_dir . '/assets/images/*' ) );
+	}
+
+	/**
+	 * Something throws while the template is stored, before its file was written: nothing
+	 * references the picture's pattern, so the pattern and its file go back out.
+	 */
+	public function test_an_update_that_throws_before_the_template_s_file_was_written_leaves_no_pattern() {
+		$file          = file_get_contents( $this->theme_dir . '/parts/header.html' );
+		list( , $url ) = $this->upload();
+		$made          = $this->theme_dir . '/patterns/template-media-header-image.php';
+		$once          = false;
+		$throw         = static function ( $allowed ) use ( $made, &$once ) {
+			clearstatcache();
+			if ( ! $once && is_file( $made ) ) {
+				$once = true;
+				throw new RuntimeException( 'Thrown before the template was written.' );
+			}
+
+			return $allowed;
+		};
+		add_filter( 'file_mod_allowed', $throw );
+
+		$updated = $this->call(
+			'update-template',
+			array(
+				'type'    => 'template-part',
+				'slug'    => 'header',
+				'content' => '<!-- wp:image -->' . "\n" . '<figure class="wp-block-image"><img src="' . $url . '" alt=""/></figure>' . "\n" . '<!-- /wp:image -->',
+			)
+		);
+		remove_filter( 'file_mod_allowed', $throw );
+
+		$this->assertWPError( $updated );
+		$this->assertStringContainsString( 'Thrown before the template was written.', $updated->get_error_message() );
+		$this->assertSame( $file, file_get_contents( $this->theme_dir . '/parts/header.html' ) );
+		$this->assertSame( array(), glob( $this->theme_dir . '/patterns/template-media-*.php' ) );
+		$this->assertSame( array(), (array) glob( $this->theme_dir . '/assets/images/*' ) );
+	}
+
+	/**
+	 * A picture that is not on this site's disk is the one thing that cannot be moved.
+	 */
+	public function test_create_refuses_a_picture_that_is_not_there_and_leaves_nothing() {
+		$missing = wp_get_upload_dir()['baseurl'] . '/nope/missing.jpg';
+
+		$created = $this->call(
+			'create-template',
+			array(
+				'type'    => 'template',
+				'slug'    => 'landing',
+				'content' => '<!-- wp:image -->' . "\n" . '<figure class="wp-block-image"><img src="' . $missing . '" alt=""/></figure>' . "\n" . '<!-- /wp:image -->',
+			)
+		);
+
+		$this->assertWPError( $created );
+		$this->assertSame( 'pattern_builder_site_data', $created->get_error_code() );
+		$this->assertStringContainsString( 'there is no such file on this site’s disk', $created->get_error_message() );
+		$this->assertFileDoesNotExist( $this->theme_dir . '/templates/landing.html' );
+		$this->assertSame( array(), (array) glob( $this->theme_dir . '/patterns/*.php' ) );
+	}
+
+	/**
+	 * The template's own write fails after its pattern was made: the pattern and its file
+	 * are taken back.
+	 */
+	public function test_a_write_that_fails_takes_its_pattern_back() {
+		list( , $url ) = $this->upload();
+
+		$created = $this->call(
+			'create-template',
+			array(
+				'type'    => 'template',
+				'slug'    => 'landing',
+				'content' => '<!-- wp:image -->' . "\n" . '<figure class="wp-block-image"><img src="' . $url . '" alt=""/></figure>' . "\n" . '<!-- /wp:image -->' . "\n\n" . '<!-- wp:html --><?php echo 1; ?><!-- /wp:html -->',
+			)
+		);
+
+		$this->assertWPError( $created );
+		$this->assertFileDoesNotExist( $this->theme_dir . '/templates/landing.html' );
+		$this->assertSame( array(), (array) glob( $this->theme_dir . '/patterns/*.php' ) );
+		$this->assertSame( array(), (array) glob( $this->theme_dir . '/assets/images/*' ) );
+	}
 }

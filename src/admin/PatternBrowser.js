@@ -1,8 +1,14 @@
 import { __, _x } from '@wordpress/i18n';
-import { useState, useEffect, useMemo, useCallback } from '@wordpress/element';
+import {
+	useState,
+	useEffect,
+	useMemo,
+	useCallback,
+	createInterpolateElement,
+} from '@wordpress/element';
 import {
 	Button,
-	Modal,
+	Notice,
 	SearchControl,
 	SnackbarList,
 	Spinner,
@@ -12,16 +18,19 @@ import { BlockEditorProvider } from '@wordpress/block-editor';
 import { useSelect, useDispatch } from '@wordpress/data';
 import { store as coreStore } from '@wordpress/core-data';
 import { store as noticesStore } from '@wordpress/notices';
-import { getQueryArg } from '@wordpress/url';
+import { addQueryArgs, getQueryArg } from '@wordpress/url';
 
 import { fetchAllPatterns, fetchPluginPatterns } from '../utils/resolvers';
 import { tileUrls } from '../utils/tileKey';
 import { PatternCard } from '../components/PatternCard';
 import { PatternDetailsPanel } from '../components/PatternDetailsPanel';
 import { PluginPatternDetailsPanel } from '../components/PluginPatternDetailsPanel';
-import { PatternCreatePanel } from '../components/PatternCreatePanel';
+import { CreateThemePatternModal } from '../components/CreateThemePatternModal';
+import { DESIGN, SYNCED_DESIGN } from '../components/patternKinds';
 import { PatternBuilderLogo } from '../assets/icons';
 import { TelemetryPrompt } from '../components/TelemetryPrompt';
+import { ThemeWriteNotice } from '../components/ThemeWriteNotice';
+import { unloadedCategoriesNotice } from '../utils/themeCategories';
 import { shouldAskForTelemetry, track } from '../utils/telemetry';
 import {
 	CloudBrowser,
@@ -29,66 +38,38 @@ import {
 	CLOUD_DIRECTORY,
 } from '../cloud/CloudBrowser';
 import { AgentsTab } from './AgentsTab';
+import {
+	browseTabs,
+	initialTab,
+	USER,
+	PLUGIN,
+	UPLOADED,
+	COMMUNITY,
+	AGENTS,
+} from './tabs';
 
 const ALL = 'all';
 const UNCATEGORIZED = 'uncategorized';
-
-/**
- * The five collections a pattern can come from.
- */
-const THEME = 'theme';
-const USER = 'user';
-const PLUGIN = 'plugin';
-const UPLOADED = 'uploaded';
-const COMMUNITY = 'community';
-
-const COLLECTIONS = [
-	{ key: THEME, label: __( 'Theme', 'pattern-builder' ) },
-	{ key: USER, label: __( 'User', 'pattern-builder' ) },
-	{ key: PLUGIN, label: __( 'Plugin', 'pattern-builder' ) },
-	{ key: UPLOADED, label: __( 'Uploaded', 'pattern-builder' ) },
-	{ key: COMMUNITY, label: __( 'Directory', 'pattern-builder' ) },
-];
+const NOT_IN_INSERTER = 'pattern-builder-not-in-inserter';
 
 const CLOUD_COLLECTIONS = [ UPLOADED, COMMUNITY ];
 
 /**
- * The tab after the collections, which is about connecting an agent rather than a library.
- */
-const AGENTS = 'agents';
-
-const TABS = [
-	...COLLECTIONS,
-	{ key: AGENTS, label: __( 'Agents', 'pattern-builder' ) },
-];
-
-/**
- * The tab to open on: the one the URL's `tab` names, so a page that reloads itself (the
- * Agents tab, after installing the adapter) comes back to it, or Theme.
- *
- * @return {string} A tab key.
- */
-function initialTab() {
-	const requested = getQueryArg( window.location.href, 'tab' );
-
-	return TABS.some( ( item ) => item.key === requested ) ? requested : THEME;
-}
-
-/**
- * The tabs: which library the grid is showing, or the Agents tab.
+ * The tabs: which library the grid is showing, or the tab that connects an agent.
  *
  * @param {Object}   props          Component props.
+ * @param {Array}    props.tabs     The tabs, from `browseTabs()`.
  * @param {string}   props.active   Active tab key.
  * @param {Function} props.onSelect Called with a tab key.
  */
-function CollectionTabs( { active, onSelect } ) {
+function CollectionTabs( { tabs, active, onSelect } ) {
 	return (
 		<div
 			className="pattern-builder-browser__tabs"
 			role="tablist"
 			aria-label={ __( 'Pattern Builder sections', 'pattern-builder' ) }
 		>
-			{ TABS.map( ( item ) => (
+			{ tabs.map( ( item ) => (
 				<button
 					key={ item.key }
 					type="button"
@@ -109,7 +90,7 @@ function CollectionTabs( { active, onSelect } ) {
 
 /**
  * The category rail: filters within the active tab — pattern categories for the local tabs,
- * the account's cloud collections for Uploaded.
+ * the account's cloud collections for My collections.
  *
  * @param {Object}   props            Component props.
  * @param {Array}    props.categories The category descriptors.
@@ -146,17 +127,20 @@ function CategoryRail( { categories, active, onSelect } ) {
 }
 
 /**
- * The browse screen: a header with the five collection tabs and the Agents tab, a category
+ * The browse screen: a header with the tabs `browseTabs()` gives this WordPress, a category
  * rail scoped to the active tab (none on Directory, whose landing is its collections, or on
- * Agents), a grid, and a details sidebar that is always present — read-only on Plugin, whose
- * patterns belong to a plugin.
+ * the agent tab), a grid, and a details sidebar that is always present — read-only on Plugin,
+ * whose patterns belong to a plugin.
  *
- * @param {Object}   props                Component props.
- * @param {Function} props.onEdit         Called with the pattern to open its editor.
- * @param {Object}   props.editorSettings Block editor settings, for the details panels.
- * @param {string}   props.tileBase       Where the site draws the grid's tiles.
- * @param {string}   props.designVersion  What every tile's render depends on.
- * @param {Object}   props.agents         What connecting an agent to this site needs.
+ * @param {Object}   props                       Component props.
+ * @param {Function} props.onEdit                Called with the pattern to open its editor.
+ * @param {Object}   props.editorSettings        Block editor settings, for the details panels.
+ * @param {string}   props.tileBase              Where the site draws the grid's tiles.
+ * @param {string}   props.designVersion         What every tile's render depends on.
+ * @param {Object}   props.agents                What connecting an agent to this site needs.
+ * @param {string}   props.siteEditorPatternsUrl The Site Editor's Patterns list, where Pattern
+ *                                               Builder is in it; empty anywhere else.
+ * @param {boolean}  props.connected             Whether this user is connected to the cloud.
  */
 export function PatternBrowser( {
 	onEdit,
@@ -164,13 +148,25 @@ export function PatternBrowser( {
 	tileBase,
 	designVersion,
 	agents,
+	siteEditorPatternsUrl = '',
+	connected = false,
 } ) {
+	const tabs = useMemo(
+		() => browseTabs( !! siteEditorPatternsUrl ),
+		[ siteEditorPatternsUrl ]
+	);
 	const [ patterns, setPatterns ] = useState( null );
 	// Null until the Plugin tab is first opened: a pattern plugin can register hundreds, and
 	// the other tabs never want them.
 	const [ pluginPatterns, setPluginPatterns ] = useState( null );
 	const [ search, setSearch ] = useState( '' );
-	const [ collection, setCollection ] = useState( initialTab );
+	const [ collection, setCollection ] = useState( () =>
+		initialTab( {
+			tabs,
+			requested: getQueryArg( window.location.href, 'tab' ),
+			connected,
+		} )
+	);
 	const [ category, setCategory ] = useState( ALL );
 	const [ cloudCollections, setCloudCollections ] = useState( [] );
 	const [ selectedId, setSelectedId ] = useState( null );
@@ -208,6 +204,10 @@ export function PatternBrowser( {
 		( select ) => select( coreStore ).getBlockPatternCategories(),
 		[]
 	);
+	const userCategories = useSelect(
+		( select ) => select( coreStore ).getUserPatternCategories(),
+		[]
+	);
 	// Over both lists at once: a pattern in either can place one from the other, and its tile
 	// has to be redrawn when what it places changes.
 	const tiles = useMemo(
@@ -230,6 +230,13 @@ export function PatternBrowser( {
 	const { removeNotice } = useDispatch( noticesStore );
 
 	const selectCollection = ( key ) => {
+		// The address names the tab, so Back from an editor, a reload and the return from a
+		// new pattern all come to the tab the person was on.
+		window.history.replaceState(
+			window.history.state,
+			'',
+			addQueryArgs( window.location.href, { tab: key } )
+		);
 		setCollection( key );
 		setCategory( ALL );
 		setSearch( '' );
@@ -260,12 +267,18 @@ export function PatternBrowser( {
 			];
 		}
 
+		// A user pattern's category is a term, which carries its own name.
 		const labelFor = ( slug ) =>
-			( registeredCategories || [] ).find( ( c ) => c.name === slug )
-				?.label || slug;
+			[
+				...( registeredCategories || [] ),
+				...( userCategories || [] ),
+			].find( ( c ) => c.name === slug )?.label || slug;
 
 		const counts = {};
 		let uncategorized = 0;
+		const notInInserter = collectionPatterns.filter(
+			( pattern ) => pattern.inserter === false
+		).length;
 
 		collectionPatterns.forEach( ( pattern ) => {
 			const slugs = pattern.categories || [];
@@ -302,12 +315,21 @@ export function PatternBrowser( {
 			} );
 		}
 
+		if ( notInInserter > 0 ) {
+			rail.push( {
+				slug: NOT_IN_INSERTER,
+				label: __( 'Not shown in the inserter', 'pattern-builder' ),
+				count: notInInserter,
+			} );
+		}
+
 		return rail;
 	}, [
 		isCloud,
 		cloudCollections,
 		collectionPatterns,
 		registeredCategories,
+		userCategories,
 	] );
 
 	const filteredPatterns = useMemo( () => {
@@ -316,13 +338,18 @@ export function PatternBrowser( {
 		return collectionPatterns.filter( ( pattern ) => {
 			const slugs = pattern.categories || [];
 
+			if ( category === NOT_IN_INSERTER && pattern.inserter !== false ) {
+				return false;
+			}
+
 			if ( category === UNCATEGORIZED && slugs.length > 0 ) {
 				return false;
 			}
 
 			if (
-				category !== ALL &&
-				category !== UNCATEGORIZED &&
+				! [ ALL, UNCATEGORIZED, NOT_IN_INSERTER ].includes(
+					category
+				) &&
 				! slugs.includes( category )
 			) {
 				return false;
@@ -386,6 +413,7 @@ export function PatternBrowser( {
 					</div>
 
 					<CollectionTabs
+						tabs={ tabs }
 						active={ collection }
 						onSelect={ selectCollection }
 					/>
@@ -408,10 +436,21 @@ export function PatternBrowser( {
 							icon={ addTemplate }
 							onClick={ () => setIsCreateOpen( true ) }
 						>
-							{ __( 'Create Pattern', 'pattern-builder' ) }
+							{ __( 'Add Theme Pattern', 'pattern-builder' ) }
 						</Button>
 					</div>
 				</header>
+
+				<ThemeWriteNotice className="pattern-builder-browser__notice" />
+				{ unloadedCategoriesNotice() && (
+					<Notice
+						className="pattern-builder-browser__notice"
+						status="warning"
+						isDismissible={ false }
+					>
+						{ unloadedCategoriesNotice() }
+					</Notice>
+				) }
 
 				<div className="pattern-builder-browser__body">
 					{ collection !== COMMUNITY && ! isAgents && (
@@ -452,6 +491,32 @@ export function PatternBrowser( {
 						<>
 							<main className="pattern-builder-browser__main">
 								{ isLoadingPlugins && <Spinner /> }
+
+								{ siteEditorPatternsUrl && (
+									<p className="pattern-builder-browser__pointer">
+										{ createInterpolateElement(
+											isPlugin
+												? __(
+														'Every pattern a plugin registers is here, including those not shown in the inserter. <a>Manage all patterns</a> in the Site Editor.',
+														'pattern-builder'
+												  )
+												: __(
+														'Every theme pattern is here, including those not shown in the inserter. <a>Manage all patterns</a> in the Site Editor.',
+														'pattern-builder'
+												  ),
+											{
+												a: (
+													// eslint-disable-next-line jsx-a11y/anchor-has-content
+													<a
+														href={
+															siteEditorPatternsUrl
+														}
+													/>
+												),
+											}
+										) }
+									</p>
+								) }
 
 								{ ! isLoadingPlugins &&
 									filteredPatterns.length === 0 && (
@@ -501,22 +566,17 @@ export function PatternBrowser( {
 				</div>
 
 				{ isCreateOpen && (
-					<Modal
-						title={ __( 'Create Pattern', 'pattern-builder' ) }
-						onRequestClose={ () => setIsCreateOpen( false ) }
-						className="pattern-builder-browser__create-modal"
-					>
-						<PatternCreatePanel
-							onCreated={ ( created ) => {
-								track( 'pattern_created', {
-									kind: created?.kind || '',
-									source: created?.source || '',
-								} );
-								setIsCreateOpen( false );
-								refresh();
-							} }
-						/>
-					</Modal>
+					<CreateThemePatternModal
+						onClose={ () => setIsCreateOpen( false ) }
+						onCreated={ ( created ) => {
+							track( 'pattern_created', {
+								kind: created.synced ? SYNCED_DESIGN : DESIGN,
+								source: 'theme',
+							} );
+							// The dialog stays, busy, until the editor has replaced the page.
+							onEdit( { id: created.id, source: 'theme' } );
+						} }
+					/>
 				) }
 
 				{ askTelemetry && (

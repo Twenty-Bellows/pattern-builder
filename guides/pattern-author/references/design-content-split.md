@@ -139,10 +139,10 @@ then render the page and look for placeholder copy where a value should be.
 ## Static copy in a design pattern
 
 Sometimes a design pattern genuinely owns its words — a legal line, a label
-that is the same everywhere. Projects with a lint for this usually offer an
-escape hatch comment, e.g. `oneshot-allow-static-copy: <reason>`, so the
-decision is recorded rather than silently violating the layering. Look for the
-convention in the project before assuming; if there is one, use it and say why.
+that is the same everywhere. Keep that copy in the design pattern, and give the
+reason in your reply to the person, not in the pattern: a theme file carries
+blocks and the headers WordPress reads, never a note or comment explaining a
+choice.
 
 ## Synced vs unsynced, briefly
 

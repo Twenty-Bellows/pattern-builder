@@ -1,6 +1,6 @@
 <?php
 /**
- * What the Agents tab is told about connecting an agent to this site.
+ * What the Agent tab is told about connecting an agent to this site.
  *
  * @package PatternBuilder
  */
@@ -20,7 +20,8 @@ class Test_Agent_Connections extends WP_UnitTestCase {
 		$this->assertSame( rest_url( 'pattern-builder/v1/mcp' ), $state['endpoint'] );
 		$this->assertSame( Pattern_Builder_Mcp::APP_ID, $state['appId'] );
 		$this->assertSame( wp_get_current_user()->user_login, $state['login'] );
-		$this->assertTrue( $state['abilities'] );
+		// The Abilities API is core from WordPress 6.9.
+		$this->assertSame( version_compare( get_bloginfo( 'version' ), '6.9', '>=' ), $state['abilities'] );
 	}
 
 	/**

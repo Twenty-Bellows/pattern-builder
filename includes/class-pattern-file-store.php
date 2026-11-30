@@ -54,6 +54,16 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * The slugs of the theme's patterns, read from the file headers alone: no pattern file is
+	 * run, so it costs a list what `get_theme_patterns()` costs a render.
+	 *
+	 * @return string[] Slugs, in the order `get_theme_patterns()` lists them.
+	 */
+	public function get_theme_pattern_slugs() {
+		return array_map( 'strval', array_keys( $this->theme_pattern_slugs() ) );
+	}
+
+	/**
 	 * Every pattern file under a directory, however deep.
 	 *
 	 * @param string $directory Directory to scan.
@@ -164,7 +174,7 @@ class Pattern_File_Store {
 	 * @param array $registered The pattern as the registry reports it.
 	 * @return bool
 	 */
-	private static function is_wordpress_own( array $registered ) {
+	public static function is_wordpress_own( array $registered ) {
 		$source = (string) ( $registered['source'] ?? '' );
 
 		return 'core' === $source || 0 === strpos( $source, 'pattern-directory' );
@@ -347,12 +357,24 @@ class Pattern_File_Store {
 	 *
 	 * @param Abstract_Pattern $pattern The plugin pattern to copy.
 	 * @param array            $overrides Fields to set on the copy before it is written.
-	 * @return array|WP_Error { pattern: Abstract_Pattern, created: bool, copied: string[],
+	 * @return array|WP_Error { pattern: Abstract_Pattern, created: bool, copied: string[], categoriesLeft: string[],
 	 * unresolved: string[] }
 	 */
 	public function copy_plugin_pattern( Abstract_Pattern $pattern, $overrides = array() ) {
+		$this->copy_removed = array();
+
 		$copied     = array();
 		$unresolved = array();
+
+		// A copy can be several files, so whether they can be written is asked before the first.
+		$writable = Pattern_Builder_Security::guard_theme_write( get_stylesheet_directory() . '/patterns' );
+		$bring    = $this->plugin_categories_to_bring( $pattern );
+		if ( $bring && ! is_wp_error( $writable ) ) {
+			$writable = Pattern_Builder_Theme_Categories::plan( $bring );
+		}
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
 
 		$copy = $this->copy_plugin_tree( $pattern, $overrides, array(), $copied, $unresolved );
 
@@ -361,10 +383,18 @@ class Pattern_File_Store {
 		}
 
 		return array(
-			'pattern'    => $copy['pattern'],
-			'created'    => $copy['created'],
-			'copied'     => $copied,
-			'unresolved' => array_values( array_unique( $unresolved ) ),
+			'pattern'        => $copy['pattern'],
+			'created'        => $copy['created'],
+			'copied'         => $copied,
+			'unresolved'     => array_values( array_unique( $unresolved ) ),
+			// Registered under a name a theme's file cannot carry, so still the plugin's.
+			'categoriesLeft' => array_values(
+				array_filter(
+					Pattern_Builder_Theme_Categories::not_carried( (array) $pattern->categories ),
+					array( \WP_Block_Pattern_Categories_Registry::get_instance(), 'is_registered' )
+				)
+			),
+			'removed'        => $this->copy_removed,
 		);
 	}
 
@@ -461,10 +491,21 @@ class Pattern_File_Store {
 		}
 
 		$copy->id = $copy->name;
-		$saved    = $this->update_theme_pattern( $copy );
+		$removed  = array();
+		$saved    = $this->update_theme_pattern( $copy, array(), $removed );
+
+		$this->copy_removed = array_merge( $this->copy_removed, $removed );
 
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
+		}
+
+		// After the file, so a copy that failed leaves no category behind. Whether it can be
+		// declared was asked before the first file; a refusal now leaves the copy filed under
+		// a category that goes when the plugin does, which is where it started.
+		$bring = $this->plugin_categories_to_bring( $pattern );
+		if ( $bring ) {
+			Pattern_Builder_Theme_Categories::add( $bring );
 		}
 
 		$copied[] = $saved->name;
@@ -473,6 +514,43 @@ class Pattern_File_Store {
 			'pattern' => $saved,
 			'created' => true,
 		);
+	}
+
+	/**
+	 * The categories a copy of a plugin pattern has to bring into the theme: the ones some
+	 * plugin registered, which would go when that plugin does. WordPress's own stay
+	 * WordPress's, one the theme or its parent registers in its own files is already the
+	 * theme's, and one nothing registered has no label to bring.
+	 *
+	 * @param Abstract_Pattern $pattern The plugin pattern.
+	 * @return array Slug => label.
+	 */
+	private function plugin_categories_to_bring( Abstract_Pattern $pattern ) {
+		$registry = \WP_Block_Pattern_Categories_Registry::get_instance();
+		$declared = Pattern_Builder_Theme_Categories::declared();
+		$themes   = null;
+		$bring    = array();
+
+		foreach ( (array) $pattern->categories as $slug ) {
+			$slug = (string) $slug;
+
+			if ( in_array( $slug, Pattern_Builder_Theme_Categories::CORE, true ) || Pattern_Builder_Theme_Categories::not_carried( array( $slug ) ) || ! $registry->is_registered( $slug ) ) {
+				continue;
+			}
+
+			$themes = null === $themes ? Pattern_Builder_Theme_Categories::registered_by_the_theme() : $themes;
+			if ( in_array( $slug, $themes, true ) ) {
+				continue;
+			}
+			if ( ! is_wp_error( $declared ) && isset( $declared[ $slug ] ) ) {
+				continue;
+			}
+
+			$registered     = $registry->get_registered( $slug );
+			$bring[ $slug ] = isset( $registered['label'] ) ? (string) $registered['label'] : '';
+		}
+
+		return $bring;
 	}
 
 	/**
@@ -494,8 +572,8 @@ class Pattern_File_Store {
 	}
 
 	/**
-	 * A namespaced name the theme is not already using, numbering the one given until it is
-	 * free.
+	 * A namespaced name the theme is not already using, numbering the one given until no
+	 * pattern has it and no file is in the way.
 	 *
 	 * @param string $name The namespaced name a copy would like.
 	 * @return string
@@ -503,11 +581,459 @@ class Pattern_File_Store {
 	public function unused_theme_name( $name ) {
 		$suffix = 2;
 
-		while ( null !== $this->find_theme_pattern( $name . '-' . $suffix ) ) {
+		while ( $this->theme_name_is_taken( $name . '-' . $suffix ) ) {
 			++$suffix;
 		}
 
 		return $name . '-' . $suffix;
+	}
+
+	/**
+	 * The name a new theme pattern takes from its title: the title as a slug, in the active
+	 * theme's namespace, numbered when the theme already uses it.
+	 *
+	 * @param string $title The title a person typed.
+	 * @return string A namespaced name nothing in the theme has.
+	 */
+	public function available_theme_name( $title ) {
+		$name = $this->theme_name_for( $title );
+
+		return $this->theme_name_is_taken( $name ) ? $this->unused_theme_name( $name ) : $name;
+	}
+
+	/**
+	 * The name a title comes to in the active theme's namespace, before it is numbered.
+	 *
+	 * @param string $title A title.
+	 * @return string A namespaced name, which the theme may already use.
+	 */
+	public function theme_name_for( $title ) {
+		$slug = sanitize_title_with_dashes( remove_accents( (string) $title ), '', 'save' );
+		// What has no Latin form comes back as percent-encoded octets: the rest is the name.
+		$slug = (string) preg_replace( array( '/%[0-9a-f]{2}/i', '/[^a-z0-9_-]+/', '/-{2,}/' ), array( '', '', '-' ), $slug );
+		// A file name has a limit, and the slug is most of it.
+		$slug = trim( substr( $slug, 0, 80 ), '-' );
+
+		return get_stylesheet() . '/' . ( '' === $slug ? 'pattern' : $slug );
+	}
+
+	/**
+	 * Creates a theme pattern from a title and some blocks, as "Create theme pattern" does.
+	 *
+	 * The title is what a person typed and the name is made from it, so it can't collide
+	 * with a pattern the theme has. The blocks are written as every theme pattern is:
+	 * images move into the theme, links to this site's own pages become calls, and what
+	 * names a row of this site's database is removed.
+	 *
+	 * @param string $title The pattern's title.
+	 * @param string $content Block markup, or '' for a pattern to be filled in the editor.
+	 * @param bool   $synced Whether the pattern is synced.
+	 * @param array  $options Optional: `categories`, the slugs the pattern is filed under;
+	 * `new_categories`, slug => label, for the ones among them the theme has to declare,
+	 * as Pattern_Builder_Theme_Categories::plan() takes them; `description` and
+	 * `keywords`, for the file's headers; and the settings update_theme_pattern() takes.
+	 * @return array|WP_Error {
+	 *     @type Abstract_Pattern $pattern    The pattern as written.
+	 *     @type array[]          $removed    What was removed from the blocks, as
+	 *                                        Pattern_Builder_Site_Data::strip() reports it.
+	 *     @type array|WP_Error|null $categories What Pattern_Builder_Theme_Categories::add()
+	 *                                        answered for `new_categories`; null when none
+	 *                                        were asked for. The pattern is written either way.
+	 * }
+	 */
+	public function create_theme_pattern( $title, $content = '', $synced = true, $options = array() ) {
+		$title = trim( (string) $title );
+
+		if ( '' === $title ) {
+			return new WP_Error(
+				'pattern_builder_missing_title',
+				__( 'A pattern needs a title.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$categories     = array_values( array_filter( array_map( 'strval', (array) ( $options['categories'] ?? array() ) ), 'strlen' ) );
+		$new_categories = (array) ( $options['new_categories'] ?? array() );
+		$description    = (string) ( $options['description'] ?? '' );
+		$keywords       = array_values( array_filter( array_map( 'strval', (array) ( $options['keywords'] ?? array() ) ), 'strlen' ) );
+		unset( $options['categories'], $options['new_categories'], $options['description'], $options['keywords'] );
+
+		// Whether the theme can declare them is asked before the pattern is written.
+		if ( $new_categories ) {
+			$declarable = Pattern_Builder_Theme_Categories::plan( $new_categories );
+			if ( is_wp_error( $declarable ) ) {
+				return $declarable;
+			}
+
+			foreach ( $new_categories as $key => $category ) {
+				$categories[] = is_array( $category ) ? (string) ( $category['name'] ?? '' ) : (string) $key;
+			}
+			$categories = array_values( array_unique( array_filter( $categories, 'strlen' ) ) );
+		}
+
+		$removed = array();
+		$saved   = $this->update_theme_pattern(
+			new Abstract_Pattern(
+				array(
+					'title'       => $title,
+					'name'        => $this->available_theme_name( $title ),
+					'content'     => (string) $content,
+					'description' => $description,
+					'keywords'    => $keywords,
+					'synced'      => (bool) $synced,
+					'categories'  => $categories,
+					'source'      => 'theme',
+				)
+			),
+			$options,
+			$removed
+		);
+
+		if ( is_wp_error( $saved ) ) {
+			return $saved;
+		}
+
+		return array(
+			'pattern'    => $saved,
+			'removed'    => $removed,
+			'categories' => $new_categories ? Pattern_Builder_Theme_Categories::add( $new_categories ) : null,
+		);
+	}
+
+	/**
+	 * Whether a new theme pattern cannot take a name: a pattern has it, or the file it would
+	 * be written to is another pattern's.
+	 *
+	 * @param string $name A namespaced name.
+	 * @return bool
+	 */
+	private function theme_name_is_taken( $name ) {
+		return null !== $this->find_theme_pattern( $name ) || file_exists( $this->path_for_name( $name ) );
+	}
+
+	/**
+	 * Whether the current user could delete a pattern at all, whatever places it: it is not
+	 * a plugin's, the user may delete its kind, and a theme pattern's file is one that can go.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern.
+	 * @return true|WP_Error
+	 */
+	public function deletable( Abstract_Pattern $pattern ) {
+		if ( 'plugin' === $pattern->source ) {
+			return new WP_Error(
+				'pattern_builder_plugin_pattern_is_read_only',
+				__( 'A pattern a plugin registered cannot be deleted. It lives in that plugin, not in this site’s theme or database.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$allowed = 'user' === $pattern->source ? current_user_can( 'delete_post', (int) $pattern->id ) : current_user_can( 'edit_theme_options' );
+
+		if ( ! $allowed ) {
+			return new WP_Error(
+				'insufficient_permissions',
+				__( 'You do not have permission to delete this pattern.', 'pattern-builder' ),
+				array( 'status' => 403 )
+			);
+		}
+
+		return $this->guard_deletion( $pattern );
+	}
+
+	/**
+	 * Deletes a theme pattern's file or a user pattern's post, once the caller knows where
+	 * the pattern is used. Nothing that placed it is rewritten.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern to delete.
+	 * @param bool             $confirmed Whether the caller has been shown the pattern's
+	 * instances and goes ahead. A pattern with none is deleted either way.
+	 * @return true|WP_Error `pattern_builder_pattern_in_use`, carrying the instances, for a
+	 * pattern that is placed somewhere and not confirmed.
+	 */
+	public function delete_pattern( Abstract_Pattern $pattern, $confirmed = false ) {
+		// Before asking whether to go ahead with a delete that could not happen.
+		$deletable = $this->deletable( $pattern );
+		if ( is_wp_error( $deletable ) ) {
+			return $deletable;
+		}
+
+		$is_user = 'user' === $pattern->source;
+
+		if ( ! $confirmed ) {
+			$places = Pattern_Builder_References::places( Pattern_Builder_References::token_of( $pattern ) );
+
+			if ( Pattern_Builder_References::count_of( $places ) > 0 ) {
+				return Pattern_Builder_References::in_use_error( $places );
+			}
+		}
+
+		if ( ! $is_user ) {
+			$deleted = $this->delete_theme_pattern( $pattern );
+
+			return is_wp_error( $deleted ) ? $deleted : true;
+		}
+
+		if ( ! wp_delete_post( (int) $pattern->id, true ) ) {
+			return new WP_Error(
+				'pattern_builder_pattern_not_deleted',
+				__( 'The pattern could not be deleted.', 'pattern-builder' ),
+				array( 'status' => 500 )
+			);
+		}
+
+		return true;
+	}
+
+	/**
+	 * Changes the `Title:` header of a theme pattern's file and nothing else in it, so a
+	 * rename neither re-renders the pattern nor needs to: the file is rewritten as text. A
+	 * parent theme's file is read and the retitled text written into the active theme.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern, carrying its new title.
+	 * @return Abstract_Pattern|WP_Error|null The pattern as re-read from disk; or null when
+	 * the file has no `Title:` line to change, and so has to be written whole.
+	 */
+	private function retitle_theme_pattern_file( Abstract_Pattern $pattern ) {
+		return $this->rewrite_header_line( $pattern, 'Title', $pattern->title );
+	}
+
+	/**
+	 * Changes one header of a theme pattern's file as text, leaving every other byte of the
+	 * file alone: the line is rewritten where it is, added to the header comment when the
+	 * file has none and the header may be absent, or taken out when the value is empty.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern.
+	 * @param string           $header The header's name: `Title`, which every file has, or
+	 * `Cloud`, which a file has only while it is a copy of a cloud pattern.
+	 * @param string           $value The value to give it.
+	 * @return Abstract_Pattern|WP_Error|null The pattern as re-read from disk; or null when
+	 * the change could not be made as text, and so the file has to be written whole.
+	 */
+	private function rewrite_header_line( Abstract_Pattern $pattern, $header, $value ) {
+		$path = $this->get_pattern_filepath( $pattern );
+		if ( is_wp_error( $path ) ) {
+			return null;
+		}
+
+		// A parent theme's program is not copied into the active theme: it falls to the whole
+		// write, which refuses it as it refuses any other edit of one.
+		if ( 'parent' === Pattern_Builder_Security::theme_of( $path ) && Abstract_Pattern::file_has_custom_php( $path ) ) {
+			return null;
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file, read as text.
+		$source   = (string) file_get_contents( $path );
+		$value    = self::header_value( $value );
+		$optional = 'Title' !== $header;
+		// The line get_file_data() reads the header from: the first one, and only the first.
+		$line = '/^((?:[ \t]*<\?php)?[ \t\/*#@]*' . preg_quote( $header, '/' ) . ':)[^\r\n]*' . ( $optional && '' === $value ? '(?:\r?\n)?' : '' ) . '/mi';
+
+		$rewritten = preg_replace_callback(
+			$line,
+			static function ( $matches ) use ( $value, $optional ) {
+				return $optional && '' === $value ? '' : $matches[1] . ' ' . $value;
+			},
+			$source,
+			1,
+			$count
+		);
+
+		if ( ! is_string( $rewritten ) ) {
+			return null;
+		}
+
+		if ( 0 === $count && $optional && '' !== $value ) {
+			// Before the line that closes the first comment, which is the header's.
+			$rewritten = preg_replace_callback(
+				'/^([ \t]*)\*\/[ \t]*$/m',
+				static function ( $matches ) use ( $header, $value ) {
+					return $matches[1] . '* ' . $header . ': ' . $value . "\n" . $matches[0];
+				},
+				$source,
+				1,
+				$count
+			);
+		}
+
+		if ( ! is_string( $rewritten ) || 1 !== $count ) {
+			return null;
+		}
+
+		if ( ! self::differs_in_one_block_comment( $source, $rewritten ) ) {
+			return null;
+		}
+
+		$path    = $this->write_path( $pattern );
+		$allowed = array( get_stylesheet_directory() . '/patterns' );
+		// A pattern file is run to be read, so a reader must never find half of one.
+		$written = file_exists( $path )
+			? Pattern_Builder_Security::safe_file_replace( $path, $rewritten, $allowed )
+			: Pattern_Builder_Security::safe_file_write( $path, $rewritten, $allowed );
+
+		if ( is_wp_error( $written ) ) {
+			return $written;
+		}
+
+		self::forget_compiled( $path );
+		$this->flush_pattern_caches();
+
+		return Abstract_Pattern::from_file( $path );
+	}
+
+	/**
+	 * Whether two versions of a file are the same program but for the text of one block
+	 * comment, which is a comment still. This is what keeps a title inside the comment it is
+	 * written into: on a `//` or `#` line a `?>` ends the PHP, and a title that swallowed a
+	 * comment's closing would leave it open, and neither passes.
+	 *
+	 * @param string $before The file as it was.
+	 * @param string $after The file as it would be written.
+	 * @return bool
+	 */
+	private static function differs_in_one_block_comment( $before, $after ) {
+		$was   = token_get_all( $before );
+		$is    = token_get_all( $after );
+		$count = count( $was );
+
+		if ( count( $is ) !== $count ) {
+			return false;
+		}
+
+		$changed = 0;
+
+		for ( $index = 0; $index < $count; $index++ ) {
+			$old = is_array( $was[ $index ] ) ? array( $was[ $index ][0], $was[ $index ][1] ) : $was[ $index ];
+			$new = is_array( $is[ $index ] ) ? array( $is[ $index ][0], $is[ $index ][1] ) : $is[ $index ];
+
+			if ( $old === $new ) {
+				continue;
+			}
+
+			++$changed;
+
+			foreach ( array( $old, $new ) as $token ) {
+				$is_block_comment = is_array( $token )
+					&& in_array( $token[0], array( T_DOC_COMMENT, T_COMMENT ), true )
+					&& 0 === strpos( $token[1], '/*' )
+					&& '*/' === substr( $token[1], -2 );
+
+				if ( ! $is_block_comment ) {
+					return false;
+				}
+			}
+		}
+
+		return $changed <= 1;
+	}
+
+	/**
+	 * The slug a pattern file says it has, or '' for a file that cannot be read.
+	 *
+	 * @param string $path A pattern file.
+	 * @return string
+	 */
+	private static function slug_of_file( $path ) {
+		return is_readable( $path ) ? trim( get_file_data( $path, array( 'slug' => 'Slug' ) )['slug'] ) : '';
+	}
+
+	/**
+	 * Whether a pattern could be given a new slug, which writes it under the new name and
+	 * deletes the file it had: that file has to be one that can go, and not a program, since
+	 * what would be written is one run's output and what would be deleted is the code.
+	 *
+	 * @param Abstract_Pattern $original The pattern as it is, before the change.
+	 * @return true|WP_Error
+	 */
+	public function guard_slug_change( Abstract_Pattern $original ) {
+		$deletable = $this->guard_deletion( $original );
+
+		return is_wp_error( $deletable ) ? $deletable : $this->refuse_if_file_has_custom_php( $original );
+	}
+
+	/**
+	 * Makes a second pattern out of one: a theme pattern from a theme pattern, a user pattern
+	 * from a user pattern. The copy carries everything the pattern does but what names the
+	 * pattern itself: its slug, its `Cloud:` reference, and an `Origin:` that says it is this
+	 * site's copy of a plugin's pattern.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern to duplicate.
+	 * @param string           $title The copy's title, or '' for the one WordPress gives a
+	 * duplicate.
+	 * @param array|null       $removed Set to what the write of a theme copy removed, as
+	 * update_theme_pattern() reports it.
+	 * @return Abstract_Pattern|WP_Error The new pattern.
+	 */
+	public function duplicate_pattern( Abstract_Pattern $pattern, $title = '', &$removed = null ) {
+		$removed = array();
+
+		if ( 'plugin' === $pattern->source ) {
+			return new WP_Error(
+				'pattern_builder_plugin_pattern_is_copied',
+				__( 'A pattern a plugin registered is copied into the theme rather than duplicated. Create a pattern with fromPlugin set to its name.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		if ( ! is_string( $title ) || '' === trim( $title ) ) {
+			/* translators: %s: Existing pattern title */
+			$title = sprintf( _x( '%s (Copy)', 'pattern', 'pattern-builder' ), $pattern->title );
+		}
+
+		$copy        = clone $pattern;
+		$copy->title = $title;
+		$copy->cloud = '';
+
+		if ( ! self::is_cloud_origin( $copy->origin ) ) {
+			$copy->origin = '';
+		}
+
+		if ( 'user' === $pattern->source ) {
+			if ( ! current_user_can( get_post_type_object( 'wp_block' )->cap->create_posts ) ) {
+				return new WP_Error(
+					'insufficient_permissions',
+					__( 'You do not have permission to create patterns.', 'pattern-builder' ),
+					array( 'status' => 403 )
+				);
+			}
+
+			$copy->id = null;
+
+			return $this->create_user_pattern( $copy );
+		}
+
+		// The pattern in hand is the output of one run of such a file, not the file.
+		if ( $pattern->hasCustomPhp ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+			return new WP_Error(
+				'pattern_file_has_custom_php',
+				__( 'This pattern’s file contains PHP, so Pattern Builder will not duplicate it. The copy would hold the output of a single run in place of that code. Copy the file in the theme instead.', 'pattern-builder' ),
+				array( 'status' => 409 )
+			);
+		}
+
+		$source_path = $this->get_pattern_filepath( $pattern );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file, read as text.
+		$source = is_wp_error( $source_path ) ? '' : (string) file_get_contents( $source_path );
+
+		// A copy is this theme's work, whatever namespace its original was installed under.
+		$wanted = 0 === strpos( $pattern->name, get_stylesheet() . '/' )
+			? $pattern->name . '-copy'
+			: get_stylesheet() . '/' . basename( $pattern->name ) . '-copy';
+
+		$copy->name     = $this->theme_name_is_taken( $wanted ) ? $this->unused_theme_name( $wanted ) : $wanted;
+		$copy->id       = $copy->name;
+		$copy->filePath = null; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+
+		return $this->update_theme_pattern(
+			$copy,
+			array(
+				// As is: an image the pattern points at elsewhere is not brought into the theme.
+				'import_images'         => false,
+				// A copy holds what its original holds.
+				'carried_site_patterns' => $this->site_patterns_held_by( $pattern ),
+				'localize'              => 1 === preg_match( '/<\?php\s+echo\s+(?:' . implode( '|', Abstract_Pattern::LOCALIZED_STRING_FUNCTIONS ) . ')\s*\(/', $source ),
+			),
+			$removed
+		);
 	}
 
 	/**
@@ -570,14 +1096,37 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * What the writes of the running plugin copy removed, across the patterns it brought.
+	 *
+	 * @var array[]
+	 */
+	private $copy_removed = array();
+
+	/**
+	 * The guard's refusal of an image the running save tried to bring into the theme.
+	 *
+	 * @var WP_Error|null
+	 */
+	private $import_refusal = null;
+
+	/**
 	 * Updates a theme pattern by writing its PHP file.
 	 *
 	 * @param Abstract_Pattern $pattern The pattern to update.
 	 * @param array            $options Optional settings: 'localize' (bool),
-	 * 'import_images' (bool).
+	 * 'import_images' (bool), 'title_only' (bool) to change the `Title:` header's line and
+	 * no other byte of the file, or "strict" to refuse where that line can't be changed
+	 * alone rather than write the file whole; 'template_media' (bool) to keep the
+	 * `Template Media:` line, which every other write takes out: set by the save that
+	 * makes a pattern of a template's media, and by Reprocess All Theme Patterns for a
+	 * file that had the line.
+	 * @param array|null       $removed Set to what was removed from the markup because it
+	 * named a row of this site's database, as Pattern_Builder_Site_Data::strip() reports it.
 	 * @return Abstract_Pattern|WP_Error The pattern as re-read from disk, or an error.
 	 */
-	public function update_theme_pattern( Abstract_Pattern $pattern, $options = array() ) {
+	public function update_theme_pattern( Abstract_Pattern $pattern, $options = array(), &$removed = null ) {
+		$removed = array();
+
 		if ( ! current_user_can( 'edit_theme_options' ) ) {
 			return new WP_Error(
 				'insufficient_permissions',
@@ -590,18 +1139,96 @@ class Pattern_File_Store {
 			$pattern->id = $pattern->name;
 		}
 
+		// A name ending at its namespace has no file name of its own: the file would be named
+		// after the theme, and a rename to it would delete the pattern it was.
+		if ( '' === sanitize_file_name( basename( '/' . $pattern->name ) ) || '/' === substr( $pattern->name, -1 ) ) {
+			return new WP_Error(
+				'pattern_builder_invalid_name',
+				__( 'A theme pattern needs a slug: the last part of its name, which its file is named after.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		// Before the first write, which is a rename's or the import's.
+		$writable = Pattern_Builder_Security::guard_theme_write( $this->write_path( $pattern ) );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
+		if ( ! empty( $options['title_only'] ) ) {
+			$retitled = $this->retitle_theme_pattern_file( $pattern );
+			if ( null !== $retitled ) {
+				return $retitled;
+			}
+
+			if ( 'strict' === $options['title_only'] ) {
+				return new WP_Error(
+					'pattern_builder_title_not_changed_alone',
+					__( 'This pattern’s file has no Title line that can be changed by itself, so renaming it would mean writing the whole file again. Nothing was changed.', 'pattern-builder' ),
+					array( 'status' => 409 )
+				);
+			}
+		}
+
 		$writable = $this->refuse_if_file_has_custom_php( $pattern );
 		if ( is_wp_error( $writable ) ) {
 			return $writable;
 		}
+		if ( empty( $options['template_media'] ) ) {
+			$pattern->additionalMetadata = self::without_template_media_line( $pattern->additionalMetadata ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+		}
+		$portable = $this->refuse_new_site_pattern_references( $pattern, (array) ( $options['carried_site_patterns'] ?? array() ) );
+		if ( is_wp_error( $portable ) ) {
+			return $portable;
+		}
+
+		$given = (string) $pattern->content;
+
+		// Before anything writes a PHP call into the markup, and before the import, so an
+		// image arrives in the theme already without the attachment it was.
+		$stripped = Pattern_Builder_Site_Data::strip( $given );
+		if ( is_wp_error( $stripped ) ) {
+			return $stripped;
+		}
+		$pattern->content = $stripped['content'];
+		$removed          = $stripped['removed'];
+
 		// Before the import, which would otherwise download the theme's own files and copy them.
 		$pattern = $this->restore_theme_file_links( $pattern );
 		if ( ! isset( $options['import_images'] ) || true === $options['import_images'] ) {
-			$pattern = $this->import_pattern_image_assets( $pattern );
+			$this->import_refusal = null;
+			$pattern              = $this->import_pattern_image_assets( $pattern );
+
+			// An image that could not be fetched is left where it is; one the theme could not
+			// take is the theme refusing the save.
+			if ( $this->import_refusal ) {
+				return $this->import_refusal;
+			}
 		}
 		$pattern = $this->restore_home_links( $pattern );
+
+		$kept = self::refuse_lost_markup( $given, $pattern->content );
+		if ( is_wp_error( $kept ) ) {
+			return $kept;
+		}
+
+		// What is left pointing at this site could not be moved or turned into a call.
+		foreach ( Pattern_Builder_Site_Data::site_urls( $pattern->content ) as $url ) {
+			$removed[] = array(
+				'block'          => '',
+				'attribute'      => '',
+				'changesDisplay' => false,
+				'siteUrl'        => $url,
+			);
+		}
+
 		if ( isset( $options['localize'] ) && true === $options['localize'] ) {
 			$pattern = Pattern_Builder_Localization::localize_pattern_content( $pattern );
+
+			$kept = self::refuse_lost_markup( $given, $pattern->content );
+			if ( is_wp_error( $kept ) ) {
+				return $kept;
+			}
 		}
 
 		$result = $this->update_theme_pattern_file( $pattern );
@@ -617,6 +1244,28 @@ class Pattern_File_Store {
 		}
 
 		return $pattern;
+	}
+
+	/**
+	 * Refuses to go on with markup a step of the save has lost. Each step rewrites the
+	 * whole of it, and a pattern match that gives up on a long document answers with
+	 * nothing: a save that wrote that would empty the file. Nothing a save does removes a
+	 * block, so the blocks are counted.
+	 *
+	 * @param string $given The markup the save was given.
+	 * @param mixed  $now The markup as a step left it.
+	 * @return true|WP_Error `pattern_builder_markup_not_kept`.
+	 */
+	private static function refuse_lost_markup( $given, $now ) {
+		if ( is_string( $now ) && substr_count( $now, '<!-- wp:' ) === substr_count( $given, '<!-- wp:' ) && ( '' === trim( $given ) ) === ( '' === trim( $now ) ) ) {
+			return true;
+		}
+
+		return new WP_Error(
+			'pattern_builder_markup_not_kept',
+			__( 'Pattern Builder could not get these blocks ready for the theme without losing some of them, so nothing was saved. Nothing has been changed.', 'pattern-builder' ),
+			array( 'status' => 500 )
+		);
 	}
 
 	/**
@@ -642,7 +1291,26 @@ class Pattern_File_Store {
 		}
 
 		$pattern->cloud = $name;
-		$saved          = $this->update_theme_pattern( $pattern );
+
+		if ( ! current_user_can( 'edit_theme_options' ) ) {
+			return new WP_Error(
+				'insufficient_permissions',
+				__( 'You do not have permission to modify theme patterns.', 'pattern-builder' ),
+				array( 'status' => 403 )
+			);
+		}
+
+		$writable = Pattern_Builder_Security::guard_theme_write( $this->write_path( $pattern ) );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
+		// One line of the header, as text: recording where a pattern was uploaded to is no
+		// occasion to rewrite its markup.
+		$saved = $this->rewrite_header_line( $pattern, 'Cloud', $name );
+		if ( null === $saved ) {
+			$saved = $this->update_theme_pattern( $pattern );
+		}
 
 		return is_wp_error( $saved ) ? $saved : true;
 	}
@@ -657,9 +1325,11 @@ class Pattern_File_Store {
 	 * @param array            $options Optional settings passed to update_theme_pattern().
 	 * @param array|null       $repointed Set to what was rewritten, as
 	 * Pattern_Builder_References::repoint_everywhere() reports it.
+	 * @param array|null       $removed Set to what the write removed, as
+	 * update_theme_pattern() reports it.
 	 * @return Abstract_Pattern|WP_Error The new theme pattern, or an error.
 	 */
-	public function convert_user_pattern_to_theme( $post, Abstract_Pattern $pattern, $options = array(), &$repointed = null ) {
+	public function convert_user_pattern_to_theme( $post, Abstract_Pattern $pattern, $options = array(), &$repointed = null, &$removed = null ) {
 		if ( ! current_user_can( 'edit_theme_options' ) ) {
 			return new WP_Error(
 				'insufficient_permissions',
@@ -673,7 +1343,39 @@ class Pattern_File_Store {
 		$pattern->id       = $pattern->name;
 		$pattern->filePath = null;
 
-		$saved = $this->update_theme_pattern( $pattern, $options );
+		// Everything knowable up front, before the file is written: what could not be
+		// rewritten, and whether what can be rewritten can be written.
+		$token    = 'ref:' . (int) $post->ID;
+		$places   = Pattern_Builder_References::places( $token );
+		$blockers = Pattern_Builder_References::blockers( $places, 'theme' );
+
+		if ( $blockers ) {
+			return Pattern_Builder_References::blocked_error( $blockers, 'theme' );
+		}
+
+		$writable = Pattern_Builder_References::guard_files( $places['files'] );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
+		// A user pattern's categories are terms, which a theme file cannot name: the ones
+		// nothing registers are declared in the theme, under the names the terms have, once
+		// the pattern is written; whether they can be is asked here. A term's name is stored
+		// escaped, and a label is not.
+		$categories = array();
+		foreach ( Pattern_Builder_Theme_Categories::lacking( $pattern->categories ) as $slug ) {
+			$term                = get_term_by( 'slug', $slug, 'wp_pattern_category' );
+			$categories[ $slug ] = $term instanceof \WP_Term ? html_entity_decode( $term->name, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : '';
+		}
+
+		if ( $categories ) {
+			$declarable = Pattern_Builder_Theme_Categories::plan( $categories );
+			if ( is_wp_error( $declarable ) ) {
+				return $declarable;
+			}
+		}
+
+		$saved = $this->update_theme_pattern( $pattern, $options, $removed );
 
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
@@ -681,7 +1383,7 @@ class Pattern_File_Store {
 
 		// Only once the file exists, and before the post goes: at every point in between,
 		// each reference names something that is there.
-		$repointed = Pattern_Builder_References::repoint_everywhere( 'ref:' . (int) $post->ID, 'slug:' . $saved->name );
+		$repointed = Pattern_Builder_References::repoint_everywhere( $token, 'slug:' . $saved->name );
 
 		if ( is_wp_error( $repointed ) ) {
 			// No row has moved yet, so the post is still what everything names: take the file back out.
@@ -692,6 +1394,12 @@ class Pattern_File_Store {
 
 		// A reference rewritten in a pattern file changes what that pattern is registered as.
 		$this->flush_pattern_caches();
+
+		// Once nothing can undo the conversion: a category declared for a pattern that was
+		// never written would be the theme's for good.
+		if ( $categories ) {
+			Pattern_Builder_Theme_Categories::add( $categories );
+		}
 
 		wp_delete_post( $post->ID, true );
 
@@ -720,6 +1428,14 @@ class Pattern_File_Store {
 			);
 		}
 
+		$filepath = $this->get_pattern_filepath( $pattern );
+		$has_file = ! is_wp_error( $filepath ) && $filepath;
+
+		$refused = $this->refuse_conversion_of_parents( $pattern );
+		if ( $refused ) {
+			return $refused;
+		}
+
 		$token    = 'slug:' . $pattern->name;
 		$blockers = Pattern_Builder_References::blockers( Pattern_Builder_References::places( $token ) );
 
@@ -727,8 +1443,13 @@ class Pattern_File_Store {
 			return Pattern_Builder_References::blocked_error( $blockers );
 		}
 
-		$filepath = $this->get_pattern_filepath( $pattern );
-		$created  = $this->create_user_pattern( $pattern );
+		// The file goes last, so whether it can go is asked first.
+		$writable = $has_file ? Pattern_Builder_Security::guard_theme_write( $filepath, true ) : true;
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
+		$created = $this->create_user_pattern( $pattern );
 
 		if ( is_wp_error( $created ) ) {
 			return $created;
@@ -742,14 +1463,8 @@ class Pattern_File_Store {
 			return $repointed;
 		}
 
-		if ( ! is_wp_error( $filepath ) && $filepath ) {
-			$deleted = Pattern_Builder_Security::safe_file_delete(
-				$filepath,
-				array(
-					get_stylesheet_directory() . '/patterns',
-					get_template_directory() . '/patterns',
-				)
-			);
+		if ( $has_file ) {
+			$deleted = Pattern_Builder_Security::safe_file_delete( $filepath, array( get_stylesheet_directory() . '/patterns' ) );
 
 			if ( is_wp_error( $deleted ) ) {
 				return $deleted;
@@ -772,13 +1487,16 @@ class Pattern_File_Store {
 		$pattern = $this->export_pattern_image_assets( $pattern );
 
 		$post_id = wp_insert_post(
-			array(
-				'post_title'   => $pattern->title,
-				'post_name'    => basename( $pattern->name ),
-				'post_content' => $pattern->content,
-				'post_excerpt' => $pattern->description,
-				'post_type'    => 'wp_block',
-				'post_status'  => 'publish',
+			// wp_insert_post() takes slashed data, and block attributes are full of backslashes.
+			wp_slash(
+				array(
+					'post_title'   => $pattern->title,
+					'post_name'    => basename( $pattern->name ),
+					'post_content' => $pattern->content,
+					'post_excerpt' => $pattern->description,
+					'post_type'    => 'wp_block',
+					'post_status'  => 'publish',
+				)
 			),
 			true
 		);
@@ -825,11 +1543,12 @@ class Pattern_File_Store {
 			return $path;
 		}
 
-		$allowed_dirs = array(
-			get_stylesheet_directory() . '/patterns',
-			get_template_directory() . '/patterns',
-		);
-		$deleted      = Pattern_Builder_Security::safe_file_delete( $path, $allowed_dirs );
+		$deletable = $this->guard_deletion( $pattern );
+		if ( is_wp_error( $deletable ) ) {
+			return $deletable;
+		}
+
+		$deleted = Pattern_Builder_Security::safe_file_delete( $path, array( get_stylesheet_directory() . '/patterns' ) );
 
 		if ( is_wp_error( $deleted ) ) {
 			return $deleted;
@@ -847,10 +1566,17 @@ class Pattern_File_Store {
 	 * @return string|WP_Error Pattern file path on success, WP_Error if not found.
 	 */
 	public function get_pattern_filepath( $pattern ) {
-		$path = $pattern->filePath ?? $this->path_for_name( $pattern->name );
-
-		if ( file_exists( $path ) ) {
-			return $path;
+		if ( isset( $pattern->filePath ) ) {
+			if ( file_exists( $pattern->filePath ) ) {
+				return $pattern->filePath;
+			}
+		} else {
+			// The file the name implies is the pattern's only when it says so: another
+			// pattern, of the parent theme's or of this one's, can be kept under that name.
+			$path = $this->path_for_name( $pattern->name );
+			if ( file_exists( $path ) && self::slug_of_file( $path ) === $pattern->name ) {
+				return $path;
+			}
 		}
 
 		$matched_pattern = $this->find_theme_pattern( $pattern->name );
@@ -901,6 +1627,122 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * The file a write of a pattern goes to, which is always the active theme's: the
+	 * pattern's own file when it has one there, and otherwise a new one. A pattern whose
+	 * file is the parent theme's gets a file of the same slug in the active theme, which
+	 * WordPress and get_theme_patterns() both read in place of the parent's.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern about to be written.
+	 * @return string Absolute path.
+	 */
+	private function write_path( Abstract_Pattern $pattern ) {
+		$path = $this->get_pattern_filepath( $pattern );
+		if ( ! is_wp_error( $path ) && 'active' === Pattern_Builder_Security::theme_of( $path ) ) {
+			return $path;
+		}
+
+		$own = $this->find_theme_pattern( $pattern->name );
+		if ( $own && isset( $own->filePath ) && 'active' === Pattern_Builder_Security::theme_of( $own->filePath ) ) {
+			return $own->filePath;
+		}
+
+		$path   = $this->path_for_name( $pattern->name );
+		$base   = substr( $path, 0, -4 );
+		$suffix = 2;
+
+		// The name the file would take can already be another pattern's, in the active theme.
+		while ( file_exists( $path ) && self::slug_of_file( $path ) !== $pattern->name ) {
+			$path = $base . '-' . $suffix . '.php';
+			++$suffix;
+		}
+
+		return $path;
+	}
+
+	/**
+	 * The refusal for an operation that would have to remove a parent theme's pattern file.
+	 *
+	 * @param string $path The pattern's file.
+	 * @param string $message What cannot be done, in a sentence ending the same way for each.
+	 * @return WP_Error|null Null when the file is not the parent theme's.
+	 */
+	private function refuse_if_parent_owns( $path, $message ) {
+		if ( 'parent' !== Pattern_Builder_Security::theme_of( $path ) ) {
+			return null;
+		}
+
+		return new WP_Error(
+			'pattern_builder_parent_theme_read_only',
+			sprintf(
+				/* translators: 1: what cannot be done, as a sentence, 2: the parent theme's slug. */
+				__( '%1$s It belongs to the parent theme, %2$s, and Pattern Builder changes only the active theme’s files; a parent theme’s are read, never changed. Editing the pattern saves a copy into the active theme, which is used in place of the parent’s.', 'pattern-builder' ),
+				$message,
+				get_template()
+			),
+			array( 'status' => 403 )
+		);
+	}
+
+	/**
+	 * The refusal for converting a parent theme's pattern into a user pattern.
+	 *
+	 * @param Abstract_Pattern $pattern The theme pattern.
+	 * @return WP_Error|null Null when the pattern's file is not the parent theme's.
+	 */
+	private function refuse_conversion_of_parents( Abstract_Pattern $pattern ) {
+		$path = $this->get_pattern_filepath( $pattern );
+
+		return is_wp_error( $path )
+			? null
+			: $this->refuse_if_parent_owns( $path, __( 'This pattern cannot become a user pattern from here, because converting it deletes its file.', 'pattern-builder' ) );
+	}
+
+	/**
+	 * Whether a pattern could be deleted, asked before anyone is asked to confirm it: a
+	 * theme pattern's file has to be the active theme's, and one the host lets go.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern.
+	 * @return true|WP_Error
+	 */
+	public function guard_deletion( Abstract_Pattern $pattern ) {
+		if ( 'theme' !== $pattern->source ) {
+			return true;
+		}
+
+		$path = $this->get_pattern_filepath( $pattern );
+		if ( is_wp_error( $path ) ) {
+			return true;
+		}
+
+		$refused = $this->refuse_if_parent_owns( $path, __( 'This pattern cannot be deleted from here.', 'pattern-builder' ) );
+
+		return $refused ? $refused : Pattern_Builder_Security::guard_theme_write( $path, true );
+	}
+
+	/**
+	 * Whether a conversion could write what it has to, asked before the question of whether
+	 * to go ahead is.
+	 *
+	 * @param Abstract_Pattern|null $pattern The theme pattern becoming a user pattern, or
+	 * null for a user pattern becoming a theme pattern.
+	 * @return true|WP_Error
+	 */
+	public function guard_conversion( $pattern = null ) {
+		if ( ! $pattern instanceof Abstract_Pattern ) {
+			return Pattern_Builder_Security::guard_theme_write( get_stylesheet_directory() . '/patterns' );
+		}
+
+		$refused = $this->refuse_conversion_of_parents( $pattern );
+		if ( $refused ) {
+			return $refused;
+		}
+
+		$path = $this->get_pattern_filepath( $pattern );
+
+		return is_wp_error( $path ) ? true : Pattern_Builder_Security::guard_theme_write( $path, true );
+	}
+
+	/**
 	 * Writes a theme pattern's PHP file to disk.
 	 *
 	 * @param Abstract_Pattern $pattern The pattern to write.
@@ -912,13 +1754,15 @@ class Pattern_File_Store {
 			return $writable;
 		}
 
-		$path = $this->get_pattern_filepath( $pattern );
-		if ( is_wp_error( $path ) ) {
-			$path = $this->path_for_name( $pattern->name );
-		}
+		$path = $this->write_path( $pattern );
 
 		$formatted_content = $this->format_block_markup( $pattern->content );
-		$file_content      = $this->build_pattern_file_metadata( $pattern ) . $formatted_content . "\n";
+		// Formatting is for the reader of the file. Markup it could not get through is
+		// written as it came rather than without what a pattern match gave up on.
+		if ( is_wp_error( self::refuse_lost_markup( (string) $pattern->content, $formatted_content ) ) ) {
+			$formatted_content = trim( (string) $pattern->content );
+		}
+		$file_content = $this->build_pattern_file_metadata( $pattern ) . $formatted_content . "\n";
 
 		// Checked on the bytes about to be written, so every field and every caller is
 		// covered at once, this plugin's own writers of PHP included.
@@ -935,17 +1779,18 @@ class Pattern_File_Store {
 			);
 		}
 
-		$allowed_dirs = array(
-			get_stylesheet_directory() . '/patterns',
-			get_template_directory() . '/patterns',
-		);
-		$response     = Pattern_Builder_Security::safe_file_write( $path, $file_content, $allowed_dirs );
+		// Renamed into place: WordPress reads every pattern file on every request, and one
+		// that found half a file would not register the pattern, and would say so in the log.
+		$response = Pattern_Builder_Security::safe_file_replace( $path, $file_content, array( get_stylesheet_directory() . '/patterns' ) );
 
 		if ( is_wp_error( $response ) ) {
 			return $response;
 		}
 
 		self::forget_compiled( $path );
+
+		// A parent theme's pattern was just written into the active theme: that is its file now.
+		$pattern->filePath = $path; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
 
 		return $pattern;
 	}
@@ -996,6 +1841,75 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * The site patterns a theme pattern's file places, read from the file as text.
+	 *
+	 * @param Abstract_Pattern $pattern A theme pattern.
+	 * @return int[] Post IDs.
+	 */
+	public function site_patterns_held_by( Abstract_Pattern $pattern ) {
+		$path = $this->get_pattern_filepath( $pattern );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file, read as text.
+		return is_wp_error( $path ) ? array() : Pattern_Builder_Site_Data::site_pattern_references( (string) file_get_contents( $path ) );
+	}
+
+	/**
+	 * Refuses a write that would put a reference to a site pattern into the theme.
+	 *
+	 * A `core/block` names a post of this site's by its ID, which no other site has, and
+	 * removing the ID would leave a block that shows nothing. One the file already holds is
+	 * let through, so a pattern written before this check, or by hand, can still be saved.
+	 *
+	 * @param Abstract_Pattern $pattern The pattern about to be written.
+	 * @param int[]            $carried Site patterns the markup may place because the file
+	 * it comes from already did: a duplicate's original, a pattern under its old name.
+	 * @return true|WP_Error `pattern_builder_site_pattern_in_theme`, naming each pattern.
+	 */
+	private function refuse_new_site_pattern_references( Abstract_Pattern $pattern, array $carried = array() ) {
+		$references = array_diff( Pattern_Builder_Site_Data::site_pattern_references( $pattern->content ), array_map( 'intval', $carried ) );
+		if ( ! $references ) {
+			return true;
+		}
+
+		$path = $this->get_pattern_filepath( $pattern );
+		if ( ! is_wp_error( $path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local theme file, read as text.
+			$references = array_diff( $references, Pattern_Builder_Site_Data::site_pattern_references( (string) file_get_contents( $path ) ) );
+		}
+
+		if ( ! $references ) {
+			return true;
+		}
+
+		$names = array();
+		foreach ( $references as $id ) {
+			$post    = get_post( $id );
+			$names[] = $post && 'wp_block' === $post->post_type && '' !== trim( $post->post_title )
+				? '“' . $post->post_title . '”'
+				/* translators: %d: a post ID. */
+				: sprintf( __( 'pattern %d', 'pattern-builder' ), $id );
+		}
+
+		return new WP_Error(
+			'pattern_builder_site_pattern_in_theme',
+			sprintf(
+				/* translators: %s: the patterns, by title, comma separated. */
+				_n(
+					'These blocks include %s, a pattern kept in this site’s database. A theme file can’t carry it to another site, so nothing was saved. Move that pattern to the theme first, or detach it here.',
+					'These blocks include %s, patterns kept in this site’s database. A theme file can’t carry them to another site, so nothing was saved. Move those patterns to the theme first, or detach them here.',
+					count( $names ),
+					'pattern-builder'
+				),
+				implode( ', ', $names )
+			),
+			array(
+				'status'       => 400,
+				'sitePatterns' => array_values( $references ),
+			)
+		);
+	}
+
+	/**
 	 * Forgets every cache derived from the theme's pattern files.
 	 *
 	 * @return void
@@ -1032,6 +1946,37 @@ class Pattern_File_Store {
 	}
 
 	/**
+	 * Whether a pattern's file carries the `Template Media:` line, which says a save made it
+	 * of a template's media.
+	 *
+	 * @param Abstract_Pattern $pattern A theme pattern, as read from its file.
+	 * @return bool
+	 */
+	public static function has_template_media_line( Abstract_Pattern $pattern ) {
+		return 1 === preg_match( '/^[ \t\/*#@]*' . preg_quote( Pattern_Builder_Save_To_Theme::MEDIA_PATTERN_HEADER, '/' ) . '\s*:/im', (string) $pattern->additionalMetadata ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+	}
+
+	/**
+	 * A pattern's preserved header lines without the `Template Media:` line, which says a
+	 * pattern is the one a save made of a template's media. A pattern written any other
+	 * way is someone's, and a save to the theme never writes over it or reuses it.
+	 *
+	 * @param string $text The pattern's `$additionalMetadata`.
+	 * @return string
+	 */
+	private static function without_template_media_line( $text ) {
+		$made = '/^[ \t\/*#@]*' . preg_quote( Pattern_Builder_Save_To_Theme::MEDIA_PATTERN_HEADER, '/' ) . '\s*:/i';
+		$kept = array();
+		foreach ( explode( "\n", str_replace( array( "\r\n", "\r" ), "\n", (string) $text ) ) as $line ) {
+			if ( ! preg_match( $made, $line ) ) {
+				$kept[] = $line;
+			}
+		}
+
+		return trim( implode( "\n", $kept ), "\n" );
+	}
+
+	/**
 	 * Builds the PHP header metadata block for a pattern file.
 	 *
 	 * @param Abstract_Pattern $pattern The pattern object.
@@ -1056,11 +2001,17 @@ class Pattern_File_Store {
 		$origin        = $pattern->origin ? "\n * Origin: " . self::header_value( $pattern->origin ) : '';
 		$cloud         = $pattern->cloud ? "\n * Cloud: " . self::header_value( $pattern->cloud ) : '';
 
+		// A pattern made of a template's media has nothing to say about itself, and its file
+		// carries no header it has no use for.
+		$made      = '/^\s*' . preg_quote( Pattern_Builder_Save_To_Theme::MEDIA_PATTERN_HEADER, '/' ) . ':/mi';
+		$described = '' !== trim( $description ) || ! preg_match( $made, (string) $pattern->additionalMetadata ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+		$rest      = $categories . $keywords . $blockTypes . $postTypes . $templateTypes . $viewportWidth . $inserter . $synced . $origin . $cloud; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
+
 		$metadata  = "<?php\n";
 		$metadata .= "/**\n";
 		$metadata .= " * Title: $title\n";
-		$metadata .= " * Slug: $name\n";
-		$metadata .= " * Description: $description$categories$keywords$blockTypes$postTypes$templateTypes$viewportWidth$inserter$synced$origin$cloud\n";
+		$metadata .= " * Slug: $name";
+		$metadata .= ( $described ? "\n * Description: $description" : '' ) . $rest . "\n";
 		$metadata .= $this->build_additional_metadata( $pattern->additionalMetadata ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
 		$metadata .= " */\n";
 		$metadata .= "?>\n";
@@ -1281,7 +2232,7 @@ class Pattern_File_Store {
 		);
 
 		$pattern->content = preg_replace_callback(
-			'/(src=|href=|"url"\s*:\s*)"(' . $bases . ')\/([A-Za-z0-9\/._~%-]+)"/',
+			'/(src=|href=|poster=|\sdata=|"(?:url|src|href|poster|image)"\s*:\s*)"(' . $bases . ')\/([A-Za-z0-9\/._~%-]+)"/',
 			static function ( $matches ) use ( $child ) {
 				$path = $matches[3];
 
@@ -1293,6 +2244,23 @@ class Pattern_File_Store {
 				$from_parent = $child !== $matches[2] && file_exists( get_stylesheet_directory() . '/' . $path );
 
 				return $matches[1] . '"' . Pattern_Builder_Assets::theme_reference( $path, $from_parent ) . '"';
+			},
+			(string) $pattern->content
+		);
+
+		// And the same file named by a style, which a pattern file writes as the same call.
+		$pattern->content = preg_replace_callback(
+			'/\burl\(\s*(&quot;|&#0?39;|["\']?)(' . $bases . ')\/([A-Za-z0-9\/._~%-]+)\1\s*\)/',
+			static function ( $matches ) use ( $child ) {
+				$path = $matches[3];
+
+				if ( preg_match( '#(^|/)\.{1,2}(/|$)#', $path ) ) {
+					return $matches[0];
+				}
+
+				$from_parent = $child !== $matches[2] && file_exists( get_stylesheet_directory() . '/' . $path );
+
+				return 'url(' . Pattern_Builder_Assets::theme_reference( $path, $from_parent ) . ')';
 			},
 			(string) $pattern->content
 		);
@@ -1386,27 +2354,46 @@ class Pattern_File_Store {
 	}
 
 	/**
-	 * Imports pattern image assets from the media library into the theme's assets
-	 * directory.
+	 * Moves the files a pattern shows into the theme: an image from anywhere on this site
+	 * into the theme's images, and a video, an audio file, a poster or a download from the
+	 * media library into its media folder. Each address becomes the call that reaches the
+	 * theme's copy. A file that could not be fetched is left where it is.
 	 *
-	 * @param Abstract_Pattern $pattern The pattern whose images should be imported.
+	 * @param Abstract_Pattern $pattern The pattern whose files should be imported.
 	 * @return Abstract_Pattern Updated pattern with theme-relative asset paths.
 	 */
 	private function import_pattern_image_assets( $pattern ) {
 		$home_url = home_url();
+		$uploads  = trailingslashit( wp_get_upload_dir()['baseurl'] );
+		$moved    = array();
 
 		/**
-		 * Downloads a URL and saves it to the theme's assets/images directory.
+		 * Downloads a URL and saves it under the theme's assets directory.
 		 *
 		 * @param string $url Source URL.
 		 * @return string|false Theme-relative path on success, false on failure.
 		 */
-		$download_and_save_image = function ( $url ) {
-			if ( ! preg_match( '/\.(jpg|jpeg|png|gif|webp|svg)$/i', $url ) ) {
+		$download_and_save = function ( $url ) use ( $uploads, &$moved ) {
+			if ( isset( $moved[ $url ] ) ) {
+				return $moved[ $url ];
+			}
+
+			if ( preg_match( '/\.(jpg|jpeg|png|gif|webp|svg)$/i', $url ) ) {
+				$directory = Pattern_Builder_Assets::THEME_IMAGE_DIR;
+			} elseif ( 0 === stripos( $url, $uploads ) && false === strpos( $url, '?' ) && wp_check_filetype( basename( $url ) )['ext'] ) {
+				// Anything else only out of the media library, and only a type it accepts.
+				$directory = Pattern_Builder_Assets::THEME_MEDIA_DIR;
+			} else {
 				return false;
 			}
 
-			$download_file = download_url( $url );
+			// A file of the media library that is on this server's disk is copied from
+			// there: a site cannot always reach itself over HTTP, and need not.
+			$on_disk       = self::upload_on_disk( $url );
+			$download_file = '' === $on_disk ? download_url( $url ) : wp_tempnam( basename( $url ) );
+			if ( '' !== $on_disk && ( ! $download_file || ! copy( $on_disk, $download_file ) ) ) {
+				$download_file = download_url( $url );
+			}
 
 			if ( is_wp_error( $download_file ) ) {
 				$parsed_url = wp_parse_url( $url );
@@ -1419,18 +2406,20 @@ class Pattern_File_Store {
 				return false;
 			}
 
-			$filename         = sanitize_file_name( basename( $url ) );
-			$asset_dir        = get_stylesheet_directory() . '/assets/images/';
-			$destination_path = $asset_dir . $filename;
+			// A file already in the theme under this name is the theme's, or another
+			// pattern's: it is used when it is this very file, and never written over.
+			list( $filename, $is_there ) = self::asset_name( $download_file, get_stylesheet_directory() . $directory, sanitize_file_name( basename( $url ) ) );
+			$destination_path            = get_stylesheet_directory() . $directory . $filename;
+			if ( $is_there ) {
+				wp_delete_file( $download_file );
+				$moved[ $url ] = $directory . $filename;
 
-			if ( ! is_dir( $asset_dir ) ) {
-				wp_mkdir_p( $asset_dir );
+				return $moved[ $url ];
 			}
 
 			$allowed_dirs = array(
-				'/tmp',
+				dirname( $download_file ),
 				get_stylesheet_directory() . '/assets',
-				get_template_directory() . '/assets',
 			);
 			$result       = Pattern_Builder_Security::safe_file_move( $download_file, $destination_path, $allowed_dirs );
 
@@ -1438,35 +2427,120 @@ class Pattern_File_Store {
 				if ( file_exists( $download_file ) ) {
 					wp_delete_file( $download_file );
 				}
+				if ( Pattern_Builder_Security::is_guard_error( $result ) ) {
+					$this->import_refusal = $result;
+				}
 				return false;
 			}
 
-			return '/assets/images/' . $filename;
+			$moved[ $url ] = $directory . $filename;
+
+			return $moved[ $url ];
 		};
-		$pattern->content        = preg_replace_callback(
-			'/(src|href)="(' . preg_quote( $home_url, '/' ) . '[^"]+)"/',
-			function ( $matches ) use ( $download_and_save_image ) {
-				$new_url = $download_and_save_image( $matches[2] );
+
+		$in_markup = preg_replace_callback(
+			'/(\b(?:src|href|poster)|\sdata)="(' . preg_quote( $home_url, '/' ) . '[^"]+)"/',
+			function ( $matches ) use ( $download_and_save ) {
+				$new_url = $download_and_save( $matches[2] );
 				if ( $new_url ) {
 					return $matches[1] . '="' . Pattern_Builder_Assets::theme_reference( $new_url ) . '"';
 				}
 				return $matches[0];
 			},
-			$pattern->content
+			(string) $pattern->content
 		);
-		$pattern->content        = preg_replace_callback(
-			'/"url"\s*:\s*"(' . preg_quote( $home_url, '/' ) . '[^"]+)"/',
-			function ( $matches ) use ( $download_and_save_image ) {
-				$new_url = $download_and_save_image( $matches[1] );
+
+		// A match that gives up leaves the markup as it was rather than without it.
+		if ( is_string( $in_markup ) ) {
+			$pattern->content = $in_markup;
+		}
+
+		$in_attributes = preg_replace_callback(
+			'/"(url|src|href|poster|image)"\s*:\s*"(' . preg_quote( $home_url, '/' ) . '[^"]+)"/',
+			function ( $matches ) use ( $download_and_save ) {
+				$new_url = $download_and_save( $matches[2] );
 				if ( $new_url ) {
-					return '"url":"' . Pattern_Builder_Assets::theme_reference( $new_url ) . '"';
+					return '"' . $matches[1] . '":"' . Pattern_Builder_Assets::theme_reference( $new_url ) . '"';
 				}
 				return $matches[0];
 			},
-			$pattern->content
+			(string) $pattern->content
 		);
 
+		if ( is_string( $in_attributes ) ) {
+			$pattern->content = $in_attributes;
+		}
+
+		// A picture a style names, as a background written into a block's own HTML is.
+		$in_styles = preg_replace_callback(
+			'/\burl\(\s*(&quot;|&#0?39;|["\']?)(' . preg_quote( $home_url, '/' ) . '[^"\'()&\s]+)\1\s*\)/',
+			function ( $matches ) use ( $download_and_save ) {
+				$new_url = $download_and_save( $matches[2] );
+				if ( $new_url ) {
+					return 'url(' . Pattern_Builder_Assets::theme_reference( $new_url ) . ')';
+				}
+				return $matches[0];
+			},
+			(string) $pattern->content
+		);
+
+		if ( is_string( $in_styles ) ) {
+			$pattern->content = $in_styles;
+		}
+
 		return $pattern;
+	}
+
+	/**
+	 * Where on this server's disk a file of the media library is, by its address.
+	 *
+	 * @param string $url An address.
+	 * @return string The path; empty when the address is not under the uploads folder, names
+	 *                a query, or no such file is there.
+	 */
+	private static function upload_on_disk( $url ) {
+		$uploads = wp_get_upload_dir();
+		$base    = trailingslashit( $uploads['baseurl'] );
+		if ( 0 !== strpos( $url, $base ) || false !== strpos( $url, '?' ) || false !== strpos( $url, '#' ) ) {
+			return '';
+		}
+
+		$relative = rawurldecode( substr( $url, strlen( $base ) ) );
+		if ( preg_match( '#(^|/)\.{1,2}(/|$)#', $relative ) ) {
+			return '';
+		}
+
+		$path = trailingslashit( $uploads['basedir'] ) . $relative;
+
+		return is_file( $path ) && is_readable( $path ) ? $path : '';
+	}
+
+	/**
+	 * The name a file takes in one of the theme's asset folders: its own, when nothing is
+	 * there under it or what is there is the same file; otherwise its own with a number.
+	 *
+	 * @param string $source The file about to be moved in.
+	 * @param string $folder The folder, with a trailing slash.
+	 * @param string $name   The name the file would like.
+	 * @return array The name to use, and whether the same file is already there under it.
+	 */
+	private static function asset_name( $source, $folder, $name ) {
+		$dot       = strrpos( $name, '.' );
+		$stem      = false === $dot ? $name : substr( $name, 0, $dot );
+		$extension = false === $dot ? '' : substr( $name, $dot );
+		$candidate = $name;
+		$suffix    = 2;
+
+		while ( file_exists( $folder . $candidate ) ) {
+			if ( is_file( $folder . $candidate ) && filesize( $folder . $candidate ) === filesize( $source ) && md5_file( $folder . $candidate ) === md5_file( $source ) ) {
+				return array( $candidate, true );
+			}
+
+			$candidate = $stem . '-' . $suffix . $extension;
+			++$suffix;
+		}
+
+		return array( $candidate, false );
 	}
 
 	/**
@@ -1477,7 +2551,7 @@ class Pattern_File_Store {
 	 */
 	public function format_block_markup( $block_markup ) {
 		$block_markup = $this->add_new_lines_to_block_markup( $block_markup );
-		$block_markup = $this->indent_block_markup( $block_markup );
+		$block_markup = $this->indent_block_markup( (string) $block_markup );
 		return trim( $block_markup );
 	}
 
@@ -1488,7 +2562,7 @@ class Pattern_File_Store {
 	 * @return string Block markup with newlines added.
 	 */
 	private function add_new_lines_to_block_markup( $block_markup ) {
-		$block_markup = preg_replace_callback(
+		$with_lines = preg_replace_callback(
 			'/<!--(.*?)-->/s',
 			function ( $matches ) {
 				$content = trim( $matches[1] );
@@ -1499,7 +2573,13 @@ class Pattern_File_Store {
 			},
 			$block_markup
 		);
-		$block_markup = str_replace( '/ -->', '/-->', $block_markup );
+
+		// A comment too long for the match is left as it came.
+		if ( ! is_string( $with_lines ) ) {
+			return $block_markup;
+		}
+
+		$block_markup = str_replace( '/ -->', '/-->', $with_lines );
 		$block_markup = preg_replace( '/\n{2,}/', "\n", $block_markup );
 		$block_markup = preg_replace( '/^\s*[\r\n]/m', '', $block_markup );
 

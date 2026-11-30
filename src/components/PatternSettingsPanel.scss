@@ -1,0 +1,53 @@
+// The settings folded away under a pattern's main ones.
+.pattern-builder-settings__advanced-toggle.components-button {
+	justify-content: space-between;
+	margin: 0 -12px 0;
+	padding: 0 12px;
+	width: calc(100% + 24px);
+}
+
+.pattern-builder-settings__advanced > div:not([hidden]) {
+	margin-top: 8px;
+}
+
+// While a pattern is being edited the plugin's panel on a block is where
+// its overrides and connections are set, so the two controls of WordPress's
+// that do part of the same job step aside. Neither has a filter to leave it
+// out by.
+body.pattern-builder-is-editing-pattern {
+
+	.block-editor-bindings__panel,
+	.components-base-control:has(.pattern-overrides-control__allow-overrides-button) {
+		display: none;
+	}
+}
+
+.pattern-builder-settings__actions {
+	display: block;
+	margin-top: 16px;
+}
+
+// WordPress offers to delete any post from its summary. For a pattern that is
+// a file it would delete the file without saying where the pattern is used,
+// which the Delete in the pattern's own Actions does.
+body.pattern-builder-is-editing-theme-pattern .editor-post-trash {
+	display: none;
+}
+
+.pattern-builder-settings__status {
+	display: block;
+}
+
+// Before WordPress 7.2 the editor's summary of a post has nothing in it that is
+// true of a pattern kept as a file, and its Trash would delete the file. The
+// plugin's own screen puts it away; this does the same when a theme pattern is
+// opened inside another editor.
+body.pattern-builder-is-without-summary
+.editor-sidebar__panel > div > div:first-child:has(.editor-post-card-panel__title),
+body.pattern-builder-is-without-summary .editor-post-summary {
+	display: none;
+}
+
+.pattern-builder-bindings__name.is-invalid .components-base-control__help {
+	color: #cc1818;
+}

@@ -149,7 +149,11 @@ class Test_Mcp extends WP_UnitTestCase {
 		sort( $expected );
 		sort( $served );
 
-		$this->assertCount( 33, $expected );
+		$this->assertCount( 37, $expected );
+		$this->assertContains( 'pattern-builder-delete-pattern', $served );
+		$this->assertContains( 'pattern-builder-duplicate-pattern', $served );
+		$this->assertContains( 'pattern-builder-create-pattern-from-page', $served );
+		$this->assertContains( 'pattern-builder-get-page-blocks', $served );
 		$this->assertSame( $expected, $served );
 		$this->assertSame( count( $expected ), count( Pattern_Builder_Mcp::tool_names() ) );
 	}
@@ -168,6 +172,145 @@ class Test_Mcp extends WP_UnitTestCase {
 		$this->assertTrue( $tools['pattern-builder-add-asset']->annotations->openWorldHint );
 		$this->assertTrue( $tools['pattern-builder-upload-pattern']->annotations->openWorldHint );
 		$this->assertTrue( $tools['pattern-builder-list-collections']->annotations->readOnlyHint );
+
+		// Deleting is the one thing here a client should stop and ask a person about.
+		$delete = $tools['pattern-builder-delete-pattern']->annotations;
+		$this->assertFalse( $delete->readOnlyHint );
+		$this->assertTrue( $delete->destructiveHint );
+		$this->assertTrue( $delete->idempotentHint );
+		$this->assertFalse( $delete->openWorldHint );
+
+		$duplicate = $tools['pattern-builder-duplicate-pattern']->annotations;
+		$this->assertFalse( $duplicate->readOnlyHint );
+		$this->assertFalse( $duplicate->destructiveHint );
+		$this->assertFalse( $duplicate->idempotentHint );
+
+		// Replacing blocks on a page a visitor may be reading is asked about too; reading
+		// that page is a tool of its own, so allowing the read allows no edit.
+		$from_page = $tools['pattern-builder-create-pattern-from-page']->annotations;
+		$this->assertFalse( $from_page->readOnlyHint );
+		$this->assertTrue( $from_page->destructiveHint );
+		$this->assertFalse( $from_page->idempotentHint );
+		$this->assertFalse( $from_page->openWorldHint );
+
+		$read = $tools['pattern-builder-get-page-blocks']->annotations;
+		$this->assertTrue( $read->readOnlyHint );
+		$this->assertFalse( $read->destructiveHint );
+		$this->assertFalse( $read->openWorldHint );
+	}
+
+	/**
+	 * The input a client is told each of the three takes is what the ability declares.
+	 */
+	public function test_the_three_pattern_tools_declare_their_input() {
+		$tools = $this->tools();
+
+		$delete = $tools['pattern-builder-delete-pattern']->inputSchema;
+		$this->assertSame( array( 'id' ), $delete->required );
+		$this->assertSame( array( 'string', 'integer' ), $delete->properties->id->type );
+		$this->assertSame( 'boolean', $delete->properties->confirmed->type );
+		$this->assertSame( 'integer', $delete->properties->expectedInstances->type );
+		$this->assertFalse( $delete->additionalProperties );
+
+		$duplicate = $tools['pattern-builder-duplicate-pattern']->inputSchema;
+		$this->assertSame( array( 'id' ), $duplicate->required );
+		$this->assertSame( array( 'id', 'title' ), array_keys( get_object_vars( $duplicate->properties ) ) );
+
+		$from_page = $tools['pattern-builder-create-pattern-from-page']->inputSchema;
+		$this->assertSame( array( 'postId', 'title', 'blocks' ), $from_page->required );
+		$this->assertSame( array( 'postId' ), $tools['pattern-builder-get-page-blocks']->inputSchema->required );
+		$this->assertSame( array( 'postId' ), array_keys( get_object_vars( $tools['pattern-builder-get-page-blocks']->inputSchema->properties ) ) );
+		$this->assertSame( array( 'string', 'integer' ), $from_page->properties->postId->type );
+		$this->assertSame(
+			array( 'postId', 'blocks', 'title', 'synced', 'allowChanges', 'expectedHash', 'description', 'categories', 'newCategories', 'keywords' ),
+			array_keys( get_object_vars( $from_page->properties ) )
+		);
+		$this->assertSame( 'boolean', $from_page->properties->synced->type );
+		$this->assertSame( array( 'name', 'label' ), $from_page->properties->newCategories->items->required );
+
+		foreach ( array( 'delete-pattern', 'duplicate-pattern', 'create-pattern-from-page' ) as $name ) {
+			$this->assertStringContainsString( 'Guide: get-authoring-guide', $tools[ 'pattern-builder-' . $name ]->description, $name );
+			$this->assertSame( 'object', $tools[ 'pattern-builder-' . $name ]->outputSchema->type, $name );
+		}
+	}
+
+	/**
+	 * The three as a client calls them, on a user pattern and a draft so that nothing is
+	 * written into a theme: duplicate one, read a page, and delete in the two calls deleting
+	 * takes.
+	 */
+	public function test_duplicating_deleting_and_reading_a_page_answer_in_their_declared_shape() {
+		$created = $this->call(
+			'pattern-builder-create-pattern',
+			array(
+				'title'       => 'To duplicate',
+				'source'      => 'user',
+				'description' => 'A single paragraph used to check that a duplicate and a delete arrive in the shape their tools declare.',
+				'content'     => "<!-- wp:paragraph -->\n<p>First.</p>\n<!-- /wp:paragraph -->",
+			)
+		);
+		$this->assertStringContainsString( 'type=user', $created->editUrl );
+
+		$copy = $this->call( 'pattern-builder-duplicate-pattern', array( 'id' => $created->pattern->id ) );
+		$this->assertSame( 'To duplicate (Copy)', $copy->pattern->title );
+		$this->assertSame( $created->pattern->id, $copy->duplicateOf );
+
+		$page = self::factory()->post->create(
+			array(
+				'post_type'    => 'page',
+				'post_status'  => 'draft',
+				'post_content' => '<!-- wp:block {"ref":' . $copy->pattern->id . '} /-->',
+			)
+		);
+
+		$read = $this->call( 'pattern-builder-get-page-blocks', array( 'postId' => $page ) );
+		$this->assertSame( 'core/block', $read->blocks[0]->name );
+		$this->assertSame( $page, $read->post->id );
+		$this->assertSame( hash( 'sha256', $read->content ), $read->hash );
+
+		$asked = $this->call( 'pattern-builder-delete-pattern', array( 'id' => $copy->pattern->id ) );
+		$this->assertFalse( $asked->deleted );
+		$this->assertSame( 1, $asked->total );
+		$this->assertSame( $page, $asked->instances->posts[0]->id );
+		$this->assertSame( 'wp_block', get_post_type( $copy->pattern->id ) );
+
+		$blind = $this->result(
+			'tools/call',
+			array(
+				'name'      => 'pattern-builder-delete-pattern',
+				'arguments' => array(
+					'id'        => $copy->pattern->id,
+					'confirmed' => true,
+				),
+			)
+		);
+		$this->assertTrue( $blind->isError );
+		$text    = $blind->content[0]->text;
+		$details = json_decode( substr( $text, strrpos( $text, "\n\n" ) + 2 ) );
+		$this->assertSame( 'pattern_builder_pattern_in_use', $details->code );
+		$this->assertSame( 1, $details->data->total );
+		$this->assertSame( $page, $details->data->instances->posts[0]->id );
+
+		$deleted = $this->call(
+			'pattern-builder-delete-pattern',
+			array(
+				'id'                => $copy->pattern->id,
+				'confirmed'         => true,
+				'expectedInstances' => 1,
+			)
+		);
+		$this->assertTrue( $deleted->deleted );
+		$this->assertNull( get_post( $copy->pattern->id ) );
+
+		$unused = $this->call(
+			'pattern-builder-delete-pattern',
+			array(
+				'id'        => (string) $created->pattern->id,
+				'confirmed' => true,
+			)
+		);
+		$this->assertTrue( $unused->deleted );
+		$this->assertIsArray( $unused->instances->posts );
 	}
 
 	/**
@@ -314,6 +457,8 @@ class Test_Mcp extends WP_UnitTestCase {
 	 * it, and the one most likely to arrive as a list.
 	 */
 	public function test_each_design_system_write_answers_in_its_declared_shape() {
+		Pattern_Test_Case::need_global_styles_storage( $this );
+
 		$token = array(
 			'type'  => 'color',
 			'slug'  => 'highlight',

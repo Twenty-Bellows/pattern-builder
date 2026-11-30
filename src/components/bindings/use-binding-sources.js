@@ -1,17 +1,42 @@
 import apiFetch from '@wordpress/api-fetch';
 import { getBlockBindingsSources } from '@wordpress/blocks';
 import { useSelect } from '@wordpress/data';
-import { useEffect, useState } from '@wordpress/element';
+import { useCallback, useEffect, useState } from '@wordpress/element';
 import { addQueryArgs } from '@wordpress/url';
 
 import { OVERRIDES_SOURCE, normalizeFields } from '../../utils/bindings';
 
 /**
- * The lens value meaning no post type, so no source is offered.
+ * The post type whose fields the attribute rows list, kept for as long as the editor is
+ * open so that it does not have to be chosen again for every block. It is never saved: a
+ * connection resolves against whichever post the pattern is placed in.
  *
- * @type {string}
+ * @type {{value: string, listeners: Set<Function>}}
  */
-export const USER_INPUT_ONLY = '';
+const chosenPostType = { value: '', listeners: new Set() };
+
+/**
+ * The post type whose fields are listed, and the way to choose another.
+ *
+ * @return {[string, Function]} The post type, or '' for none, and its setter.
+ */
+export function useChosenPostType() {
+	const [ value, setValue ] = useState( chosenPostType.value );
+
+	useEffect( () => {
+		chosenPostType.listeners.add( setValue );
+		setValue( chosenPostType.value );
+
+		return () => chosenPostType.listeners.delete( setValue );
+	}, [] );
+
+	const choose = useCallback( ( next ) => {
+		chosenPostType.value = next;
+		chosenPostType.listeners.forEach( ( listener ) => listener( next ) );
+	}, [] );
+
+	return [ value, choose ];
+}
 
 /**
  * Merges a source's own fields with the ones declared for it.
@@ -104,6 +129,14 @@ function useDeclaredFields( postType ) {
 }
 
 /**
+ * The one request for the post types that have anything to bind to, shared by every block
+ * that is selected while the editor is open.
+ *
+ * @type {?Promise<string[]>}
+ */
+let bindablePostTypes = null;
+
+/**
  * The post types that have anything to bind to.
  *
  * Asked of the server rather than worked out here: deciding it in the editor
@@ -118,17 +151,20 @@ export function useBindablePostTypes() {
 	useEffect( () => {
 		let ignore = false;
 
-		apiFetch( { path: '/pattern-builder/v1/binding-fields' } )
-			.then( ( types ) => {
-				if ( ! ignore ) {
-					setPostTypes( Array.isArray( types ) ? types : [] );
-				}
-			} )
+		bindablePostTypes ??= apiFetch( {
+			path: '/pattern-builder/v1/binding-fields',
+		} )
+			.then( ( types ) => ( Array.isArray( types ) ? types : [] ) )
 			.catch( () => {
-				if ( ! ignore ) {
-					setPostTypes( [] );
-				}
+				bindablePostTypes = null;
+				return [];
 			} );
+
+		bindablePostTypes.then( ( types ) => {
+			if ( ! ignore ) {
+				setPostTypes( types );
+			}
+		} );
 
 		return () => {
 			ignore = true;

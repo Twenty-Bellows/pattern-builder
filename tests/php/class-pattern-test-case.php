@@ -36,6 +36,36 @@ abstract class Pattern_Test_Case extends WP_UnitTestCase {
 	private $registered_templates = array();
 
 	/**
+	 * Gives the running test somewhere to write Global Styles, or skips it.
+	 *
+	 * Before WordPress 7.0 a theme with no theme.json has no Global Styles storage, and the
+	 * suite's default theme has none. This answers core's question with an empty theme.json
+	 * for the length of the test; core caches its answer for the whole process unless
+	 * `WP_DEVELOPMENT_MODE` covers themes, as `.wp-env.json` sets it.
+	 *
+	 * @param WP_UnitTestCase $test The running test.
+	 */
+	public static function need_global_styles_storage( $test ) {
+		if ( WP_Theme_JSON_Resolver::get_user_global_styles_post_id() ) {
+			return;
+		}
+
+		add_filter(
+			'theme_file_path',
+			static function ( $path, $file ) {
+				return ( 'theme.json' === $file && ! file_exists( $path ) ) ? __DIR__ . '/fixtures/empty-theme.json' : $path;
+			},
+			10,
+			2
+		);
+		wp_clean_theme_json_cache();
+
+		if ( ! WP_Theme_JSON_Resolver::get_user_global_styles_post_id() ) {
+			$test->markTestSkipped( 'Before WordPress 7.0 a theme with no theme.json has no Global Styles storage, and core has already cached that this one has none: run the suite with WP_DEVELOPMENT_MODE set to "all".' );
+		}
+	}
+
+	/**
 	 * Sets the test up.
 	 */
 	public function set_up() {

@@ -116,12 +116,14 @@ export function usePatternCloudState( patternType, patternId, refreshKey ) {
 /**
  * The Cloud panel's controls.
  *
- * @param {Object}        props             Component props.
- * @param {Object}        props.state       State from usePatternCloudState.
- * @param {Function}      props.onRefresh   Re-fetches the state after upload.
- * @param {string}        props.patternType 'theme' or 'user'.
- * @param {string|number} props.patternId   Local pattern identifier.
- * @param {string}        props.content     The pattern's saved block markup.
+ * @param {Object}        props               Component props.
+ * @param {Object}        props.state         State from usePatternCloudState.
+ * @param {Function}      props.onRefresh     Re-fetches the state after upload.
+ * @param {string}        props.patternType   'theme' or 'user'.
+ * @param {string|number} props.patternId     Local pattern identifier.
+ * @param {string}        props.content       The pattern's saved block markup.
+ * @param {string}        [props.uploadLabel] What the upload button says, where the
+ *                                            screen has its own words for it.
  */
 export function PatternCloudControls( {
 	state,
@@ -129,6 +131,7 @@ export function PatternCloudControls( {
 	patternType,
 	patternId,
 	content,
+	uploadLabel,
 } ) {
 	const [ busy, setBusy ] = useState( '' );
 	const [ error, setError ] = useState( '' );
@@ -388,7 +391,8 @@ export function PatternCloudControls( {
 						disabled={ !! busy || blockedByInvalidBlocks }
 						onClick={ upload }
 					>
-						{ __( 'Upload to the cloud', 'pattern-builder' ) }
+						{ uploadLabel ??
+							__( 'Upload to the cloud', 'pattern-builder' ) }
 					</Button>
 				</>
 			) }
