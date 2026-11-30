@@ -435,6 +435,126 @@ test.describe( 'Saving a template part in the Site Editor', () => {
 	} );
 } );
 
+/**
+ * Adds a note to the save to the theme that each answer to a save whose URL holds
+ * some text reports.
+ *
+ * @param {import('@playwright/test').Page} page The page.
+ * @param {string}                          text What the URL holds, decoded.
+ * @param {string}                          note The note.
+ * @param {number}                          [ms] How long to hold the answer back.
+ * @return {Promise<void>}
+ */
+function addNoteToSaves( page, text, note, ms = 0 ) {
+	return page.route(
+		( url ) => decodeURIComponent( url.toString() ).includes( text ),
+		async ( route ) => {
+			if ( ! [ 'POST', 'PUT' ].includes( route.request().method() ) ) {
+				return route.fallback();
+			}
+			if ( ms ) {
+				await new Promise( ( resolve ) => setTimeout( resolve, ms ) );
+			}
+			const response = await route.fetch();
+			const json = await response.json();
+			if ( json?.pattern_builder_theme_save ) {
+				json.pattern_builder_theme_save.notes = [
+					...( json.pattern_builder_theme_save.notes ?? [] ),
+					note,
+				];
+			}
+			return route.fulfill( { response, json } );
+		}
+	);
+}
+
+/**
+ * What the notice of a Save's notes says, if it is up.
+ *
+ * @param {import('@playwright/test').Page} page The page.
+ * @return {Promise<?string>} Its words, or null.
+ */
+function notesShown( page ) {
+	return page.evaluate(
+		() =>
+			window.wp.data
+				.select( 'core/notices' )
+				.getNotices()
+				.find(
+					( { id } ) => id === 'pattern-builder/saved-to-theme-notes'
+				)?.content ?? null
+	);
+}
+
+/**
+ * Gives the site's styles a customization saved the way WordPress does with the
+ * plugin's switch off, and opens the header with the styles' notice up.
+ *
+ * @param {Object} fixtures              The test's fixtures.
+ * @param {Object} fixtures.admin        The admin screens.
+ * @param {Object} fixtures.page         The page.
+ * @param {Object} fixtures.requestUtils The REST client.
+ * @param {Object} fixtures.site         The site.
+ */
+async function openWithCustomizedStyles( { admin, page, requestUtils, site } ) {
+	await site.setSaveToTheme( false );
+	await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+	const id = await page.evaluate( () =>
+		window.wp.data
+			.resolveSelect( 'core' )
+			.__experimentalGetCurrentGlobalStylesId()
+	);
+	await requestUtils.rest( {
+		method: 'POST',
+		path: `/wp/v2/global-styles/${ id }`,
+		data: { settings: {}, styles: { color: { background: '#c0ffee' } } },
+	} );
+	await site.setSaveToTheme( true );
+
+	await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+	await page.evaluate( async ( stylesId ) => {
+		const { resolveSelect } = window.wp.data;
+		await resolveSelect( 'core' ).getEditedEntityRecord(
+			'root',
+			'globalStyles',
+			stylesId
+		);
+		await resolveSelect(
+			'core'
+		).__experimentalGetCurrentThemeBaseGlobalStyles();
+	}, id );
+	await expect(
+		notice(
+			page,
+			'These styles have customizations that aren’t in the theme.'
+		)
+	).toBeVisible();
+}
+
+/**
+ * A button of the notice that says some words.
+ *
+ * @param {import('@playwright/test').Page} page The page.
+ * @param {string}                          text What the notice says.
+ * @param {string}                          name The button's label.
+ * @return {import('@playwright/test').Locator} The button.
+ */
+function buttonOfNotice( page, text, name ) {
+	const button = page.getByRole( 'button', { name, exact: true } );
+
+	return page
+		.getByRole( 'region', { name: 'Editor content' } )
+		.locator( 'div' )
+		.filter( { hasText: text, has: button } )
+		.last()
+		.getByRole( 'button', { name, exact: true } );
+}
+
+const PART_CUSTOMIZED =
+	'This template part has customizations that aren’t in the theme.';
+const STYLES_CUSTOMIZED =
+	'These styles have customizations that aren’t in the theme.';
+
 test.describe( 'A template part with customizations that aren’t in the theme', () => {
 	const CUSTOMIZED =
 		'<!-- wp:paragraph -->\n<p>A client changed this</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:pattern {"slug":"simple-theme/theme-unsynced-pattern"} /-->';
@@ -610,6 +730,299 @@ test.describe( 'A template part with customizations that aren’t in the theme',
 			'Footer, saved'
 		);
 		expect( await site.themeFile( PAGE_FILE ) ).toContain( 'Page, saved' );
+	} );
+
+	test( 'is saved to the theme from its notice after a Save of other templates was answered, and the notes of both stay', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await customize(
+			{ requestUtils, site },
+			'template-parts',
+			HEADER,
+			CUSTOMIZED
+		);
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await expect( noticeButton( page, 'Save to theme' ) ).toBeVisible();
+
+		await addParagraphs( page, [
+			[ 'wp_template_part', 'simple-theme//footer', 'Footer, saved' ],
+			[ 'wp_template', 'simple-theme//page', 'Page, saved' ],
+		] );
+		await addNoteToSaves(
+			page,
+			'/templates/simple-theme//page',
+			'A note of the page.'
+		);
+		// The header is answered after the Save's own notice is up.
+		await addNoteToSaves(
+			page,
+			`/template-parts/${ HEADER }`,
+			'A note of the header.',
+			3000
+		);
+
+		await saveOnly( page, /Footer|Pages/ );
+		await page.waitForTimeout( 300 );
+		await noticeButton( page, 'Save to theme' ).click();
+
+		await expect(
+			snackbar( page, 'Saved to theme · parts/header.html' )
+		).toBeVisible( { timeout: 20000 } );
+		await settled( page );
+		await page.waitForTimeout( 500 );
+
+		const notes = await notesShown( page );
+		expect( notes ).toContain( 'A note of the page.' );
+		expect( notes ).toContain( 'A note of the header.' );
+		expect( notes.indexOf( 'A note of the page.' ) ).toBeLessThan(
+			notes.indexOf( 'A note of the header.' )
+		);
+		await expect( notice( page, 'A note of the page.' ) ).toBeVisible();
+	} );
+
+	test( 'is saved to the theme from its notice before a Save of other templates is answered, and its notes stay', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await customize(
+			{ requestUtils, site },
+			'template-parts',
+			HEADER,
+			CUSTOMIZED
+		);
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await expect( noticeButton( page, 'Save to theme' ) ).toBeVisible();
+
+		await addParagraphs( page, [
+			[ 'wp_template_part', 'simple-theme//footer', 'Footer, saved' ],
+		] );
+		await addNoteToSaves(
+			page,
+			`/template-parts/${ HEADER }`,
+			'A note of the header.'
+		);
+		// The Save's footer is answered after the header.
+		await holdSaves( page, '/template-parts/simple-theme//footer', 3000 );
+
+		await saveOnly( page, /Footer/ );
+		await page.waitForTimeout( 300 );
+		await noticeButton( page, 'Save to theme' ).click();
+
+		await expect(
+			snackbar( page, 'Saved to theme · parts/footer.html' )
+		).toBeVisible( { timeout: 20000 } );
+		await settled( page );
+		await page.waitForTimeout( 500 );
+
+		expect( await notesShown( page ) ).toContain( 'A note of the header.' );
+		await expect( notice( page, 'A note of the header.' ) ).toBeVisible();
+	} );
+
+	test( 'is saved anyway from its notice when Save to theme was refused over a file that changed', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await customize(
+			{ requestUtils, site },
+			'template-parts',
+			HEADER,
+			CUSTOMIZED
+		);
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await expect( noticeButton( page, 'Save to theme' ) ).toBeVisible();
+		await site.writeThemeFile( HEADER_FILE, fileWith( 'Changed on disk' ) );
+
+		await noticeButton( page, 'Save to theme' ).click();
+		const refused = notice(
+			page,
+			'Nothing was saved, because parts/header.html changed after this editor read it'
+		).filter( { visible: true } );
+		await expect( refused ).toBeVisible();
+		await settled( page );
+		expect( await site.themeFile( HEADER_FILE ) ).toBe(
+			fileWith( 'Changed on disk' )
+		);
+
+		const sent = [];
+		page.on( 'request', ( request ) => {
+			if ( [ 'POST', 'PUT' ].includes( request.method() ) ) {
+				sent.push( decodeURIComponent( request.url() ) );
+			}
+		} );
+		await noticeButton( page, 'Save anyway' ).click();
+
+		await expect(
+			snackbar( page, 'Saved to theme · parts/header.html' )
+		).toBeVisible();
+		await expect
+			.poll( () => site.themeFile( HEADER_FILE ) )
+			.toBe( CUSTOMIZED + '\n' );
+		expect( sent.filter( ( url ) => url.includes( HEADER ) ) ).toHaveLength(
+			1
+		);
+		await expect( refused ).toHaveCount( 0 );
+		expect( await site.posts( 'wp_template_part' ) ).toEqual( [] );
+	} );
+} );
+
+test.describe( 'Two of the plugin’s own saves at once', () => {
+	const CUSTOMIZED =
+		'<!-- wp:paragraph -->\n<p>A client changed this</p>\n<!-- /wp:paragraph -->';
+
+	test( 'Save to theme on a template part’s notice and on the styles’ notice name both files in one snackbar', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await customize(
+			{ requestUtils, site },
+			'template-parts',
+			HEADER,
+			CUSTOMIZED
+		);
+		await openWithCustomizedStyles( { admin, page, requestUtils, site } );
+		await expect(
+			buttonOfNotice( page, PART_CUSTOMIZED, 'Save to theme' )
+		).toBeVisible();
+		const successes = await keepSuccesses( page );
+
+		// The header is answered first.
+		await holdSaves( page, `/template-parts/${ HEADER }`, 1000 );
+		await holdSaves( page, '/global-styles/', 2500 );
+		await buttonOfNotice( page, PART_CUSTOMIZED, 'Save to theme' ).click();
+		await buttonOfNotice(
+			page,
+			STYLES_CUSTOMIZED,
+			'Save to theme'
+		).click();
+
+		const both = snackbar(
+			page,
+			'Saved to theme · parts/header.html, theme.json'
+		);
+		await expect( both ).toBeVisible( { timeout: 20000 } );
+		await settled( page );
+		await expect( both ).toBeVisible();
+		await expect( page.getByTestId( 'snackbar' ) ).toHaveText( [
+			'Saved to theme · parts/header.html, theme.json',
+		] );
+		expect( await successes() ).toEqual( [
+			'Saved to theme · parts/header.html',
+			'Saved to theme · parts/header.html, theme.json',
+		] );
+
+		expect( await site.themeFile( HEADER_FILE ) ).toBe( CUSTOMIZED + '\n' );
+		expect(
+			JSON.parse( await site.themeFile( 'theme.json' ) ).styles.color
+				.background
+		).toBe( '#c0ffee' );
+	} );
+
+	test( 'Reset on a template part’s notice and Save to theme on the styles’ notice each say what they did', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await customize(
+			{ requestUtils, site },
+			'template-parts',
+			HEADER,
+			CUSTOMIZED
+		);
+		await openWithCustomizedStyles( { admin, page, requestUtils, site } );
+		await expect(
+			buttonOfNotice( page, PART_CUSTOMIZED, 'Reset' )
+		).toBeVisible();
+
+		// Reset is answered first.
+		await holdSaves( page, `/template-parts/${ HEADER }`, 1000 );
+		await holdSaves( page, '/global-styles/', 2500 );
+		await buttonOfNotice( page, PART_CUSTOMIZED, 'Reset' ).click();
+		await page
+			.getByRole( 'dialog' )
+			.filter( {
+				hasText: 'Reset to default and clear all customizations?',
+			} )
+			.getByRole( 'button', { name: 'Reset', exact: true } )
+			.click();
+		await buttonOfNotice(
+			page,
+			STYLES_CUSTOMIZED,
+			'Save to theme'
+		).click();
+
+		await expect(
+			snackbar( page, 'Saved to theme · theme.json' )
+		).toBeVisible( { timeout: 20000 } );
+		await settled( page );
+		await expect( snackbar( page, '“Header” reset.' ) ).toBeVisible();
+		await expect(
+			snackbar( page, 'Saved to theme · theme.json' )
+		).toBeVisible();
+		expect( await site.posts( 'wp_template_part' ) ).toEqual( [] );
+	} );
+
+	test.describe( 'on WordPress 7.2', () => {
+		skipUnlessWordPress( '>= 7.2' );
+
+		test( 'Save to theme on a row and on the styles’ notice name both files in one snackbar', async ( {
+			admin,
+			page,
+			requestUtils,
+			site,
+		} ) => {
+			const content =
+				'<!-- wp:paragraph -->\n<p>Customized on the site</p>\n<!-- /wp:paragraph -->';
+			await customize(
+				{ requestUtils, site },
+				'templates',
+				'simple-theme//page',
+				content
+			);
+			await openWithCustomizedStyles( {
+				admin,
+				page,
+				requestUtils,
+				site,
+			} );
+			const successes = await keepSuccesses( page );
+
+			// The row is answered first.
+			await holdSaves( page, '/global-styles/', 2500 );
+			await buttonOfNotice(
+				page,
+				STYLES_CUSTOMIZED,
+				'Save to theme'
+			).click();
+			// The row's action, as the Templates list runs it, in the same page.
+			await page.evaluate( async ( module ) => {
+				const { default: actions } = await import( module );
+				await actions[ 'pattern-builder-save-to-theme' ].callback( [
+					{ type: 'wp_template', id: 'simple-theme//page' },
+				] );
+			}, '@pattern-builder/template-actions' );
+
+			const both = snackbar(
+				page,
+				'Saved to theme · templates/page.html, theme.json'
+			);
+			await expect( both ).toBeVisible( { timeout: 20000 } );
+			await settled( page );
+			expect( await successes() ).toEqual( [
+				'Saved to theme · templates/page.html',
+				'Saved to theme · templates/page.html, theme.json',
+			] );
+			expect( await site.themeFile( PAGE_FILE ) ).toBe( content + '\n' );
+		} );
 	} );
 } );
 
@@ -2171,11 +2584,13 @@ test.describe( 'A template part someone else saved while it was open here', () =
 	 */
 	async function expectOneRefusalForEachFile( page ) {
 		for ( const file of [ 'templates/page.html', 'parts/footer.html' ] ) {
+			// On 7.2 WordPress's own notice of the failure, until it is taken down, holds
+			// the same words in details it keeps hidden.
 			await expect(
 				notice(
 					page,
 					`Nothing was saved, because ${ file } changed after this editor read it`
-				)
+				).filter( { visible: true } )
 			).toBeVisible();
 		}
 		await page.waitForFunction(
