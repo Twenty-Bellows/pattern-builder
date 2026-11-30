@@ -111,12 +111,13 @@ export const PatternBuilderConfiguration = () => {
 					}
 				);
 			}
-		} catch {
+		} catch ( error ) {
 			createErrorNotice(
-				__(
-					'Error reprocessing theme patterns. Please try again.',
-					'pattern-builder'
-				),
+				error?.message ||
+					__(
+						'Error reprocessing theme patterns. Please try again.',
+						'pattern-builder'
+					),
 				{
 					isDismissible: true,
 				}

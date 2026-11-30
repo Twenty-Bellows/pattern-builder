@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Pattern Builder browser test helper
- * Description: Lets the browser tests ask the site its version, read or write a file of the active theme, list the posts of a type, read the debug log, and put the theme and the database back. Installed on the test sites only: by tests/e2e/wp-env/*.json and by bin/sqlite-site.sh.
+ * Description: Lets the browser tests ask the site its version, read or write a file of the active theme, list the posts of a type, read the debug log, have the theme refuse writes, and put the theme and the database back. Installed on the test sites only: by tests/e2e/wp-env/*.json and by bin/sqlite-site.sh.
  *
  * The theme the tests run against is a copy of the fixture theme in
  * tests/e2e/fixtures, made here, so a test that saves a theme pattern writes
@@ -116,6 +116,7 @@ function reset_site() {
 		return new \WP_Error( 'e2e_no_fixture', 'No fixture theme at ' . fixture_theme_dir(), array( 'status' => 500 ) );
 	}
 
+	make_writable( site_theme_dir() );
 	remove_dir( site_theme_dir() );
 	copy_dir( fixture_theme_dir(), site_theme_dir() );
 	clearstatcache();
@@ -244,6 +245,57 @@ add_action(
 );
 
 /**
+ * Gives the owner write permission on a directory and everything in it again, so a theme
+ * copy a test made read-only can be removed.
+ *
+ * @param string $dir Absolute path.
+ */
+function make_writable( string $dir ): void {
+	if ( ! is_dir( $dir ) || is_link( $dir ) ) {
+		return;
+	}
+	chmod( $dir, 0755 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
+	foreach ( array_diff( scandir( $dir ), array( '.', '..' ) ) as $entry ) {
+		$path = $dir . '/' . $entry;
+		if ( is_dir( $path ) && ! is_link( $path ) ) {
+			make_writable( $path );
+		} elseif ( is_file( $path ) ) {
+			chmod( $path, 0644 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
+		}
+	}
+}
+
+/**
+ * Takes write permission away from a directory and everything in it.
+ *
+ * @param string $dir Absolute path.
+ */
+function make_read_only( string $dir ): void {
+	foreach ( array_diff( scandir( $dir ), array( '.', '..' ) ) as $entry ) {
+		$path = $dir . '/' . $entry;
+		if ( is_dir( $path ) && ! is_link( $path ) ) {
+			make_read_only( $path );
+		} elseif ( is_file( $path ) ) {
+			chmod( $path, 0444 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
+		}
+	}
+	chmod( $dir, 0555 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod
+}
+
+/**
+ * The option that, while set, has the site allow no file changes, as `DISALLOW_FILE_MODS`
+ * does. A reset deletes it with the plugin's own options.
+ */
+const FILE_MODS_OPTION = 'pattern_builder_e2e_file_mods';
+
+add_filter(
+	'file_mod_allowed',
+	static function ( $allowed ) {
+		return is_test_site() && get_option( FILE_MODS_OPTION ) ? false : $allowed;
+	}
+);
+
+/**
  * The option that, while set, has the site answer for patternbuilderwp.com itself. A reset
  * deletes it with the plugin's own options, and the connection with the plugin's user meta.
  */
@@ -359,6 +411,30 @@ add_action(
 
 		register_rest_route(
 			REST_NAMESPACE,
+			'/theme-writes',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => $admin_only,
+				'args'                => array(
+					'blocked' => array(
+						'type' => 'string',
+						'enum' => array( 'file-mods', 'read-only' ),
+					),
+				),
+				'callback'            => static function ( \WP_REST_Request $request ) {
+					if ( 'file-mods' === $request['blocked'] ) {
+						update_option( FILE_MODS_OPTION, 1 );
+					} else {
+						make_read_only( site_theme_dir() );
+						clearstatcache();
+					}
+					return array( 'blocked' => $request['blocked'] );
+				},
+			)
+		);
+
+		register_rest_route(
+			REST_NAMESPACE,
 			'/cloud-account',
 			array(
 				'methods'             => 'POST',
@@ -381,6 +457,7 @@ add_action(
 					return array(
 						'wp_version' => get_bloginfo( 'version' ),
 						'theme'      => get_stylesheet(),
+						'root'       => function_exists( 'posix_geteuid' ) && 0 === posix_geteuid(),
 					);
 				},
 			)

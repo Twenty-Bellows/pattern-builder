@@ -467,17 +467,17 @@ function replaceCoreNotice() {
 }
 
 /**
- * Shows the server's reason when a template's save was refused, and takes down the
- * editor's notice that says only that saving failed.
+ * Shows the server's reason when a save of a template or of styles was refused, and takes
+ * down the editor's notice that says only that saving failed. With the switch on, the
+ * server takes every save of styles, a theme it cannot write included, so a refusal is
+ * said whatever the page was told about the theme.
  */
 function reportRefusals() {
 	const { getLastEntitySaveError, isSavingEntityRecord } =
 		select( coreStore );
 
 	for ( const { kind, name, key } of saving.values() ) {
-		const isStyles =
-			name === STYLES_ENTITY &&
-			canSaveToTheme( window.patternBuilderSettings );
+		const isStyles = name === STYLES_ENTITY;
 		if (
 			! ( TEMPLATE_POST_TYPES.includes( name ) || isStyles ) ||
 			following.has( `${ name }/${ key }` ) ||

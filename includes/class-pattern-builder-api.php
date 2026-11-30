@@ -818,9 +818,15 @@ class Pattern_Builder_API {
 	 * keeps the line that says so, and stays the template's own.
 	 *
 	 * @param \WP_REST_Request $request The request.
-	 * @return WP_REST_Response
+	 * @return WP_REST_Response|WP_Error The counts, or the guard's refusal before any write.
 	 */
 	public function process_theme_patterns( $request ) {
+		$writable = Pattern_Builder_Security::guard_theme_write( get_stylesheet_directory() . '/patterns' );
+
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
 		$options = array();
 
 		if ( 'true' === $request->get_param( 'localize' ) ) {

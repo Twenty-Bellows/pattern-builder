@@ -1128,7 +1128,8 @@ guard itself, so no caller can go around it. A path in neither theme (a
 temporary file, the uploads folder) isn't the guard's business and passes. An operation of several steps
 also asks before its first, so it can't stop half-way for a reason that was
 knowable at the start: a save before it imports the pattern's images, a
-conversion before it writes the file or creates the post, a plugin copy before
+conversion before it writes the file or creates the post, a reprocess of the
+theme's patterns before the first of them, a plugin copy before
 the first of its files, a new category before either of its two files, a font before it fetches a face, a template before a
 customization is folded, a cloud install into the theme before anything is
 downloaded. A cloud install as a *user* pattern still lands where the theme

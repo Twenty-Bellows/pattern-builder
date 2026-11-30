@@ -72,10 +72,12 @@ class Site {
 	/**
 	 * @param {import('@wordpress/e2e-test-utils-playwright').RequestUtils} requestUtils Authenticated REST client.
 	 * @param {string}                                                      wpVersion    The version the site reported.
+	 * @param {boolean}                                                     runsAsRoot   Whether its PHP runs as root, which writes a read-only file.
 	 */
-	constructor( requestUtils, wpVersion ) {
+	constructor( requestUtils, wpVersion, runsAsRoot = false ) {
 		this.requestUtils = requestUtils;
 		this.wpVersion = wpVersion;
+		this.runsAsRoot = runsAsRoot;
 	}
 
 	/**
@@ -96,7 +98,7 @@ class Site {
 			);
 		}
 
-		return new Site( requestUtils, info.wp_version );
+		return new Site( requestUtils, info.wp_version, info.root === true );
 	}
 
 	/**
@@ -132,6 +134,23 @@ class Site {
 			method: 'POST',
 			path: `${ HELPER }/plugin-pattern`,
 			data: { inserter },
+		} );
+	}
+
+	/**
+	 * Has the site refuse to change the theme's files until the next reset, in
+	 * one of the two ways a host does: `file-mods` allows no file changes, as
+	 * `DISALLOW_FILE_MODS` does; `read-only` takes write permission away from
+	 * every folder and file of the theme, which only stops a site whose PHP
+	 * does not run as root (`runsAsRoot`).
+	 *
+	 * @param {'file-mods'|'read-only'} how Which.
+	 */
+	async blockThemeWrites( how ) {
+		await this.requestUtils.rest( {
+			method: 'POST',
+			path: `${ HELPER }/theme-writes`,
+			data: { blocked: how },
 		} );
 	}
 

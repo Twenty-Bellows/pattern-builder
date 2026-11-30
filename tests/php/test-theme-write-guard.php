@@ -1586,6 +1586,32 @@ class Test_Theme_Write_Guard extends Pattern_Test_Case {
 		$this->assertEqualsCanonicalizing( $expected, $deleted->get_data()['data']['instances']['files'] );
 	}
 
+	/**
+	 * Reprocess All Theme Patterns, as the Configuration panel sends it.
+	 *
+	 * @return WP_REST_Response
+	 */
+	private function reprocess() {
+		new Pattern_Builder_API();
+		do_action( 'rest_api_init' );
+		$request = new WP_REST_Request( 'POST', '/pattern-builder/v1/process-theme' );
+		$request->set_header( 'X-WP-Nonce', wp_create_nonce( 'wp_rest' ) );
+
+		return rest_get_server()->dispatch( $request );
+	}
+
+	public function test_reprocessing_the_theme_patterns_answers_the_guard_before_the_first_with_file_changes_off() {
+		$this->pattern_file( $this->child, 'hero.php', 'pb-template-test/hero' );
+		$before = $this->snapshot( $this->child );
+		$this->disallow_file_mods();
+
+		$response = $this->reprocess();
+
+		$this->assertSame( 403, $response->get_status() );
+		$this->assertSame( self::DISALLOWED, $response->get_data()['code'] );
+		$this->assertSame( $before, $this->snapshot( $this->child ) );
+	}
+
 	public function test_delete_duplicate_and_rename_answer_the_guard_with_file_changes_off() {
 		new Pattern_Builder_API();
 		do_action( 'rest_api_init' );
