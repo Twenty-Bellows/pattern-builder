@@ -2670,10 +2670,10 @@ So an edit gives the same files on 7.2 and 6.8. The two differ only where the
 mark tells more than the shape can: when the copy is less like the pattern's
 block than another block of its name in its place; when, moved, it is less like
 it than another block of its name holding a picture that nothing was laid
-beside, or keeps neither a block of the pattern's besides its name nor its
-picture; and when the copy of one of the template's own patterns is less like
-that pattern, by its blocks, its picture and its attributes, than another block
-of its kind is. 7.2 follows the mark and 6.8 takes the more alike block, or, for
+beside, or keeps none of the blocks the pattern's block holds, where it holds
+any, and none of its pictures; and when the copy of one of the template's own
+patterns is less like that pattern, by its blocks, its picture and its
+attributes, than another block of its kind is. 7.2 follows the mark and 6.8 takes the more alike block, or, for
 a moved copy that is not alike enough, no block. Either way every block is
 written and no pattern a person made or changed is written over; what differs
 is which blocks go into which pattern and what a new one is called.
