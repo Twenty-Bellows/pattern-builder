@@ -1102,6 +1102,11 @@ something of the parent's follows from that:
   (`guard_slug_change()`), rather than leaving both behind a success.
 - *Converting a parent's pattern to a user pattern* is refused for the same
   reason, since a conversion ends by deleting the file.
+- *Reprocess All Theme Patterns* re-writes the active theme's own pattern
+  files and leaves the parent's alone: writing each of those would leave a copy
+  of every one of them in the active theme, nobody having asked for any. Its
+  message counts the active theme's own, and says how many of the parent's it
+  left as they are and names the parent, since the Theme tab lists both.
 - *A reference in a parent's file* can't be rewritten, so it stops a conversion
   ([below](#converting-between-theme-and-user)).
 - Templates, template parts, `theme.json`, style variations, fonts and images
@@ -1128,7 +1133,8 @@ guard itself, so no caller can go around it. A path in neither theme (a
 temporary file, the uploads folder) isn't the guard's business and passes. An operation of several steps
 also asks before its first, so it can't stop half-way for a reason that was
 knowable at the start: a save before it imports the pattern's images, a
-conversion before it writes the file or creates the post, a plugin copy before
+conversion before it writes the file or creates the post, a reprocess of the
+theme's patterns before the first of them, a plugin copy before
 the first of its files, a new category before either of its two files, a font before it fetches a face, a template before a
 customization is folded, a cloud install into the theme before anything is
 downloaded. A cloud install as a *user* pattern still lands where the theme
@@ -2617,8 +2623,9 @@ by hand in a letter's case or its punctuation alone is a title changed.
 mark out.** `update_theme_pattern()` drops the `Template Media:` line unless the
 caller asks it to keep the line (`template_media`). The save of a template's
 media asks; so does **Reprocess All Theme Patterns** on the Configuration
-screen, for each file that had the line, since it re-writes every pattern of the
-theme and is nobody editing one of them (`has_template_media_line()`). So a
+screen, for each file that had the line, since it re-writes every one of the
+active theme's own pattern files and is nobody editing one of them
+(`has_template_media_line()`). So a
 pattern a person saved in Pattern Builder's editor, through an agent, by
 duplicating it or by any other write of that one pattern is theirs from then on,
 even when only its blocks changed, and the template's next picture gets a

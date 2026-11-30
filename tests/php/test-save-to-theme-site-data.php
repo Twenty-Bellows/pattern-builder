@@ -260,6 +260,47 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 	}
 
 	/**
+	 * Under a child theme the parent's part is saved into the child, and the pattern made of
+	 * its picture, and the picture, go into the child with it.
+	 */
+	public function test_under_a_child_theme_a_parents_part_and_its_media_pattern_go_into_the_child() {
+		$this->theme_dir = $this->use_a_template_theme( true );
+		$parent          = get_template_directory();
+		mkdir( $this->theme_dir . '/patterns' );
+		unlink( $this->theme_dir . '/parts/header.html' );
+		$header = file_get_contents( $parent . '/parts/header.html' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$before = $this->files_of( $parent );
+
+		$response = $this->save( $this->image( $this->upload() ) );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( array( 'template-media-header-image.php' ), $this->patterns() );
+		$this->assertStringContainsString( ' * Slug: ' . get_stylesheet() . '/template-media-header-image', $this->file( 'patterns/template-media-header-image.php' ) );
+		$this->assertSame( 1, preg_match( "#get_theme_file_uri\\( '(assets/images/canola(-\\d+)?\\.jpg)' \\)#", $this->file( 'patterns/template-media-header-image.php' ), $image ) );
+		$this->assertNotNull( $this->file( $image[1] ) );
+		$this->assertSame( '<!-- wp:pattern {"slug":"' . get_stylesheet() . '/template-media-header-image"} /-->' . "\n", $this->file( 'parts/header.html' ) );
+		$this->assertSame( $header, file_get_contents( $parent . '/parts/header.html' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$this->assertSame( $before, $this->files_of( $parent ) );
+	}
+
+	/**
+	 * Every file of a folder and what it holds.
+	 *
+	 * @param string $directory The folder.
+	 * @return string[] Path inside it => checksum.
+	 */
+	private function files_of( $directory ) {
+		clearstatcache();
+		$files = array();
+		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $directory, FilesystemIterator::SKIP_DOTS ) ) as $file ) {
+			$files[ substr( $file->getPathname(), strlen( $directory ) ) ] = md5_file( $file->getPathname() );
+		}
+		ksort( $files );
+
+		return $files;
+	}
+
+	/**
 	 * A pattern someone wrote is theirs however it is titled and wherever it is hidden.
 	 */
 	public function test_a_person_s_own_hidden_pattern_is_never_written_over() {

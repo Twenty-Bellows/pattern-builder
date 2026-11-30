@@ -26,16 +26,16 @@ export function themeWriteNote() {
 }
 
 /**
- * What becomes of a template saved in the Site Editor on a site where it would have gone
- * to the theme, had the theme been writable: nobody chose the switch, so it stays off
- * rather than failing every save.
+ * What becomes of a template, a template part or styles saved in the Site Editor on a site
+ * where they would have gone to the theme, had the theme been writable: nobody chose the
+ * switch, so it stays off rather than failing every save.
  *
  * @return {string} The sentence to add to the reason; empty when it does not apply.
  */
 export function templateSavesNote() {
 	return window.patternBuilderSettings?.saveToTheme?.heldBack === true
 		? __(
-				'Templates and template parts saved in the Site Editor stay on the site, as they do without Pattern Builder.',
+				'Templates, template parts and styles saved in the Site Editor stay on the site, as they do without Pattern Builder.',
 				'pattern-builder'
 		  )
 		: '';

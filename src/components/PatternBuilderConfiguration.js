@@ -111,12 +111,13 @@ export const PatternBuilderConfiguration = () => {
 					}
 				);
 			}
-		} catch {
+		} catch ( error ) {
 			createErrorNotice(
-				__(
-					'Error reprocessing theme patterns. Please try again.',
-					'pattern-builder'
-				),
+				error?.message ||
+					__(
+						'Error reprocessing theme patterns. Please try again.',
+						'pattern-builder'
+					),
 				{
 					isDismissible: true,
 				}
@@ -172,7 +173,7 @@ export const PatternBuilderConfiguration = () => {
 				</Button>
 				<p style={ { fontSize: '12px', color: '#757575', margin: 0 } }>
 					{ __(
-						'Reprocess all theme patterns with the current configuration settings.',
+						'Rewrite the active theme’s own pattern files with the current configuration settings. A parent theme’s are left as they are.',
 						'pattern-builder'
 					) }
 				</p>
