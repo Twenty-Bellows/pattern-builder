@@ -2265,7 +2265,9 @@ test.describe( 'One Save that ends in several failures', () => {
 		// On 7.2 the Save panel's snackbar carries the first failure's words, and
 		// those of the menu's are the ones the refusals don't say.
 		expect(
-			panelFailures( await failures( page ) ).map( ( { content } ) => content )
+			panelFailures( await failures( page ) ).map(
+				( { content } ) => content
+			)
 		).toEqual( [
 			site.isWordPress( '>= 7.2' )
 				? 'The menu could not be saved.'
@@ -2568,7 +2570,9 @@ test.describe( 'One Save that ends in several failures', () => {
 					: route.fallback()
 		);
 		await saveInSiteEditor( page );
-		await expect( notice( page, 'The styles were refused.' ) ).toBeVisible();
+		await expect(
+			notice( page, 'The styles were refused.' )
+		).toBeVisible();
 		await expect
 			.poll( () => site.themeFile( HEADER_FILE ) )
 			.toContain( 'Mine once' );
@@ -2593,12 +2597,15 @@ test.describe( 'One Save that ends in several failures', () => {
 
 		// The styles are not part of the next Save, and still hold their edits.
 		await saveThePartAlone( 'Mine twice' );
-		await expect( notice( page, 'The styles were refused.' ) ).toBeVisible();
+		await expect(
+			notice( page, 'The styles were refused.' )
+		).toBeVisible();
 
 		// Once they hold none, the next Save takes their refusal down.
 		await page.evaluate( ( styles ) => {
 			const { select, dispatch } = window.wp.data;
-			const id = select( 'core' ).__experimentalGetCurrentGlobalStylesId();
+			const id =
+				select( 'core' ).__experimentalGetCurrentGlobalStylesId();
 
 			dispatch( 'core' ).editEntityRecord( 'root', 'globalStyles', id, {
 				styles,
@@ -2606,7 +2613,8 @@ test.describe( 'One Save that ends in several failures', () => {
 		}, before );
 		await page.waitForFunction( () => {
 			const { select } = window.wp.data;
-			const id = select( 'core' ).__experimentalGetCurrentGlobalStylesId();
+			const id =
+				select( 'core' ).__experimentalGetCurrentGlobalStylesId();
 
 			return ! select( 'core' ).hasEditsForEntityRecord(
 				'root',

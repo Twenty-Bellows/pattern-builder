@@ -531,11 +531,14 @@ export const SAVE_PANEL_NOTICE = 'site-editor-save-success';
  *
  * The editor's notice of its own entity says that entity failed, so it goes when that
  * entity was refused. The Save panel's stands for the whole Save, whatever words it
- * carries, so it goes only when every failure of the Save was a refusal shown.
+ * carries, so it goes only when the Save had a refusal and every failure of it still
+ * standing is a refusal shown: a refusal since forgotten, because its entity went
+ * through on a second save, leaves nothing for it to say.
  *
  * @param {Object}                         notice                   A notice in the store.
  * @param {Object}                         save                     The Save.
- * @param {Map<string, {message: string}>} save.refusals            The refusals shown for it, by the `name/key` of what was refused.
+ * @param {Map<string, {message: string}>} save.refusals            The refusals shown, by the `name/key` of what was refused.
+ * @param {Set<string>}                    save.refusedWords        The words of every refusal said in the Save, forgotten ones included.
  * @param {string}                         save.currentPost         The editor's own entity, as `name/key`.
  * @param {string}                         save.savingFailed        WordPress's "Saving failed.", in its own text domain.
  * @param {boolean}                        save.everyFailureRefused Whether every entity of it that failed was refused.
@@ -543,10 +546,9 @@ export const SAVE_PANEL_NOTICE = 'site-editor-save-success';
  */
 export function isRefusedFailure(
 	notice,
-	{ refusals, currentPost, savingFailed, everyFailureRefused }
+	{ refusals, refusedWords, currentPost, savingFailed, everyFailureRefused }
 ) {
 	if (
-		refusals.size === 0 ||
 		notice?.status !== 'error' ||
 		String( notice.id ).startsWith( 'pattern-builder/' )
 	) {
@@ -557,31 +559,57 @@ export function isRefusedFailure(
 		return refusals.has( currentPost );
 	}
 
-	const content = String( notice.content ?? '' );
-
 	return (
+		refusedWords.size > 0 &&
 		everyFailureRefused &&
 		( notice.id === SAVE_PANEL_NOTICE ||
-			content === savingFailed ||
-			[ ...refusals.values() ].some(
-				( { message } ) => message !== '' && content.includes( message )
-			) )
+			String( notice.content ?? '' ) === savingFailed ||
+			saysAny( notice, refusedWords ) )
 	);
 }
 
 /**
- * A short name for some words, the same each time for the same words.
+ * The words the Save panel's notice of a failed Save is to carry instead of its own,
+ * when it stays beside the refusals. On 7.2 it carries the first failure's words, which
+ * are often a refusal's already said, and leave unnamed what else failed.
  *
- * @param {string} text The words.
- * @return {string} Letters and digits.
+ * @param {Object}      notice            A notice in the store.
+ * @param {Object}      save              The Save.
+ * @param {Set<string>} save.refusedWords The words of every refusal said in the Save.
+ * @param {string}      save.otherWords   The words of its first failure that was not a refusal, if any had words.
+ * @param {string}      save.savingFailed WordPress's "Saving failed.", in its own text domain.
+ * @return {string} The words to say instead; empty to leave the notice as it is.
  */
-export function shortHash( text ) {
-	let hash = 7;
-	for ( const char of String( text ) ) {
-		hash = ( hash * 31 + char.codePointAt( 0 ) ) % 2147483647;
+export function panelWordsInstead(
+	notice,
+	{ refusedWords, otherWords, savingFailed }
+) {
+	if (
+		notice?.id !== SAVE_PANEL_NOTICE ||
+		notice.status !== 'error' ||
+		! saysAny( notice, refusedWords )
+	) {
+		return '';
 	}
 
-	return hash.toString( 36 );
+	const words = otherWords || savingFailed;
+
+	return words === String( notice.content ?? '' ) ? '' : words;
+}
+
+/**
+ * Whether a notice carries any of some words.
+ *
+ * @param {Object}      notice A notice in the store.
+ * @param {Set<string>} words  The words.
+ * @return {boolean} Whether its content holds one of them.
+ */
+function saysAny( notice, words ) {
+	const content = String( notice?.content ?? '' );
+
+	return [ ...words ].some(
+		( message ) => message !== '' && content.includes( message )
+	);
 }
 
 /**

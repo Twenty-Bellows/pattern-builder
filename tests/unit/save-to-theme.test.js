@@ -21,8 +21,8 @@ import {
 	menuOfRequest,
 	isTemplateSaveRequest,
 	isRefusedFailure,
+	panelWordsInstead,
 	refusalMessage,
-	shortHash,
 	pathsOf,
 	savedToThemeMessage,
 	siteSaveNotesOf,
@@ -736,6 +736,7 @@ describe( 'isRefusedFailure', () => {
 	] );
 	const save = {
 		refusals,
+		refusedWords: new Set( [ PAGE, FOOTER ] ),
 		currentPost: 'wp_template/theme//page',
 		savingFailed: 'Saving failed.',
 		everyFailureRefused: true,
@@ -810,11 +811,37 @@ describe( 'isRefusedFailure', () => {
 		).toBe( false );
 	} );
 
+	it( 'is the Save panel’s notice when the only refusal of the Save was since forgotten and nothing else failed', () => {
+		expect(
+			isRefusedFailure( panel( PAGE ), {
+				...save,
+				refusals: new Map(),
+				refusedWords: new Set( [ PAGE ] ),
+			} )
+		).toBe( true );
+		expect(
+			isRefusedFailure( panel( PAGE ), {
+				...save,
+				refusals: new Map(),
+				refusedWords: new Set( [ PAGE ] ),
+				everyFailureRefused: false,
+			} )
+		).toBe( false );
+	} );
+
 	it( 'is nothing when the Save had no refusal, and never a notice of the plugin’s or a success', () => {
 		expect(
 			isRefusedFailure( panel( 'Saving failed.' ), {
 				...save,
 				refusals: new Map(),
+				refusedWords: new Set(),
+			} )
+		).toBe( false );
+		// A refusal that stands from an earlier Save is not this Save's.
+		expect(
+			isRefusedFailure( panel( 'Saving failed.' ), {
+				...save,
+				refusedWords: new Set(),
 			} )
 		).toBe( false );
 		expect(
@@ -846,14 +873,62 @@ describe( 'isRefusedFailure', () => {
 	} );
 } );
 
-describe( 'shortHash', () => {
-	it( 'is the same for the same words, and different for different ones', () => {
-		const words = 'This site does not allow file changes.';
-		expect( shortHash( words ) ).toBe( shortHash( words ) );
-		expect( shortHash( words ) ).not.toBe(
-			shortHash( 'The web server cannot write to the theme.' )
+describe( 'panelWordsInstead', () => {
+	const REFUSED = 'The header was refused.';
+	const save = {
+		refusedWords: new Set( [ REFUSED ] ),
+		otherWords: '',
+		savingFailed: 'Saving failed.',
+	};
+	const panel = ( content ) => ( {
+		id: 'site-editor-save-success',
+		status: 'error',
+		content,
+	} );
+
+	it( 'is the first other failure’s words when the panel’s notice says a refusal’s', () => {
+		expect(
+			panelWordsInstead( panel( REFUSED ), {
+				...save,
+				otherWords: 'The menu could not be saved.',
+			} )
+		).toBe( 'The menu could not be saved.' );
+	} );
+
+	it( 'is “Saving failed.” when the other failures had no words', () => {
+		expect( panelWordsInstead( panel( REFUSED ), save ) ).toBe(
+			'Saving failed.'
 		);
-		expect( shortHash( words ) ).toMatch( /^[0-9a-z]+$/ );
+	} );
+
+	it( 'is nothing for a notice that says no refusal’s words, or is not the panel’s', () => {
+		expect( panelWordsInstead( panel( 'Saving failed.' ), save ) ).toBe(
+			''
+		);
+		expect(
+			panelWordsInstead( panel( 'The menu could not be saved.' ), {
+				...save,
+				otherWords: 'The menu could not be saved.',
+			} )
+		).toBe( '' );
+		expect(
+			panelWordsInstead(
+				{ id: 'editor-save', status: 'error', content: REFUSED },
+				save
+			)
+		).toBe( '' );
+		expect(
+			panelWordsInstead(
+				{ ...panel( REFUSED ), status: 'success' },
+				save
+			)
+		).toBe( '' );
+		expect(
+			panelWordsInstead( panel( REFUSED ), {
+				...save,
+				refusedWords: new Set(),
+			} )
+		).toBe( '' );
 	} );
 } );
 

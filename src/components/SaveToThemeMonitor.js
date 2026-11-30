@@ -55,9 +55,9 @@ import {
 	isTemplateSaveRequest,
 	isRefusedFailure,
 	nextStyleClaim,
+	panelWordsInstead,
 	refusalMessage,
 	savedToThemeMessage,
-	shortHash,
 	isFontLibraryOpen,
 	pathsOf,
 	styleSaveNotesOf,
@@ -107,6 +107,19 @@ const saving = new Map();
 
 let wasSaving = false;
 let saveEnded = true;
+
+/**
+ * How many saves under way go on with the last Save rather than begin another: Save
+ * anyway, and the saves that follow a menu. Nobody pressed Save for either.
+ */
+let continuing = 0;
+
+/**
+ * Whether a menu failed to save in this Save. Every save of a template that follows in
+ * the same Save is refused, the editor's second save of its own entity among them, which
+ * starts once no menu is saving any more.
+ */
+let menuFailed = false;
 
 /**
  * Whether a styles save of the save in progress wrote a theme file.
@@ -284,21 +297,21 @@ function unsay( id ) {
 }
 
 /**
- * The refusals shown for the save in progress, by the `name/key` of what was refused: the
- * words, to know WordPress's own notices of them by; the error they were read from, which
- * stands until that entity's next save is answered; whether it was over files that
- * changed; and the notice that says them, which other refusals in the same words share.
+ * The refusals that stand, by the `name/key` of what was refused: the entity; the words,
+ * to know WordPress's own notices of them by; the error they were read from, which stands
+ * until that entity's next save is answered; whether it was over files that changed; and
+ * the notice that says them, which other refusals in the same words share.
  *
- * @type {Map<string, {message: string, error: Object, fileChanged: boolean, notice: string}>}
+ * @type {Map<string, {record: Object, message: string, error: Object, fileChanged: boolean, notice: string}>}
  */
 const refusals = new Map();
 
 /**
- * The notices that say a refusal by its words alone, until the next Save takes them down.
+ * The words of every refusal said in this Save, those since forgotten included.
  *
  * @type {Set<string>}
  */
-const wordsNotices = new Set();
+const refusedWords = new Set();
 
 /**
  * The notices of WordPress's that have been looked at.
@@ -400,6 +413,22 @@ function endSaveOnceAnswered() {
 	setTimeout( () => {
 		saveEnded = true;
 	} );
+}
+
+/**
+ * Sends a save that goes on with the last Save instead of beginning another, so what that
+ * Save was refused for, and the menus that failed in it, still stand.
+ *
+ * @param {Function} save Starts the save, and returns its promise.
+ * @return {Promise<*>} What the save settles with.
+ */
+async function goOnWithSave( save ) {
+	continuing++;
+	try {
+		return await save();
+	} finally {
+		continuing--;
+	}
 }
 
 let awaitingFontLibrary = false;
@@ -511,7 +540,6 @@ function takeDownUnlessShared( id ) {
 		unsay( id );
 		return;
 	}
-	wordsNotices.delete( id );
 	if ( isUp( id ) ) {
 		dispatch( noticesStore ).removeNotice( id );
 	}
@@ -562,7 +590,14 @@ function sayRefusal( { kind, name, key }, error, message ) {
 					},
 			  ]
 			: [];
-	const refusal = { message, error, fileChanged, notice: '' };
+	const refusal = {
+		record: { kind, name, key },
+		message,
+		error,
+		fileChanged,
+		notice: '',
+	};
+	refusedWords.add( message );
 	const shared = fileChanged
 		? undefined
 		: [ ...refusals.values() ].find(
@@ -582,12 +617,14 @@ function sayRefusal( { kind, name, key }, error, message ) {
 					label: __( 'Save anyway', 'pattern-builder' ),
 					onClick: () => {
 						overwriteNext.set( entity, error.data?.marks ?? {} );
-						// WordPress raises no notice for it, so its answer ends it.
-						dispatch( coreStore )
-							.saveEditedEntityRecord( kind, name, key )
-							.finally( () => {
-								saveEnded = true;
-							} );
+						// WordPress raises no notice for it: what it wrote is named here.
+						goOnWithSave( () =>
+							dispatch( coreStore ).saveEditedEntityRecord(
+								kind,
+								name,
+								key
+							)
+						).finally( announceSaves );
 					},
 				},
 			],
@@ -611,9 +648,9 @@ function sayRefusal( { kind, name, key }, error, message ) {
 		}
 		say( STYLES_REFUSED, 'error', message, actions );
 	} else {
-		refusal.notice = `${ REFUSED_NOTICE }/${ shortHash( message ) }`;
+		// Keyed by the words themselves, which no entity's notice id can be.
+		refusal.notice = `${ REFUSED_NOTICE }:${ message }`;
 		refusals.set( entity, refusal );
-		wordsNotices.add( refusal.notice );
 		dispatch( noticesStore ).createErrorNotice( message, {
 			id: refusal.notice,
 			actions,
@@ -688,32 +725,48 @@ function reportRefusals() {
 		saveEnded = true;
 	}
 
-	if ( refusals.size === 0 ) {
+	if ( refusals.size === 0 && refusedWords.size === 0 ) {
 		return;
 	}
+
+	// The failures of the Save that still stand and are not refusals shown.
+	const others = [ ...saving.values() ]
+		.map( ( { kind, name, key } ) => ( {
+			entity: `${ name }/${ key }`,
+			error: getLastEntitySaveError( kind, name, key ),
+		} ) )
+		.filter(
+			( { entity, error } ) =>
+				error && refusals.get( entity )?.error !== error
+		);
 
 	// One Save can raise two notices of WordPress's, in either order and before or after
 	// the refusals are in: the Save panel's, and the editor's for its own entity.
 	const editor = select( 'core/editor' );
 	const save = {
 		refusals,
+		refusedWords,
 		currentPost: `${ editor?.getCurrentPostType?.() }/${ editor?.getCurrentPostId?.() }`,
 		savingFailed,
-		everyFailureRefused: [ ...saving.values() ].every(
-			( { kind, name, key } ) => {
-				const error = getLastEntitySaveError( kind, name, key );
-
-				return (
-					! error ||
-					refusals.get( `${ name }/${ key }` )?.error === error
-				);
-			}
-		),
+		everyFailureRefused: others.length === 0,
+		otherWords: others.find( ( { error } ) => error.message )?.error
+			.message,
 	};
 
 	for ( const notice of theirs ) {
 		if ( isRefusedFailure( notice, save ) ) {
 			dispatch( noticesStore ).removeNotice( notice.id );
+			continue;
+		}
+
+		// The panel's notice stays, for what else failed: in that failure's words.
+		const words = panelWordsInstead( notice, save );
+		if ( words ) {
+			dispatch( noticesStore ).createErrorNotice( words, {
+				id: notice.id,
+				type: notice.type,
+				actions: notice.actions,
+			} );
 		}
 	}
 }
@@ -769,7 +822,7 @@ const MENU_WAIT = 20000;
  * A menu named by a Navigation block is written into the template's file, from the menu as
  * the site holds it. One Save sends the template and the menu at the same moment, and a
  * template that arrived first, or went on after a menu that failed, would be written with
- * the menu as it was before.
+ * the menu as it was before. A menu that failed stays failed for the rest of its Save.
  *
  * @return {Promise<void>} Settles when the menus are saved.
  */
@@ -790,6 +843,18 @@ function menusSaved() {
 		const check = () => {
 			const menus = savingMenus();
 			menus.forEach( ( menu ) => waited.set( menu.key, menu ) );
+			if (
+				! menus.length &&
+				[ ...waited.values() ].some( ( { kind, name, key } ) =>
+					select( coreStore ).getLastEntitySaveError(
+						kind,
+						name,
+						key
+					)
+				)
+			) {
+				menuFailed = true;
+			}
 
 			if ( menus.length && Date.now() - started > MENU_WAIT ) {
 				reject(
@@ -802,15 +867,7 @@ function menusSaved() {
 				);
 			} else if ( menus.length ) {
 				setTimeout( check, 50 );
-			} else if (
-				[ ...waited.values() ].some( ( { kind, name, key } ) =>
-					select( coreStore ).getLastEntitySaveError(
-						kind,
-						name,
-						key
-					)
-				)
-			) {
+			} else if ( menuFailed ) {
 				reject(
 					refusal(
 						__(
@@ -1082,15 +1139,17 @@ function followMenus() {
 				templateSaveSent.set( key, Date.now() );
 				following.add( key );
 				try {
-					await dispatch( coreStore ).saveEntityRecord(
-						'postType',
-						owner.postType,
-						{
-							id: owner.id,
-							content: serialize( owner.blocks ),
-							[ FOLLOWS_MENU_PARAM ]: true,
-						},
-						{ throwOnError: true }
+					await goOnWithSave( () =>
+						dispatch( coreStore ).saveEntityRecord(
+							'postType',
+							owner.postType,
+							{
+								id: owner.id,
+								content: serialize( owner.blocks ),
+								[ FOLLOWS_MENU_PARAM ]: true,
+							},
+							{ throwOnError: true }
+						)
 					);
 					saved = true;
 				} catch ( error ) {
@@ -1226,25 +1285,31 @@ export function installSaveToThemeMonitor() {
 			const sent = Date.now();
 			const made = ! menuOfRequest( options );
 
-			return next( options ).then( ( body ) => {
-				if ( body?.id ) {
-					// Made or changed, a menu saved from the editor is someone's work.
-					menusMade.delete( body.id );
-					menusChanged.add( body.id );
+			return next( options ).then(
+				( body ) => {
+					if ( body?.id ) {
+						// Made or changed, a menu saved from the editor is someone's work.
+						menusMade.delete( body.id );
+						menusChanged.add( body.id );
 
-					// A menu just made is named by its block, which is a change to the
-					// template for its own Save to carry.
-					if (
-						! made &&
-						canSaveToTheme( window.patternBuilderSettings )
-					) {
-						menusJustSaved.set( body.id, sent );
-						followMenus();
+						// A menu just made is named by its block, which is a change to the
+						// template for its own Save to carry.
+						if (
+							! made &&
+							canSaveToTheme( window.patternBuilderSettings )
+						) {
+							menusJustSaved.set( body.id, sent );
+							followMenus();
+						}
 					}
-				}
 
-				return body;
-			} );
+					return body;
+				},
+				( error ) => {
+					menuFailed = true;
+					throw error;
+				}
+			);
 		}
 
 		if ( ! isTemplateSaveRequest( options ) ) {
@@ -1296,10 +1361,18 @@ export function installSaveToThemeMonitor() {
 		}
 		watching = true;
 		try {
+			let passes = 0;
 			do {
 				changedWhileWatching = false;
 				watchSaves();
-			} while ( changedWhileWatching );
+			} while ( changedWhileWatching && ++passes < MAX_PASSES );
+
+			if ( changedWhileWatching ) {
+				// eslint-disable-next-line no-console
+				console.warn(
+					`Pattern Builder: the stores were still changing after ${ MAX_PASSES } passes over a save; looking again at their next change.`
+				);
+			}
 		} finally {
 			watching = false;
 		}
@@ -1312,6 +1385,39 @@ export function installSaveToThemeMonitor() {
  */
 let watching = false;
 let changedWhileWatching = false;
+
+/**
+ * How many times one change of the stores is looked at again, at most, when what is
+ * dispatched from here changes them again.
+ */
+const MAX_PASSES = 20;
+
+/**
+ * Begins a Save the person started. A refusal of the last one stands while its entity
+ * still holds the edits it was refused with: until that entity is saved in this Save,
+ * whose answer then decides, or for as long as it is left out.
+ */
+function beginSave() {
+	saveEnded = false;
+	saving.clear();
+	refusedWords.clear();
+	menuFailed = false;
+	stylesWentToTheme = false;
+
+	const { hasEditsForEntityRecord } = select( coreStore );
+	for ( const [ entity, { record } ] of [ ...refusals ] ) {
+		if (
+			! hasEditsForEntityRecord( record.kind, record.name, record.key )
+		) {
+			forgetRefusal( entity );
+		}
+	}
+
+	unsay( STYLES_NOTES );
+	if ( isUp( NOTES_NOTICE ) ) {
+		dispatch( noticesStore ).removeNotice( NOTES_NOTICE );
+	}
+}
 
 /**
  * Follows the saves of a Save as the stores change: when a new one begins, what each
@@ -1329,41 +1435,19 @@ function watchSaves() {
 		Boolean( editor?.isSavingPost?.() && ! editor?.isAutosavingPost?.() );
 
 	if ( isSaving && ! wasSaving && saveEnded ) {
-		saveEnded = false;
-		// A new save: what the last one was refused for no longer stands, and the
-		// notice it ended with is not this one's.
-		saving.clear();
+		// The notices on screen are an earlier save's, however long they stay.
 		select( noticesStore )
 			.getNotices()
 			.forEach( ( notice ) => earlierNotices.add( notice ) );
 		replaced.clear();
-		refusals.clear();
-		for ( const id of wordsNotices ) {
-			if ( isUp( id ) ) {
-				dispatch( noticesStore ).removeNotice( id );
-			}
-		}
-		wordsNotices.clear();
-		stylesWentToTheme = false;
-		unsay( STYLES_NOTES );
-		unsay( STYLES_REFUSED );
-		if ( isUp( NOTES_NOTICE ) ) {
-			dispatch( noticesStore ).removeNotice( NOTES_NOTICE );
+		if ( continuing === 0 ) {
+			beginSave();
 		}
 	}
 	wasSaving = isSaving;
 
 	for ( const { kind, name, key } of beingSaved ) {
 		saving.set( `${ kind }/${ name }/${ key }`, { kind, name, key } );
-
-		// What this file's last save was refused for no longer stands; another
-		// file's refusal does, until that file is saved again. Within one Save the
-		// editor saves its own entity a second time, and the refusal of the first
-		// stands until the second is answered.
-		const refusal = `${ REFUSED_NOTICE }/${ name }/${ key }`;
-		if ( ! refusals.has( `${ name }/${ key }` ) && isUp( refusal ) ) {
-			dispatch( noticesStore ).removeNotice( refusal );
-		}
 	}
 
 	if ( canSaveToTheme( window.patternBuilderSettings ) ) {
@@ -1454,6 +1538,9 @@ export async function resetTemplate( record ) {
 				  ),
 			{ type: 'snackbar' }
 		);
+	} finally {
+		// WordPress raises no notice for it.
+		saveEnded = true;
 	}
 }
 
