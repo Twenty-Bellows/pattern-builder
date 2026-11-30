@@ -3,7 +3,10 @@
  * Templates list are offered Save to theme.
  */
 
+import { dispatch } from '@wordpress/data';
+
 import {
+	OWN_SAVE_ENDED,
 	canResetTemplate,
 	canSaveToTheme,
 	chosenStyleVariation,
@@ -20,11 +23,15 @@ import {
 	isTemplateCreateRequest,
 	menuOfRequest,
 	isTemplateSaveRequest,
+	isRefusedFailure,
+	panelWordsInstead,
 	refusalMessage,
 	pathsOf,
 	savedToThemeMessage,
 	siteSaveNotesOf,
 	styleSaveNotesOf,
+	stylesOfRequest,
+	templateMadeBy,
 	templateOfRequest,
 	templatesShowingMenu,
 	themeSaveOf,
@@ -34,7 +41,10 @@ import {
 import { resetSettings } from '../../src/site-editor/settings';
 import templateActions, {
 	isSavableToTheme,
+	saveToTheme,
 } from '../../src/site-editor/template-actions';
+
+jest.mock( '@wordpress/data', () => ( { dispatch: jest.fn() } ) );
 
 const ON = { saveToTheme: { enabled: true }, themeWrite: { allowed: true } };
 
@@ -725,6 +735,261 @@ describe( 'refusalMessage', () => {
 	} );
 } );
 
+describe( 'isRefusedFailure', () => {
+	const PAGE = 'Nothing was saved, because templates/page.html changed.';
+	const FOOTER = 'Nothing was saved, because parts/footer.html changed.';
+	const refusals = new Map( [
+		[ 'wp_template/theme//page', { message: PAGE } ],
+		[ 'wp_template_part/theme//footer', { message: FOOTER } ],
+	] );
+	const save = {
+		refusals,
+		refusedWords: new Set( [ PAGE, FOOTER ] ),
+		currentPost: 'wp_template/theme//page',
+		savingFailed: 'Saving failed.',
+		everyFailureRefused: true,
+	};
+	const updating = {
+		id: 'editor-save',
+		status: 'error',
+		content: 'Updating failed. Keep this page open and try updating again.',
+	};
+	const panel = ( content ) => ( {
+		id: 'site-editor-save-success',
+		status: 'error',
+		content,
+	} );
+
+	it( 'is the Save panel’s notice, whatever it says, when every failure of the Save was refused', () => {
+		for ( const message of [
+			PAGE,
+			FOOTER,
+			'Saving failed.',
+			'Sorry, you are not allowed to edit this page.',
+		] ) {
+			expect( isRefusedFailure( panel( message ), save ) ).toBe( true );
+		}
+	} );
+
+	it( 'is a notice that says only that saving failed, or says a refusal’s words, when every failure was refused', () => {
+		for ( const content of [
+			'Saving failed.',
+			`Saving failed. ${ PAGE }`,
+		] ) {
+			expect(
+				isRefusedFailure(
+					{ id: 'a-generated-id', status: 'error', content },
+					save
+				)
+			).toBe( true );
+		}
+	} );
+
+	it( 'is not the Save panel’s notice, nor “Saving failed.”, when something else of the Save failed too', () => {
+		const unrefused = { ...save, everyFailureRefused: false };
+		for ( const notice of [
+			panel( PAGE ),
+			panel( 'Saving failed.' ),
+			{
+				id: 'a-generated-id',
+				status: 'error',
+				content: 'Saving failed.',
+			},
+		] ) {
+			expect( isRefusedFailure( notice, unrefused ) ).toBe( false );
+		}
+	} );
+
+	it( 'is the editor’s own notice when what the editor holds was refused, whatever else failed', () => {
+		expect( isRefusedFailure( updating, save ) ).toBe( true );
+		expect(
+			isRefusedFailure( updating, {
+				...save,
+				everyFailureRefused: false,
+			} )
+		).toBe( true );
+		expect(
+			isRefusedFailure( updating, { ...save, currentPost: 'page/12' } )
+		).toBe( false );
+		expect(
+			isRefusedFailure(
+				{ ...updating, content: `Updating failed. ${ FOOTER }` },
+				{ ...save, currentPost: 'page/12' }
+			)
+		).toBe( false );
+	} );
+
+	it( 'is the Save panel’s notice when the only refusal of the Save was since forgotten and nothing else failed', () => {
+		expect(
+			isRefusedFailure( panel( PAGE ), {
+				...save,
+				refusals: new Map(),
+				refusedWords: new Set( [ PAGE ] ),
+			} )
+		).toBe( true );
+		expect(
+			isRefusedFailure( panel( PAGE ), {
+				...save,
+				refusals: new Map(),
+				refusedWords: new Set( [ PAGE ] ),
+				everyFailureRefused: false,
+			} )
+		).toBe( false );
+	} );
+
+	it( 'is nothing when the Save had no refusal, and never a notice of the plugin’s or a success', () => {
+		expect(
+			isRefusedFailure( panel( 'Saving failed.' ), {
+				...save,
+				refusals: new Map(),
+				refusedWords: new Set(),
+			} )
+		).toBe( false );
+		// A refusal that stands from an earlier Save is not this Save's.
+		expect(
+			isRefusedFailure( panel( 'Saving failed.' ), {
+				...save,
+				refusedWords: new Set(),
+			} )
+		).toBe( false );
+		expect(
+			isRefusedFailure(
+				{
+					id: 'pattern-builder/save-to-theme-refused/wp_template/theme//page',
+					status: 'error',
+					content: PAGE,
+				},
+				save
+			)
+		).toBe( false );
+		expect(
+			isRefusedFailure( { ...updating, status: 'success' }, save )
+		).toBe( false );
+	} );
+
+	it( 'knows a refusal’s words with their entities decoded, as WordPress says them', () => {
+		const decode = ( text ) =>
+			text.replace( /&#8220;/g, '“' ).replace( /&#8221;/g, '”' );
+		const quoted =
+			'Nothing was saved, because it places &#8220;Probe&#8221;.';
+		const encoded = {
+			...save,
+			refusedWords: new Set( [ quoted ] ),
+			everyFailureRefused: true,
+			decode,
+		};
+		const notice = {
+			id: 'a-generated-id',
+			status: 'error',
+			content:
+				'Saving failed. Nothing was saved, because it places “Probe”.',
+		};
+
+		expect( isRefusedFailure( notice, encoded ) ).toBe( true );
+		expect(
+			isRefusedFailure( notice, { ...encoded, decode: undefined } )
+		).toBe( false );
+	} );
+
+	it( 'is not a notice of another failure that is not the Save’s', () => {
+		expect(
+			isRefusedFailure(
+				{
+					id: 'a-generated-id',
+					status: 'error',
+					content: 'Sorry, you are not allowed to edit this page.',
+				},
+				save
+			)
+		).toBe( false );
+	} );
+} );
+
+describe( 'panelWordsInstead', () => {
+	const REFUSED = 'The header was refused.';
+	const save = {
+		refusedWords: new Set( [ REFUSED ] ),
+		otherWords: '',
+		savingFailed: 'Saving failed.',
+	};
+	const panel = ( content ) => ( {
+		id: 'site-editor-save-success',
+		status: 'error',
+		content,
+	} );
+
+	it( 'is the first other failure’s words when the panel’s notice says a refusal’s', () => {
+		expect(
+			panelWordsInstead( panel( REFUSED ), {
+				...save,
+				otherWords: 'The menu could not be saved.',
+			} )
+		).toBe( 'The menu could not be saved.' );
+	} );
+
+	it( 'is “Saving failed.” when the other failures had no words', () => {
+		expect( panelWordsInstead( panel( REFUSED ), save ) ).toBe(
+			'Saving failed.'
+		);
+	} );
+
+	it( 'compares and says the words with their entities decoded, as WordPress says them', () => {
+		const decode = ( text ) => text.replace( /&amp;/g, '&' );
+		const words = { ...save, decode };
+
+		expect(
+			panelWordsInstead( panel( 'The header &amp; footer.' ), {
+				...words,
+				refusedWords: new Set( [ 'The header &amp; footer.' ] ),
+				otherWords: 'Menus &amp; pages could not be saved.',
+			} )
+		).toBe( 'Menus & pages could not be saved.' );
+		expect(
+			panelWordsInstead( panel( 'The header & footer.' ), {
+				...words,
+				refusedWords: new Set( [ 'The header &amp; footer.' ] ),
+			} )
+		).toBe( 'Saving failed.' );
+		expect(
+			panelWordsInstead( panel( 'The header & footer.' ), {
+				...words,
+				refusedWords: new Set( [ 'The header & footer.' ] ),
+				otherWords: 'The header &amp; footer.',
+			} )
+		).toBe( '' );
+	} );
+
+	it( 'is nothing for a notice that says no refusal’s words, or is not the panel’s', () => {
+		expect( panelWordsInstead( panel( 'Saving failed.' ), save ) ).toBe(
+			''
+		);
+		expect(
+			panelWordsInstead( panel( 'The menu could not be saved.' ), {
+				...save,
+				otherWords: 'The menu could not be saved.',
+			} )
+		).toBe( '' );
+		expect(
+			panelWordsInstead(
+				{ id: 'editor-save', status: 'error', content: REFUSED },
+				save
+			)
+		).toBe( '' );
+		expect(
+			panelWordsInstead(
+				{ ...panel( REFUSED ), status: 'success' },
+				save
+			)
+		).toBe( '' );
+		expect(
+			panelWordsInstead( panel( REFUSED ), {
+				...save,
+				refusedWords: new Set(),
+			} )
+		).toBe( '' );
+	} );
+} );
+
 describe( 'Save to theme on a row', () => {
 	const print = ( settings ) => {
 		document.head.innerHTML = `<script type="application/json" id="wp-script-module-data-@pattern-builder/template-actions">${ JSON.stringify(
@@ -783,6 +1048,189 @@ describe( 'Save to theme on a row', () => {
 		expect( action.isEligible ).toBe( isSavableToTheme );
 		expect( typeof action.callback ).toBe( 'function' );
 		expect( action.supportsBulk ).toBe( true );
+	} );
+
+	describe( 'when run', () => {
+		const notices = {
+			createErrorNotice: jest.fn(),
+			createSuccessNotice: jest.fn(),
+		};
+		const ended = jest.fn();
+		const listen = ( event ) => ended( event.detail );
+		let saveEntityRecord;
+
+		beforeEach( () => {
+			saveEntityRecord = jest.fn();
+			dispatch.mockImplementation( ( store ) =>
+				store === 'core' ? { saveEntityRecord } : notices
+			);
+			window.addEventListener( OWN_SAVE_ENDED, listen );
+		} );
+
+		afterEach( () => {
+			window.removeEventListener( OWN_SAVE_ENDED, listen );
+			jest.clearAllMocks();
+		} );
+
+		it( 'names the files it wrote, and says it is done with them', async () => {
+			saveEntityRecord.mockResolvedValue( {
+				pattern_builder_theme_save: { path: 'templates/page.html' },
+			} );
+
+			await saveToTheme( [ customized ] );
+
+			expect( ended ).toHaveBeenCalledWith( {
+				records: [ { name: 'wp_template', key: 'acme//page' } ],
+				paths: [ 'templates/page.html' ],
+			} );
+			expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
+				'Saved to theme · templates/page.html',
+				expect.objectContaining( { type: 'snackbar' } )
+			);
+		} );
+
+		it( 'leaves its files to the editor’s monitor when that names them', async () => {
+			const name = ( event ) => event.preventDefault();
+			window.addEventListener( OWN_SAVE_ENDED, name );
+			const onActionPerformed = jest.fn();
+			saveEntityRecord.mockResolvedValue( {
+				pattern_builder_theme_save: { path: 'templates/page.html' },
+			} );
+
+			await saveToTheme( [ customized ], { onActionPerformed } );
+			window.removeEventListener( OWN_SAVE_ENDED, name );
+
+			expect( notices.createSuccessNotice ).not.toHaveBeenCalled();
+			expect( onActionPerformed ).toHaveBeenCalledWith( [ customized ] );
+		} );
+
+		it( 'says a refusal decoded, under an id of its own, and says it is done', async () => {
+			saveEntityRecord.mockRejectedValue( {
+				code: 'pattern_builder_site_data',
+				message:
+					'Nothing was saved, because of “Tom &amp; Jerry &lt;b&gt;”.',
+				data: { status: 409 },
+			} );
+
+			await saveToTheme( [ customized ] );
+
+			expect( notices.createErrorNotice ).toHaveBeenCalledWith(
+				'Nothing was saved, because of “Tom & Jerry <b>”.',
+				{
+					type: 'snackbar',
+					id: 'pattern-builder/save-to-theme-failed',
+				}
+			);
+			expect( ended ).toHaveBeenCalledWith( {
+				records: [ { name: 'wp_template', key: 'acme//page' } ],
+				paths: [],
+			} );
+		} );
+
+		it( 'stops at a refusal, and says it is done with the rows it sent and no other', async () => {
+			const part = {
+				...customized,
+				id: 'acme//footer',
+				type: 'wp_template_part',
+			};
+			const header = { ...part, id: 'acme//header' };
+			saveEntityRecord
+				.mockResolvedValueOnce( {
+					pattern_builder_theme_save: { path: 'templates/page.html' },
+				} )
+				.mockRejectedValueOnce( {
+					code: 'pattern_builder_site_data',
+					message: 'Nothing was saved, because of the footer.',
+					data: { status: 409 },
+				} );
+
+			await saveToTheme( [ customized, part, header ] );
+
+			expect( saveEntityRecord ).toHaveBeenCalledTimes( 2 );
+			expect( ended ).toHaveBeenCalledTimes( 1 );
+			expect( ended ).toHaveBeenCalledWith( {
+				records: [
+					{ name: 'wp_template', key: 'acme//page' },
+					{ name: 'wp_template_part', key: 'acme//footer' },
+				],
+				paths: [ 'templates/page.html' ],
+			} );
+			expect( notices.createErrorNotice ).toHaveBeenCalledWith(
+				'Nothing was saved, because of the footer.',
+				expect.objectContaining( { type: 'snackbar' } )
+			);
+			expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
+				'Saved to theme · templates/page.html',
+				expect.objectContaining( { type: 'snackbar' } )
+			);
+		} );
+	} );
+} );
+
+describe( 'stylesOfRequest', () => {
+	it( 'names the Global Styles a request saves', () => {
+		expect(
+			stylesOfRequest( {
+				method: 'PUT',
+				path: '/wp/v2/global-styles/12?_locale=user',
+			} )
+		).toBe( '12' );
+		expect(
+			stylesOfRequest( {
+				url: 'https://example.com/wp-json/wp/v2/global-styles/7',
+			} )
+		).toBe( '7' );
+	} );
+
+	it( 'names none for any other request', () => {
+		expect(
+			stylesOfRequest( { path: '/wp/v2/global-styles/themes/acme' } )
+		).toBeNull();
+		expect(
+			stylesOfRequest( { path: '/wp/v2/global-styles/12/revisions' } )
+		).toBeNull();
+		expect( stylesOfRequest( undefined ) ).toBeNull();
+	} );
+} );
+
+describe( 'templateMadeBy', () => {
+	it( 'names the template or part a create made, by its answer', () => {
+		expect(
+			templateMadeBy(
+				{ method: 'POST', path: '/wp/v2/templates?_locale=user' },
+				{ id: 'simple-theme//single-post' }
+			)
+		).toEqual( {
+			postType: 'wp_template',
+			id: 'simple-theme//single-post',
+		} );
+		expect(
+			templateMadeBy(
+				{
+					method: 'POST',
+					url: 'https://example.org/wp/v2/template-parts',
+				},
+				{ id: 'simple-theme//aside' }
+			)
+		).toEqual( {
+			postType: 'wp_template_part',
+			id: 'simple-theme//aside',
+		} );
+	} );
+
+	it( 'names nothing for a save of one template, or an answer with no id', () => {
+		expect(
+			templateMadeBy(
+				{ method: 'POST', path: '/wp/v2/templates/simple-theme//page' },
+				{ id: 'simple-theme//page' }
+			)
+		).toBeNull();
+		expect(
+			templateMadeBy( { method: 'POST', path: '/wp/v2/templates' }, {} )
+		).toBeNull();
+		expect(
+			templateMadeBy( { method: 'POST', path: '/wp/v2/templates' } )
+		).toBeNull();
 	} );
 } );
 

@@ -2256,7 +2256,11 @@ file and the media patterns below. The refusal names them all, and carries the
 mark of each as it is now (`files`, `marks`). When the person, shown it, chooses
 **Save anyway**, the editor sends those marks back as
 `pattern_builder_overwrite`, and the save overrides the refusal for exactly
-those files as they were when they were named. A file named that changed again
+those files as they were when they were named. Save anyway makes the refused
+save again as it was made: a save of the edits on screen, or the call of the
+plugin's own save, Save to theme on a customized template's notice among them,
+which has no edits to save when nothing was changed on screen and would send
+nothing as a save of the edits. A file named that changed again
 since, or one that changed and was not named, is refused again, with every file
 that differs from what the editor read named once more, so a second Save anyway
 covers them all. When one Save holds several templates whose files changed,
@@ -2531,8 +2535,24 @@ makes none.
 Two things about saving are the monitor's to arrange, in its `apiFetch`
 middleware. One Save sends the template and the menu at the same moment, and a
 template that arrived first would be written with the menu as it was before, so
-a template's request waits until no menu is being saved, and *fails*, saying
-so, if a menu's save failed or twenty seconds pass.
+a template's request waits until every menu of the Save has been answered. It
+*fails*, saying so, as soon as a menu it shows has failed, whatever else of the
+Save is still saving: a template is never sent beside a menu it shows that
+failed. After twenty seconds it stops waiting, and fails only if it shows a menu
+still unanswered; otherwise it is sent.
+A menu's save does not always start with the template's: WordPress takes a lock
+on each record it saves, and the lock waits for any read of that menu or of a
+list of menus to end. So a menu with changes to save that WordPress is reading
+(`menusUnanswered()`) is waited for too; once the read ends, its save has
+started if the Save holds it. Which menus the Save panel was left to save is
+the panel's own state and no store's, so the wait goes by what holds a menu's
+save back rather than by the panel's list. That also means a template that
+shows a menu still being read at twenty seconds is refused even when the menu
+was left out of the Save: whether it was is not known, and refusing leaves no
+file written and the template still unsaved, which is what the screen then
+says. The words differ with what is known. A menu whose save started, or one
+this Save already saved, "had not finished saving"; a menu only being read "was
+still loading".
 
 And a menu built from a Navigation block changes the menu and nothing of the
 template, so the editor saves the menu alone and the file would never hear of
@@ -3276,7 +3296,8 @@ off. It shows what the paragraphs in bold below name: where a save went, why one
 was refused, what a save of styles left on the site, and a notice on a template
 or on styles that Save to theme would write. Two notices go with a template's
 save: the refusal of a save over a file that changed, which carries **Save
-anyway**, and the warning that a part was not updated after a menu was saved.
+anyway**, and the warning that a part was not updated after a menu was saved,
+which the next Save the person starts takes down.
 
 Its `apiFetch` middleware does the rest, none of which shows:
 
@@ -3286,8 +3307,17 @@ Its `apiFetch` middleware does the rest, none of which shows:
   the menus that were only made
   ([above](#references-are-restored)); and with the save that follows **Save
   anyway**, the marks of the files the refusal named;
-- it holds a template's save for the menus saved with it, and fails it when one
-  of them failed;
+- it holds a template's save until the menus of the Save are answered
+  (`menusSaved()`), and fails it at once when a menu it shows has failed, even
+  while other menus are still saving; after twenty seconds it fails it only when
+  a menu it shows is still unanswered. A template shows a menu by its own blocks
+  on screen, as `templatesShowingMenu()` finds them, or by the markup being saved
+  for a template that is not on screen. Only a menu saved in the Save counts as
+  failed, and a failed one stays failed for the rest of it, so the editor's
+  second save of its own entity is refused too, and so is a save that follows a
+  menu, when that template shows it; a template refused for a menu is refused
+  again for the rest of the Save. A menu that failed beside them refuses nothing
+  of the templates that do not show it;
 - it notes each menu WordPress hands over for blocks that name none, and each
   menu the editor saves;
 - when a save's answer names patterns it wrote, it has core read the theme's
@@ -3313,18 +3343,188 @@ and the font files a save of styles brought in are named after its
 `theme.json`. A snackbar already on screen when a save begins is the last
 save's, and is left as it is however long it stays: the one replaced is the one
 WordPress raises for this save. WordPress raises no findable snackbar when a
-template is created, so that one is said beside it. It raises none either for
-the save the Font Library makes. That save writes the theme only when it carries
-something besides a font nobody uses yet (a font whose slug the styles already
-use, or edits to styles made before the library was opened). A snackbar raised
+template is created, so that one is said beside it. Nor does it for the saves
+that follow a menu, which are nobody's Save: the templates and parts they wrote
+are named together in a snackbar of the plugin's own, beside the Save's, which
+goes on naming what the Save wrote. Nor for **Save anyway**, whose file is
+named the same way. It raises none either for the save the Font
+Library makes. That save writes the theme only when it carries something
+besides a font nobody uses yet (a font whose slug the styles already use, or
+edits to styles made before the library was opened). A snackbar raised
 while the library is open sits under its window and is gone before anyone sees
 it, so a styles save that went to the theme while it is open
 (`isFontLibraryOpen()`) is named once the window is closed, in one message for
-everything the library saved.
+everything the library saved. Files are named only by a save that went through:
+what a Save that partly failed wrote, and what a save of the Font Library's
+answered after its window closed wrote, is named by no snackbar, its own or a
+later save's.
+
+The notes a save's answer carries are shown beside the snackbar that names its
+file, in one warning. They gather for the Save: each snackbar that names files
+adds the notes of its saves to those of every save named since the Save began,
+each once and in the order raised, and the warning says them all
+(`showNotes()`). Nothing but the next Save's beginning clears them, so neither a
+panel Save's snackbar nor an own save's beside it, answered in either order,
+takes down or replaces the other's notes; a styles save's notes are said apart,
+and add none.
 
 **Why a save was refused.** WordPress says "Saving failed." and nothing more.
-The monitor shows the server's message in an error notice for a refusal in
-plain words, and takes down WordPress's.
+The monitor shows the server's message for a refusal in plain words. A refusal
+of a save over files that changed has an error notice of its template's own,
+with **Save anyway**. Any other has a notice of its words, which every refusal
+of the Save in the same words shares: two reasons each show, and one reason
+given for several templates shows once. Styles refused in words a template
+shares are said once, as the styles' refusal, which also reaches Design →
+Styles. A notice of words is keyed by the words themselves, so two reasons
+never share one. A notice is taken down only when no refusal still says it, so
+a template that goes through on its second save takes down only what it alone
+said.
+
+WordPress's notices of the same failure are taken down
+(`isRefusedFailure()`). One Save can raise two, in either order and before or
+after the refusals come back: the Save panel's, which on 7.2 is a snackbar
+carrying the first failure's words ("Saving failed." when none has any) and on
+6.8 a plain "Saving failed.", and "Updating failed." for the entity the editor
+has open. The editor's goes when that entity was refused. The panel's stands for
+the whole Save, so it goes only when the Save had a refusal and every entity of
+it whose last save error still stands in the store was refused: a refusal that
+was since forgotten, because its entity went through on a second save, leaves
+the panel nothing to say. When a page or a menu failed beside a refused
+template, the panel's stays beside the refusal, and on 7.2, where its words can
+be the refusal's said a second time, it is raised again under the same id with
+the words of the first other failure that has any, else "Saving failed."
+(`panelWordsInstead()`). WordPress 7.2 decodes the HTML entities of the words
+it puts in that notice, so a notice's words and a refusal's are compared, and
+the words raised again are said, decoded. The monitor's own notices say a
+refusal's words decoded too, with WordPress's `decodeEntities()`: the server
+builds some of them from a title, whose entities stay encoded. Every notice the
+monitor raises shows its words as text and none as markup, so a decoded `<`
+is a character on the screen.
+
+The editor saves its own entity twice in one Save: `savePost()` is started, as
+the publish button's callback, by the panel's `close()` before the panel's own
+saves, and only the lock on each entity puts it second. That second save is
+part of the same Save: its refusal stays on screen until it is answered, and is
+then replaced, taken down if the save went through, or left to WordPress's
+notice if it failed for another reason. A Save ends with WordPress's notice of
+it, whether it went through or failed. One the plugin makes outside the Save
+panel, which WordPress raises no notice for, ends when it is answered only if
+the Save is its own (`endSaveIfOwn()`, below): Save to theme on a template, on
+styles or on a list's row, Reset, and Save anyway. A save of the Font
+Library's that wrote nothing to the theme or failed ends when it is answered.
+One of the Font Library's that went to the theme ends when the library's window
+closes, where what it wrote is named. One of the Font Library's answered after
+its window has already closed is the library's no longer, so nothing names what
+it wrote and nothing ends its Save there: that Save ends when the next begins,
+which finds through `lastSaveGoesOn()` that nothing of it goes on.
+
+Whatever begins saving while nothing was saving begins a Save the person
+started: the editor's Save or the Save panel's, the Font Library, Save to theme
+and Reset, WordPress's own Reset and Rename on a list's row, and also a save the
+editor makes of a menu alone, the Navigation block's "Create new menu" or a
+rename in Design → Navigation. Three kinds of save go on with the Save before
+them instead. Save anyway and a save that follows a menu do (`goOnWithSave()`),
+so what it was refused for, and a menu that failed in it, still stand. So does
+the save of a menu that Save waited for (`menusWaitedFor`), when it starts
+while nothing else is saving: a read held it back, past a template's twenty
+seconds or past the end of everything else the Save sent, and the Save panel's
+notice of that Save comes only after it. A menu is one waited for when a
+template of the Save waited for it, or when it had changes to save and was being
+read while the Save was saving, which is when the editor's save of it waits for
+the read. It stays one until it is seen neither saving nor being read, which is
+looked at a turn after each change of the stores, since the save a read held
+back starts in the turn the read ends.
+
+WordPress raises no notice for a save of a menu alone, nor for its own Reset
+and Rename, so the Save each began is never seen to end; nor for the saves the
+plugin makes outside the Save panel, whose Save is seen to end only when it is
+their own. When the person starts a Save and the last one was not seen to end,
+the monitor asks whether that Save goes on (`lastSaveGoesOn()`): whether a menu
+it waited for is still saving or being read, or the Font Library, whose saves
+are named together once its window closes, is still open after a save of it
+went to the theme. WordPress's own store has nothing of it saving by then, on
+7.2 and on 6.8 alike, since a Save begins only when something starts saving
+while nothing was, the editor's save of its own entity included; what can still
+be to come is what that store does not list, a menu's save held back by a read,
+and what the plugin itself waits for. When nothing goes on, the last Save is
+over: it ends quietly, taking down nothing and saying nothing, and the new one
+begins as if the last had been seen to end. Its entities, the words and notes
+said in it, the saves to the theme it left unnamed and the notices it left on
+screen are all its own, so a menu that failed in it is not said again beside a
+refusal of the new one, and a file it wrote is not named by the new one's
+snackbar. When something goes on, the new Save joins it, as it always has. The
+menus that failed, the templates refused for one, the menus waited for and the
+warning that a part was not updated after a menu are forgotten whenever the
+person starts a Save, whether or not the last one goes on.
+
+The saves the plugin makes outside the Save panel say what came of them
+themselves, as WordPress would have: Save to theme on the notice of a
+customized template and on styles, Save anyway, and Save to theme on a list's
+row, in a snackbar that names the files they wrote, with the row's refusal in a
+snackbar of its own; Reset in its own words, which name the template and no
+file. Each save to the
+theme not yet named carries the entity that wrote it, as `name/key`, and each of
+these saves names, or leaves for no other save to name, only what its own
+entities wrote (`announceSaves()`, `ownSave()`). While one the monitor makes
+itself is under way, a snackbar of the panel's that is up takes nothing its
+entities wrote, so a Save from the panel that runs beside it, answered before it
+or after it, names every file it wrote of its other templates, and the own save
+names its own. When the own save is of a template that Save also saved,
+and the panel's answer lands while it is under way, the file is the own save's
+to name, and for Reset that is no file at all. The row's action is a script
+module apart from the monitor, which knows of it only once it is done, so a
+file it wrote while a snackbar of the panel's was up is named by that snackbar
+as well as by its own.
+
+The own saves that name files share one snackbar, "Saved to theme", and each
+Save is numbered as it begins. An own save that names files while that
+snackbar is up for the same Save adds them after the ones it names, so Save to
+theme on a part's notice and on the styles' at once end in "Saved to theme ·
+parts/header.html, theme.json" (`nameOwnFiles()`). Save anyway counts as the
+refused Save's, which it goes on with; a snackbar of a later Save, or one gone
+from the screen, is replaced instead. Reset says what it did under an id of
+its own, so its words stand beside a snackbar that names files.
+
+Each of them ends its Save when it is answered only if the Save is its own:
+when nothing else was saved in it and nothing else is saving, the editor's own
+Save included (`endSaveIfOwn()`). A Save from the panel that runs beside it,
+begun before it or after it, holds the panel's entities, so it is left to end
+with WordPress's notice of it; one it went on with, still waiting for a menu or
+for the Font Library's window to close, ends with that. A template created in
+the Site Editor is tagged with the id its answer names (`templateMadeBy()`),
+since its request names none, and its Save is its own when it held nothing but
+that template, which it saved before it had an id.
+
+The row's action says it is done with an event (`OWN_SAVE_ENDED`), naming the
+templates it sent, those that went through and the one refused, and the files
+they wrote. Its refusal its own snackbar says under an id of the plugin's, so
+that it is not taken for WordPress's word of the same failure. The monitor
+leaves the files of those templates for no other save to name and forgets a
+refusal of each, which for the one refused is said already and for the others
+no longer stands. It names the files the event hands over as any own save's,
+in the snackbar an own save of the same Save may already have up, and marks the
+event as handled; the row's action names them itself only when nothing did. A Save to theme
+on several rows stops at the first refusal and never sends the rows after it, so
+a refusal of one of those, from an earlier Save, stays on screen.
+
+When a Save begins and the last one is over, whatever began it, a refusal of
+the last one comes down at once if its entity holds no edits any more; when
+the last one goes on, nothing comes down as the Save begins. One whose entity
+is saved again stands until that save is answered, which then decides,
+whatever started the save. One whose entity the Save leaves out, unticked in
+the Save panel, comes down when the Save ends (`endSave()`), but only when
+WordPress's own notice ended it, which only the Save panel's Save and the
+editor's own Save raise, and only when the Save held more than menus: the
+panel still lists that entity as unsaved, and its reason is said again when it
+is saved, so a refusal of styles, or a part's "Nothing was saved", does not
+stand beside a Save that saved something else. The editor's own Save of a menu
+it has open, in Design → Navigation, is a Save of menus alone. Every other Save
+leaves what it did not save as it was: the Font Library's, Save to theme on a
+template or on styles, Reset, Save anyway, a save that follows a menu, and a
+save of menus alone. WordPress's notice is the sign, on 7.2 and on 6.8 alike, because nothing
+else marks a Save the person chose from the panel's list: the editor's
+`savePost()` runs only when that list includes the entity the editor has open,
+so whether the editor is saving says nothing of whether the panel did.
 
 **One notice on a customized template.** When the template or part open in the
 editor has `source: custom`, the switch is on and the theme can be written:
@@ -3384,7 +3584,8 @@ it says its own.
 
 **A refused save of styles** is said that way too, with Reload when the
 theme's files changed under the page, and WordPress's own notice of the same
-failure is taken down, on Design → Styles as in the canvas.
+failure is taken down by the same rule as a template's, on Design → Styles as
+in the canvas.
 
 **One notice on styles Save to theme would write.** In the Site Editor, when
 the server says Save to theme would change a file (above) and the styles have

@@ -5,10 +5,12 @@
  */
 
 import { dispatch } from '@wordpress/data';
+import { decodeEntities } from '@wordpress/html-entities';
 import { __ } from '@wordpress/i18n';
 import { upload } from '@wordpress/icons';
 
 import {
+	announceOwnSaveEnded,
 	canSaveToTheme,
 	isCustomizedTemplate,
 	refusalMessage,
@@ -40,10 +42,14 @@ export async function saveToTheme( items, { onActionPerformed } = {} ) {
 	const { saveEntityRecord } = dispatch( 'core' );
 	const { createErrorNotice, createSuccessNotice } =
 		dispatch( 'core/notices' );
+	const sent = [];
 	const paths = [];
 
 	try {
 		for ( const item of items ) {
+			// Counted before it is answered: a refusal of it is the one said below, and
+			// the rows after it are never sent.
+			sent.push( { name: item.type, key: item.id } );
 			const saved = await saveEntityRecord(
 				'postType',
 				item.type,
@@ -56,22 +62,28 @@ export async function saveToTheme( items, { onActionPerformed } = {} ) {
 			}
 		}
 	} catch ( error ) {
+		// Said as text, as WordPress says the words of a failure.
 		createErrorNotice(
-			refusalMessage( error ) ||
+			decodeEntities( refusalMessage( error ) ) ||
 				__(
 					'The template could not be saved to the theme.',
 					'pattern-builder'
 				),
-			{ type: 'snackbar' }
+			// An id of the plugin's, so it is not taken for WordPress's word of the failure.
+			{ type: 'snackbar', id: 'pattern-builder/save-to-theme-failed' }
 		);
 	}
 
+	// Named by the editor's monitor, beside what other own saves of the same Save wrote.
+	const named = announceOwnSaveEnded( sent, paths );
 	const message = savedToThemeMessage( paths );
 	if ( message ) {
-		createSuccessNotice( message, {
-			type: 'snackbar',
-			id: 'pattern-builder/saved-to-theme',
-		} );
+		if ( ! named ) {
+			createSuccessNotice( message, {
+				type: 'snackbar',
+				id: 'pattern-builder/saved-to-theme',
+			} );
+		}
 		onActionPerformed?.( items );
 	}
 }

@@ -139,6 +139,20 @@ export function isTemplateSaveRequest( options ) {
 }
 
 /**
+ * The site's Global Styles a request saves.
+ *
+ * @param {Object} options The options `apiFetch` was called with.
+ * @return {string|null} Its id, or null for a request that names none.
+ */
+export function stylesOfRequest( options ) {
+	const match = /\/wp\/v2\/global-styles\/(\d+)(\?|$)/.exec(
+		String( options?.path ?? options?.url ?? '' )
+	);
+
+	return match ? match[ 1 ] : null;
+}
+
+/**
  * Whether a request is one that saves the site's styles.
  *
  * @param {Object} options The options `apiFetch` was called with.
@@ -146,11 +160,10 @@ export function isTemplateSaveRequest( options ) {
  */
 export function isStylesSaveRequest( options ) {
 	const method = String( options?.method ?? 'GET' ).toUpperCase();
-	const target = String( options?.path ?? options?.url ?? '' );
 
 	return (
 		[ 'POST', 'PUT' ].includes( method ) &&
-		/\/wp\/v2\/global-styles\/\d+(\?|$)/.test( target )
+		stylesOfRequest( options ) !== null
 	);
 }
 
@@ -196,6 +209,32 @@ export const THEME_STYLES_CHANGED = 'pattern-builder-theme-styles-changed';
  */
 export function announceThemeStylesChanged() {
 	window.dispatchEvent( new window.CustomEvent( THEME_STYLES_CHANGED ) );
+}
+
+/**
+ * The event that says a save of templates to the theme made outside the Save panel is
+ * over, and has said what came of it in words of its own.
+ */
+export const OWN_SAVE_ENDED = 'pattern-builder-own-save-ended';
+
+/**
+ * Says a save of templates to the theme made outside the Save panel is over, so nothing
+ * of it is said again: neither the files those templates wrote nor why one was refused.
+ * The files it hands over are named where every own save's are, when the editor's
+ * monitor is there to name them.
+ *
+ * @param {{name: string, key: string}[]} records The templates it sent whose answer it
+ *                                                said, by post type and id.
+ * @param {string[]}                      paths   The files they wrote.
+ * @return {boolean} Whether the files were named.
+ */
+export function announceOwnSaveEnded( records, paths ) {
+	return ! window.dispatchEvent(
+		new window.CustomEvent( OWN_SAVE_ENDED, {
+			detail: { records, paths },
+			cancelable: true,
+		} )
+	);
 }
 
 /**
@@ -455,6 +494,32 @@ export function isTemplateCreateRequest( options ) {
 }
 
 /**
+ * The template a request that makes one made, as its answer names it.
+ *
+ * @param {Object} options  The options `apiFetch` was called with.
+ * @param {*}      response The parsed body of its response.
+ * @return {?{postType: string, id: string}} The template, or null for any other request
+ *                                           or an answer that names none.
+ */
+export function templateMadeBy( options, response ) {
+	if (
+		! isTemplateCreateRequest( options ) ||
+		typeof response?.id !== 'string'
+	) {
+		return null;
+	}
+
+	return {
+		postType: /\/wp\/v2\/templates\/?(\?|$)/.test(
+			String( options.path ?? options.url ?? '' )
+		)
+			? 'wp_template'
+			: 'wp_template_part',
+		id: response.id,
+	};
+}
+
+/**
  * The snackbar for one save, or several at once.
  *
  * @param {string[]} paths       The theme files written, as paths inside the theme.
@@ -517,6 +582,110 @@ export function refusalMessage( error ) {
 		! /<\/?[^>]*>/.test( error.message );
 
 	return isOurs || isPlainRefusal ? error.message : '';
+}
+
+/**
+ * The id WordPress gives the Site Editor's Save panel's notice, of a Save that went
+ * through or of one that failed.
+ */
+export const SAVE_PANEL_NOTICE = 'site-editor-save-success';
+
+/**
+ * Whether a notice is WordPress's own word that a save failed, when the refusals shown
+ * for the same Save already say why.
+ *
+ * The editor's notice of its own entity says that entity failed, so it goes when that
+ * entity was refused. The Save panel's stands for the whole Save, whatever words it
+ * carries, so it goes only when the Save had a refusal and every failure of it still
+ * standing is a refusal shown: a refusal since forgotten, because its entity went
+ * through on a second save, leaves nothing for it to say.
+ *
+ * @param {Object}                         notice                   A notice in the store.
+ * @param {Object}                         save                     The Save.
+ * @param {Map<string, {message: string}>} save.refusals            The refusals shown, by the `name/key` of what was refused.
+ * @param {Set<string>}                    save.refusedWords        The words of every refusal said in the Save, forgotten ones included.
+ * @param {string}                         save.currentPost         The editor's own entity, as `name/key`.
+ * @param {string}                         save.savingFailed        WordPress's "Saving failed.", in its own text domain.
+ * @param {boolean}                        save.everyFailureRefused Whether every entity of it that failed was refused.
+ * @param {Function}                       [save.decode]            Decodes HTML entities, which WordPress does to the words it says.
+ * @return {boolean} Whether the notice says no more than the refusals do.
+ */
+export function isRefusedFailure(
+	notice,
+	{
+		refusals,
+		refusedWords,
+		currentPost,
+		savingFailed,
+		everyFailureRefused,
+		decode = String,
+	}
+) {
+	if (
+		notice?.status !== 'error' ||
+		String( notice.id ).startsWith( 'pattern-builder/' )
+	) {
+		return false;
+	}
+
+	if ( notice.id === 'editor-save' ) {
+		return refusals.has( currentPost );
+	}
+
+	return (
+		refusedWords.size > 0 &&
+		everyFailureRefused &&
+		( notice.id === SAVE_PANEL_NOTICE ||
+			decode( String( notice.content ?? '' ) ) ===
+				decode( savingFailed ) ||
+			saysAny( notice, refusedWords, decode ) )
+	);
+}
+
+/**
+ * The words the Save panel's notice of a failed Save is to carry instead of its own,
+ * when it stays beside the refusals. On 7.2 it carries the first failure's words, which
+ * are often a refusal's already said, and leave unnamed what else failed.
+ *
+ * @param {Object}      notice            A notice in the store.
+ * @param {Object}      save              The Save.
+ * @param {Set<string>} save.refusedWords The words of every refusal said in the Save.
+ * @param {string}      save.otherWords   The words of its first failure that was not a refusal, if any had words.
+ * @param {string}      save.savingFailed WordPress's "Saving failed.", in its own text domain.
+ * @param {Function}    [save.decode]     Decodes HTML entities, which WordPress does to the words it says.
+ * @return {string} The words to say instead, decoded; empty to leave the notice as it is.
+ */
+export function panelWordsInstead(
+	notice,
+	{ refusedWords, otherWords, savingFailed, decode = String }
+) {
+	if (
+		notice?.id !== SAVE_PANEL_NOTICE ||
+		notice.status !== 'error' ||
+		! saysAny( notice, refusedWords, decode )
+	) {
+		return '';
+	}
+
+	const words = decode( otherWords || savingFailed );
+
+	return words === decode( String( notice.content ?? '' ) ) ? '' : words;
+}
+
+/**
+ * Whether a notice carries any of some words, each side with its entities decoded.
+ *
+ * @param {Object}      notice A notice in the store.
+ * @param {Set<string>} words  The words.
+ * @param {Function}    decode Decodes HTML entities.
+ * @return {boolean} Whether its content holds one of them.
+ */
+function saysAny( notice, words, decode ) {
+	const content = decode( String( notice?.content ?? '' ) );
+
+	return [ ...words ].some(
+		( message ) => message !== '' && content.includes( decode( message ) )
+	);
 }
 
 /**

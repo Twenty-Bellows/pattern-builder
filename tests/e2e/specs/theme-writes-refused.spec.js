@@ -483,6 +483,54 @@ for ( const host of HOSTS ) {
 			expect( await site.debugLog() ).toBe( '' );
 		} );
 
+		test( 'with Save goes to the theme on, says once why a template part and styles saved together were refused', async ( {
+			admin,
+			editor,
+			page,
+			site,
+		} ) => {
+			await site.setSaveToTheme( true );
+			await site.blockThemeWrites( host.blocked );
+			const before = await theme( site );
+
+			const id = await openSiteEditor( { admin, page } );
+			await editStyles( page, id, {
+				styles: { typography: { lineHeight: '1.9' } },
+			} );
+			await editor.canvas
+				.getByRole( 'document', { name: 'Block: Paragraph' } )
+				.filter( { hasText: 'Header tagline' } )
+				.fill( 'Not saved anywhere' );
+			await saveInSiteEditor( page );
+
+			await expect( said( page, host.reason ) ).toBeVisible();
+			await page.waitForFunction(
+				() =>
+					window.wp.data
+						.select( 'core' )
+						.__experimentalGetEntitiesBeingSaved().length === 0 &&
+					! window.wp.data.select( 'core/editor' ).isSavingPost()
+			);
+			expect(
+				await page.evaluate(
+					( reason ) =>
+						window.wp.data
+							.select( 'core/notices' )
+							.getNotices()
+							.filter( ( { content } ) =>
+								String( content ).includes( reason )
+							)
+							.map( ( { id: noticeId } ) => noticeId ),
+					host.reason
+				)
+			).toEqual( [ 'pattern-builder/styles-refused' ] );
+			await expect(
+				page.getByText( /Saving failed|Updating failed/ )
+			).toHaveCount( 0 );
+			expect( await theme( site ) ).toEqual( before );
+			expect( await site.debugLog() ).toBe( '' );
+		} );
+
 		test( 'with Save goes to the theme on, refuses a save of a font the styles use and copies nothing', async ( {
 			admin,
 			page,
