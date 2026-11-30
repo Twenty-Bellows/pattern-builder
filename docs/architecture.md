@@ -3315,7 +3315,10 @@ edits to styles made before the library was opened). A snackbar raised
 while the library is open sits under its window and is gone before anyone sees
 it, so a styles save that went to the theme while it is open
 (`isFontLibraryOpen()`) is named once the window is closed, in one message for
-everything the library saved.
+everything the library saved. Files are named only by a save that went through:
+what a Save that partly failed wrote, and what a save of the Font Library's
+answered after its window closed wrote, is named by no snackbar, its own or a
+later save's.
 
 **Why a save was refused.** WordPress says "Saving failed." and nothing more.
 The monitor shows the server's message for a refusal in plain words. A refusal
@@ -3357,8 +3360,10 @@ part of the same Save: its refusal stays on screen until it is answered, and is
 then replaced, taken down if the save went through, or left to WordPress's
 notice if it failed for another reason. A Save ends with WordPress's notice of
 it, whether it went through or failed, and one WordPress raises no notice for
-ends when it is answered: the Font Library's, Save to theme on a template or on
-styles, and Reset.
+ends when it is answered: Save to theme on a template or on styles, Reset, and a
+save of the Font Library's that wrote nothing to the theme or failed. One of the
+Font Library's that went to the theme ends when the library's window closes,
+where what it wrote is named.
 
 Whatever begins saving while nothing was saving begins a Save the person
 started: the editor's Save or the Save panel's, the Font Library, Save to theme
@@ -3402,12 +3407,19 @@ one goes on.
 The saves the plugin makes outside the Save panel say what came of them in
 words of their own, or in none: Save to theme on a list's row, on the notice
 of a customized template and on styles, and Reset. Each ends its Save when it
-is answered and leaves none of the files it wrote for another save to name. The
-row's action is a script module apart from the monitor, so it says it is done
-with an event (`OWN_SAVE_ENDED`), naming the templates it saved and the files
-it wrote; the monitor then also forgets a refusal of those templates, which
-the row's own snackbar has said already, under an id of the plugin's so that it
-is not taken for WordPress's word of the same failure.
+is answered and leaves none of the files it wrote for another save to name.
+Each save to the theme not yet named carries the entity that wrote it, and what
+one of these leaves unnamed is only what its own entities wrote, so a Save from
+the panel that runs beside Reset still names every file of its own. The row's
+action is a script module apart from the monitor, so it says it is done with an
+event (`OWN_SAVE_ENDED`), naming the templates it sent: those that went
+through, and the one refused, whose refusal its own snackbar says under an id
+of the plugin's so that it is not taken for WordPress's word of the same
+failure. The monitor leaves the files of those templates for no other save to
+name and forgets a refusal of each, which for the one refused is said already
+and for the others no longer stands. A Save to theme on several rows stops at
+the first refusal and never sends the rows after it, so a refusal of one of
+those, from an earlier Save, stays on screen.
 
 When a Save begins and the last one is over, whatever began it, a refusal of
 the last one comes down at once if its entity holds no edits any more; when
