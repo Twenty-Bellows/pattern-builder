@@ -4,7 +4,11 @@ import { useEffect } from '@wordpress/element';
 import { store as editorStore } from '@wordpress/editor';
 import { store as noticesStore } from '@wordpress/notices';
 
-import { themeWriteNote, themeWriteProblem } from '../utils/themeWrite';
+import {
+	templateSavesNote,
+	themeWriteNote,
+	themeWriteProblem,
+} from '../utils/themeWrite';
 
 /**
  * Says that the theme's files cannot be changed on this site, and why, before anyone does
@@ -14,11 +18,15 @@ import { themeWriteNote, themeWriteProblem } from '../utils/themeWrite';
  * @param {string} props.className Optional class for the notice.
  */
 export const ThemeWriteNotice = ( { className } ) => {
-	const problem = themeWriteProblem() || themeWriteNote();
+	const reason = themeWriteProblem() || themeWriteNote();
 
-	if ( ! problem ) {
+	if ( ! reason ) {
 		return null;
 	}
+
+	const problem = [ reason, templateSavesNote() ]
+		.filter( Boolean )
+		.join( ' ' );
 
 	return (
 		<Notice

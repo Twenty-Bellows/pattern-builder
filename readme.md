@@ -7,7 +7,9 @@ WordPress 7.2, the plugin's screen under Appearance before it — edited in the
 WordPress editor, and optionally shared through
 [patternbuilderwp.com](https://patternbuilderwp.com).
 Patterns a plugin registers are browsable beside them; copying one into the
-theme, with the patterns it places, makes it yours to edit.
+theme, with the patterns it places, makes it yours to edit. On a development or
+staging site, saving a template or a template part in the Site Editor writes
+the theme's file.
 
 Agents can drive the same operations, and read and write the theme's templates
 and template parts, through WordPress core's Abilities API, and as MCP tools

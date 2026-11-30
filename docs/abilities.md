@@ -321,7 +321,13 @@ from the media library into the theme's `assets/media`, as it moves images into
 `core/block` is the one thing refused rather than removed,
 `pattern_builder_site_pattern_in_theme` (400), naming the site pattern: store it
 as a theme pattern and reference it with `core/pattern`. A user pattern
-(`source: "user"`) is written as sent.
+(`source: "user"`) is written as sent. The same write takes out a
+`Template Media:` line, the mark of a pattern a template save made of its media,
+so a pattern an agent updated is the agent's work from then on: a template save
+never writes over it or reuses it
+([`architecture.md`](architecture.md#nothing-of-this-sites-is-written)). A
+rename, which changes the `Title:` line alone, leaves the line, and the new
+title already makes the pattern no longer the one that save made.
 
 A reference resolves through the registry *or* the theme's files, because a
 pattern written a request ago is registered only on the next `init` — which is
@@ -684,6 +690,11 @@ can ([below](#two-things-deliberately-absent)).
 describes. Every one takes a `type`, `"template"` or `"template-part"`, and a
 `slug`, the filename without `.html`.
 
+A person reaches the same store without an ability: while its switch is on, the
+Site Editor's Save writes a template or a part to its file
+([`architecture.md`](architecture.md#save-goes-to-the-theme)). The abilities
+don't depend on the switch.
+
 **What a read returns is what renders**, resolved in core's order: a Site Editor
 customization, then the active theme's file, then the parent's, then a template
 a plugin registered. Each says which in `source` (`custom`, `theme` or `plugin`),
@@ -732,9 +743,26 @@ as `pb_template_has_php`: a template is read as text and never run. Warnings, ne
 theme: a `core/navigation` or `core/block` pointing at a row by its database ID,
 or a `core/query` that doesn't inherit the request's query and filters by
 `taxQuery`, `author`, `exclude` or `parents` (`template_database_id`), and
-images placed in the template rather than in a pattern, which is the only way
-to reach the theme's own assets from a template (`template_media`). The
-composition warnings carry over.
+media still named as this site's, by a media library ID or by an address on
+this site that is no file to move (`template_media`). The composition warnings
+carry over.
+
+**A picture placed in a template is moved into a pattern, as the Site Editor's
+Save moves it.** `create-template` and `update-template` hand the checked markup
+to `Pattern_Builder_Save_To_Theme::with_media_in_patterns()` before the store
+writes it: each block that shows a file of this site's media library, or of the
+theme, becomes a pattern made for the template, with its file in the theme's
+`assets`, and the template is written referencing it
+([`architecture.md`](architecture.md#nothing-of-this-sites-is-written)). The
+answer carries a `template_media_moved` warning for each, `get-template` then
+returns the reference, and writing that back makes nothing more. A file that is
+not on this site's disk refuses the write, as `pattern_builder_site_data`, and
+when the store then refuses the template or throws, what was made for it is
+taken back (`undo_media_patterns()`), unless the template's file was written
+before the store failed: the file references those patterns then, and they
+stay. Nothing else of the Site Editor's save is applied to
+an agent's markup: references are not restored, menus are not written in and
+links are not rewritten, since an agent writes the markup it means.
 
 **`delete-template` removes everything of the active theme's own**: its file,
 any customization, and its `theme.json` entry, and answers `now`, what renders

@@ -234,7 +234,7 @@ class Pattern_Builder_Template_Store {
 			$meta = $this->with_customization_metadata( $post_type, $slug, $meta, $customization );
 		}
 
-		$written = Pattern_Builder_Security::safe_file_write( $path, $content, $this->own_folders() );
+		$written = Pattern_Builder_Security::safe_file_replace( $path, $content, $this->own_folders() );
 		if ( is_wp_error( $written ) ) {
 			return $written;
 		}
@@ -256,6 +256,24 @@ class Pattern_Builder_Template_Store {
 			'folded'   => $folded,
 			'warnings' => $warnings,
 		);
+	}
+
+	/**
+	 * Whether a template or template part could be written now, for a caller with other
+	 * files to write first: who is asking, the slug, the theme, and the guard.
+	 *
+	 * @param string $type "template" or "template-part".
+	 * @param string $slug Template slug.
+	 * @return true|WP_Error
+	 */
+	public function can_write( $type, $slug ) {
+		$post_type = self::post_type( $type );
+		$refused   = $this->refuse_write( $post_type, $slug );
+		if ( is_wp_error( $refused ) ) {
+			return $refused;
+		}
+
+		return Pattern_Builder_Security::guard_theme_write( $this->own_path( $post_type, $slug ) );
 	}
 
 	/**

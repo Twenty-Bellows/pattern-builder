@@ -457,17 +457,22 @@ class Test_Site_Editor extends Pattern_Test_Case {
 	}
 
 	/**
-	 * The actions of template parts, which share the screen, are not touched.
+	 * The actions of template parts, which share the screen, are not touched by what is done
+	 * for patterns: beside core's there is only Save to theme, which is a template part's own.
 	 */
 	public function test_leaves_template_part_actions_alone() {
 		$this->require_entity_apis();
 		$this->fresh_actions();
 
 		foreach ( wp_get_registered_entity_actions( 'postType', 'wp_template_part' ) as $action ) {
-			$this->assertSame( 'core', $action['origin']['registeredBy'], $action['id'] );
+			if ( 'pattern-builder-save-to-theme' !== $action['id'] ) {
+				$this->assertSame( 'core', $action['origin']['registeredBy'], $action['id'] );
+			}
 		}
 		foreach ( array_column( wp_get_registered_entity_action_modules( 'postType', 'wp_template_part' ), 'id' ) as $module ) {
-			$this->assertStringStartsWith( '@wordpress/', $module );
+			if ( Pattern_Builder_Site_Editor::TEMPLATE_ACTIONS_MODULE !== $module ) {
+				$this->assertStringStartsWith( '@wordpress/', $module );
+			}
 		}
 	}
 
@@ -557,6 +562,76 @@ class Test_Site_Editor extends Pattern_Test_Case {
 			$this->assertNotContains( 'pattern-builder', $field['origin']['updatedBy'] ?? array(), $field['id'] );
 		}
 		$this->assertNotContains( Pattern_Builder_Site_Editor::FIELDS_MODULE, array_column( wp_get_registered_entity_field_modules( 'postType', 'wp_template_part' ), 'id' ) );
+	}
+
+	/**
+	 * Save to theme is the list's alone, and is defined only for someone who can edit the
+	 * theme, while saving goes to the theme and the theme can be written.
+	 */
+	public function test_defines_save_to_theme_for_the_list_while_saves_go_to_a_writable_theme() {
+		$save_to_theme = '\\TwentyBellows\\PatternBuilder\\Pattern_Builder_Save_To_Theme';
+		$save_to_theme::set_enabled( true );
+
+		$this->assertSame(
+			array(
+				array(
+					'id'      => 'pattern-builder-save-to-theme',
+					'label'   => 'Save to theme',
+					'context' => 'list',
+				),
+			),
+			Pattern_Builder_Site_Editor::template_action_definitions()
+		);
+
+		$save_to_theme::set_enabled( false );
+		$this->assertSame( array(), Pattern_Builder_Site_Editor::template_action_definitions(), 'With the switch off.' );
+		$save_to_theme::set_enabled( true );
+
+		add_filter( 'file_mod_allowed', '__return_false' );
+		$this->assertSame( array(), Pattern_Builder_Site_Editor::template_action_definitions(), 'With a theme that cannot be written.' );
+		remove_filter( 'file_mod_allowed', '__return_false' );
+
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->assertSame( array(), Pattern_Builder_Site_Editor::template_action_definitions(), 'For someone who cannot edit the theme.' );
+
+		delete_option( $save_to_theme::OPTION );
+	}
+
+	/**
+	 * It is registered on templates and on template parts, beside core's Reset, with the
+	 * module that decides which rows it is offered on, and on nothing else.
+	 */
+	public function test_registers_save_to_theme_on_templates_and_parts() {
+		$this->require_entity_apis();
+		$this->built_asset( Pattern_Builder_Site_Editor::MODULES[ Pattern_Builder_Site_Editor::TEMPLATE_ACTIONS_MODULE ] );
+		\TwentyBellows\PatternBuilder\Pattern_Builder_Save_To_Theme::set_enabled( true );
+		$this->fresh_actions();
+
+		foreach ( array( 'wp_template', 'wp_template_part' ) as $post_type ) {
+			$actions = array_column( wp_get_registered_entity_actions( 'postType', $post_type ), null, 'id' );
+
+			$this->assertArrayHasKey( 'reset-post', $actions, 'Core’s Reset is still there.' );
+			$this->assertSame( 'list', $actions['pattern-builder-save-to-theme']['context'] );
+			$this->assertSame( array( 'registeredBy' => 'pattern-builder' ), $actions['pattern-builder-save-to-theme']['origin'] );
+
+			$modules = array_column( wp_get_registered_entity_action_modules( 'postType', $post_type ), 'actions', 'id' );
+
+			$this->assertSame( array( 'pattern-builder-save-to-theme' ), $modules[ Pattern_Builder_Site_Editor::TEMPLATE_ACTIONS_MODULE ] );
+		}
+
+		$this->assertArrayNotHasKey( 'pattern-builder-save-to-theme', array_column( wp_get_registered_entity_actions( 'postType', 'wp_block' ), null, 'id' ) );
+		delete_option( \TwentyBellows\PatternBuilder\Pattern_Builder_Save_To_Theme::OPTION );
+	}
+
+	/**
+	 * The modules are told whether Save goes to the theme and whether the theme can be
+	 * written, which is what a row's Save to theme is offered on.
+	 */
+	public function test_module_data_carries_the_switch() {
+		$data = Pattern_Builder_Site_Editor::module_data( array() );
+
+		$this->assertSame( \TwentyBellows\PatternBuilder\Pattern_Builder_Save_To_Theme::client_state(), $data['saveToTheme'] );
+		$this->assertArrayHasKey( 'allowed', $data['themeWrite'] );
 	}
 
 	/**

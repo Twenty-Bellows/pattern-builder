@@ -409,7 +409,11 @@ class Pattern_Builder_Site_Data {
 			return $html;
 		}
 
-		if ( false === strpos( $html, '<img' ) && false === strpos( $html, '<a' ) ) {
+		// A fixed or repeated Cover shows its picture as a background, on a div that carries
+		// the attachment's class as its image would.
+		$is_cover_div = 'core/cover' === $name && false !== strpos( $html, 'wp-block-cover__image-background' );
+
+		if ( false === strpos( $html, '<img' ) && false === strpos( $html, '<a' ) && ! $is_cover_div ) {
 			return $html;
 		}
 
@@ -417,10 +421,24 @@ class Pattern_Builder_Site_Data {
 		$is_gallery = 'core/gallery' === $name;
 
 		return preg_replace_callback(
-			'/<(img|a)\b((?:[^>"\']++|"[^"]*+"|\'[^\']*+\')*+)>/i',
+			'/<(img|a' . ( $is_cover_div ? '|div' : '' ) . ')\b((?:[^>"\']++|"[^"]*+"|\'[^\']*+\')*+)>/i',
 			static function ( $matches ) use ( &$frame, $is_media, $is_gallery ) {
 				$tag        = strtolower( $matches[1] );
 				$attributes = $matches[2];
+
+				if ( 'div' === $tag ) {
+					if ( $frame['seen'] || ! preg_match( '/\sclass="[^"]*\bwp-block-cover__image-background\b/', $attributes ) ) {
+						return $matches[0];
+					}
+
+					$frame['seen'] = true;
+					$drop          = array();
+					foreach ( $frame['ids'] as $id ) {
+						$drop[] = 'wp-image-' . $id;
+					}
+
+					return '<' . $matches[1] . self::without_classes( $attributes, $drop ) . '>';
+				}
 
 				if ( 'a' === $tag ) {
 					if ( $is_media && $frame['media'] && ! $frame['seen'] ) {

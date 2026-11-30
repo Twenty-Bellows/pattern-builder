@@ -814,6 +814,9 @@ class Pattern_Builder_API {
 	 * Re-writes every theme pattern file, applying localization and image import options
 	 * across the whole theme at once.
 	 *
+	 * Nobody is editing any one pattern here, so a pattern a save made of a template's media
+	 * keeps the line that says so, and stays the template's own.
+	 *
 	 * @param \WP_REST_Request $request The request.
 	 * @return WP_REST_Response
 	 */
@@ -836,7 +839,7 @@ class Pattern_Builder_API {
 		foreach ( $patterns as $pattern ) {
 			try {
 				$removed = array();
-				$result  = $this->store->update_theme_pattern( $pattern, $options, $removed );
+				$result  = $this->store->update_theme_pattern( $pattern, $options + array( 'template_media' => Pattern_File_Store::has_template_media_line( $pattern ) ), $removed );
 
 				if ( is_wp_error( $result ) ) {
 					$errors[] = array(

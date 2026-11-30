@@ -47,6 +47,11 @@ class Pattern_Builder_Site_Editor {
 	const FIELDS_MODULE = '@pattern-builder/pattern-fields';
 
 	/**
+	 * The script module holding the JavaScript half of the action on templates and parts.
+	 */
+	const TEMPLATE_ACTIONS_MODULE = '@pattern-builder/template-actions';
+
+	/**
 	 * The script module holding the JavaScript half of a theme pattern's settings, which the
 	 * editor of one lists in its own settings sidebar.
 	 */
@@ -62,11 +67,12 @@ class Pattern_Builder_Site_Editor {
 	 * The plugin's script modules, as id => path below `build/` without its extension.
 	 */
 	const MODULES = array(
-		self::ACTIONS_MODULE        => 'site-editor/pattern-actions',
-		self::CORE_ACTIONS_MODULE   => 'site-editor/core-pattern-actions',
-		self::FIELDS_MODULE         => 'site-editor/pattern-fields',
-		self::SETTINGS_MODULE       => 'site-editor/pattern-settings-fields',
-		self::EDITOR_ACTIONS_MODULE => 'site-editor/theme-pattern-actions',
+		self::ACTIONS_MODULE          => 'site-editor/pattern-actions',
+		self::CORE_ACTIONS_MODULE     => 'site-editor/core-pattern-actions',
+		self::FIELDS_MODULE           => 'site-editor/pattern-fields',
+		self::SETTINGS_MODULE         => 'site-editor/pattern-settings-fields',
+		self::EDITOR_ACTIONS_MODULE   => 'site-editor/theme-pattern-actions',
+		self::TEMPLATE_ACTIONS_MODULE => 'site-editor/template-actions',
 	);
 
 	/**
@@ -113,6 +119,7 @@ class Pattern_Builder_Site_Editor {
 		add_action( 'wp_entity_actions_api_init', array( $this, 'register_actions' ), -1 );
 		add_action( 'wp_entity_actions_api_init', array( $this, 'narrow_core_duplicate' ) );
 		add_action( 'wp_entity_fields_api_init', array( $this, 'update_fields' ) );
+		add_action( 'wp_entity_actions_api_init', array( $this, 'register_template_actions' ) );
 		// After anyone else has registered an action for a theme pattern, so that none is left.
 		add_action( 'wp_entity_actions_api_init', array( $this, 'register_theme_pattern_actions' ), PHP_INT_MAX );
 		add_action( 'wp_entity_fields_api_init', array( $this, 'register_pattern_settings' ) );
@@ -315,6 +322,49 @@ class Pattern_Builder_Site_Editor {
 				array( 'id' => 'sync-status' ),
 			),
 			self::FIELDS_MODULE
+		);
+	}
+
+	/**
+	 * Registers Save to theme on the rows of templates and template parts. Which rows it is
+	 * offered on is the module's to say: the ones with something saved on the site.
+	 *
+	 * @return void
+	 */
+	public function register_template_actions(): void {
+		$actions = self::template_action_definitions();
+		if ( ! $actions || ! self::has_module( self::TEMPLATE_ACTIONS_MODULE ) ) {
+			return;
+		}
+
+		foreach ( Pattern_Builder_Template_Store::POST_TYPES as $post_type ) {
+			wp_register_entity_actions( self::ORIGIN, self::ENTITY_KIND, $post_type, $actions, self::TEMPLATE_ACTIONS_MODULE );
+		}
+	}
+
+	/**
+	 * The action the plugin adds to templates and template parts: Save to theme, for someone
+	 * who can edit the theme, while saving goes to the theme and the theme can be written.
+	 *
+	 * It is the list's alone. In the editor the same action would save the row stored on the
+	 * site, not the edits on screen, and the notice there saves what is on screen.
+	 *
+	 * @return array[] The definitions; none for anyone else.
+	 */
+	public static function template_action_definitions(): array {
+		if ( ! current_user_can( 'edit_theme_options' )
+			|| ! Pattern_Builder_Save_To_Theme::is_enabled()
+			|| ! Pattern_Builder_Security::theme_write_status()['allowed']
+		) {
+			return array();
+		}
+
+		return array(
+			array(
+				'id'      => 'pattern-builder-save-to-theme',
+				'label'   => __( 'Save to theme', 'pattern-builder' ),
+				'context' => 'list',
+			),
 		);
 	}
 
@@ -609,6 +659,7 @@ class Pattern_Builder_Site_Editor {
 				'adminEditorUrl' => admin_url( 'themes.php?page=pattern-builder' ),
 				'restNamespace'  => 'pattern-builder/v1',
 				'stylesheet'     => get_stylesheet(),
+				'saveToTheme'    => Pattern_Builder_Save_To_Theme::client_state(),
 				'themeWrite'     => Pattern_Builder_Security::theme_write_status(),
 			)
 		);

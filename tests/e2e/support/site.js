@@ -163,12 +163,55 @@ class Site {
 	}
 
 	/**
+	 * Writes a pattern, a template or a template part into the site's copy of
+	 * the theme, as someone editing the theme's files would. It lasts until
+	 * the next reset.
+	 *
+	 * @param {string} path    Path inside the theme, such as `patterns/hero.php`.
+	 * @param {string} content What the file holds.
+	 */
+	async writeThemeFile( path, content ) {
+		await this.requestUtils.rest( {
+			method: 'POST',
+			path: `${ HELPER }/theme-file`,
+			data: { path, content },
+		} );
+	}
+
+	/**
 	 * Lists every file of the active theme.
 	 *
 	 * @return {Promise<string[]>} Paths inside the theme, sorted.
 	 */
 	async themeFiles() {
 		return this.requestUtils.rest( { path: `${ HELPER }/theme-files` } );
+	}
+
+	/**
+	 * Lists the posts of one type the database holds, whatever their status: the rows a
+	 * template or a template part saved on the site is kept as, for one.
+	 *
+	 * @param {string} type A post type, such as `wp_template_part`.
+	 * @return {Promise<{id: number, name: string, status: string}[]>} The posts.
+	 */
+	async posts( type ) {
+		return this.requestUtils.rest( {
+			path: `${ HELPER }/posts`,
+			params: { type },
+		} );
+	}
+
+	/**
+	 * Turns Save goes to the theme on or off, as its toggle does.
+	 *
+	 * @param {boolean} enabled Whether saving a template writes the theme's file.
+	 */
+	async setSaveToTheme( enabled ) {
+		await this.requestUtils.rest( {
+			method: 'POST',
+			path: '/pattern-builder/v1/save-to-theme',
+			data: { enabled },
+		} );
 	}
 
 	/**

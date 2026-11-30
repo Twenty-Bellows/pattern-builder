@@ -10,6 +10,7 @@ import { EditorSidePanel } from './components/EditorSidePanel';
 import { CreateThemePatternMenu } from './components/CreateThemePatternMenuItem';
 import { PatternPanelAdditionsPlugin } from './components/PatternPanelAdditions';
 import { PatternSaveMonitor } from './utils/patternSaveMonitor';
+import { SaveToThemeMonitor } from './components/SaveToThemeMonitor';
 import { registerEditPatternToolbarButton } from './components/EditPatternToolbarButton';
 import { registerPatternPostContent } from './components/PatternPostContent';
 import { registerPatternBlockSettings } from './components/PatternBlockSettings';
@@ -34,4 +35,8 @@ registerPlugin( 'pattern-builder-pattern-panel-additions', {
 
 registerPlugin( 'pattern-builder-save-monitor', {
 	render: PatternSaveMonitor,
+} );
+
+registerPlugin( 'pattern-builder-save-to-theme', {
+	render: SaveToThemeMonitor,
 } );

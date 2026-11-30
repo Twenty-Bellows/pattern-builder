@@ -11,7 +11,8 @@ browses the read-only ones a plugin registers beside them — copying one into t
 theme with the patterns it places — and connects to
 [patternbuilderwp.com](https://patternbuilderwp.com) for sharing them. Through
 its abilities, an agent can also read and write the theme's templates and
-template parts.
+template parts, and while its switch is on the Site Editor's own Save writes
+them to the theme's files.
 
 - **Requires:** WordPress 6.8+, PHP 7.4+ · **License:** GPL-2.0-or-later
 - **Issues:** https://github.com/twenty-bellows/pattern-builder/issues
@@ -127,8 +128,64 @@ version to agree in all four places it is read from: `package.json`, readme.txt'
 The things that bite. Each is expanded in the document beside it.
 
 - **Theme pattern files are the single source of truth.** Nothing is mirrored
-  into the database and no core REST route is intercepted.
-  ([architecture](docs/architecture.md))
+  into the database, and no core REST route is intercepted but one: saving a
+  template or a template part, which `Pattern_Builder_Save_To_Theme` answers by
+  writing the theme's file while its switch is on. That class is the only place
+  a core route is answered. ([architecture](docs/architecture.md#save-goes-to-the-theme))
+- **A save that goes to the theme never falls back to the database**, never
+  writes this site's addresses or database IDs into the file, and leaves the
+  theme as it found it when it fails. The switch is the
+  `pattern_builder_save_to_theme` option: until someone sets it, on only in
+  `local`, `development` and `staging` environments, never on a network, and
+  not while the theme can't be written.
+  ([architecture](docs/architecture.md#save-goes-to-the-theme))
+- **A change is never taken for the pattern.** A pattern the editor was sent as
+  a copy goes back as a reference only while its blocks equal the pattern's, by
+  name, by attributes under their keys, by HTML and by inner blocks. They are
+  compared with the editor's own writing of the pattern, which the editor sends
+  with the save, and with the pattern's file where it sent none. What may be
+  evened out is a short table of what the editor does only once it shows a
+  block, each row with a capture or a test behind it; anything else is a
+  difference, which costs a reference and says so. The other mistake replaces
+  someone's work with the reference, and nothing keeps a copy. A witness can
+  only put back a reference the file had.
+  ([architecture](docs/architecture.md#references-are-restored))
+- **A save nobody asked for changes nothing but a menu, and no save writes over
+  a file its editor never saw.** The editor's script saves a template by itself
+  in one case, after a menu shown in that template's own blocks was changed,
+  and the server writes it only if the file is the one that editor read and
+  nothing but the menus its Navigation blocks name would differ. Every editor
+  save says which file it read, and which file of each of the template's media
+  patterns, and is refused when the file has changed, or one of those patterns
+  has and the save would do anything but keep its reference to it. One refusal
+  names every such file; a person can then choose to save anyway, which
+  overrides the refusal for exactly those files as they are, and the script's
+  own save cannot.
+  A file moved into `assets` never replaces a different file of the same name.
+  ([architecture](docs/architecture.md#save-goes-to-the-theme))
+- **A save to the theme writes over a pattern only if it made it.** A pattern
+  made of a template's media is named `template-media-…` and its header names
+  the template; it is written over or reused for that template alone, while its
+  header is still exactly the one written for it, nothing else places it, and
+  its file is the one the editor read. Every write Pattern Builder makes of one
+  pattern takes the header's `Template Media:` line out, so a pattern a person
+  edited there, if only its blocks, is theirs; re-writing every pattern of the
+  theme at once keeps the line where it was. Anything else gets a new pattern; a
+  pattern someone wrote or made their own is never written over, and an
+  untouched one stays the reference it was.
+  ([architecture](docs/architecture.md#nothing-of-this-sites-is-written))
+- **A template shows a picture by way of a pattern.** A template file cannot
+  load a file from the theme, so a save never writes this site's address for a
+  picture and never refuses one that can be moved: the block that shows it
+  becomes a pattern made for the template, written through
+  `update_theme_pattern()`, and the template references it. The Site Editor's
+  Save and the agent's `create-template` and `update-template` do this by the
+  same code. A picture refuses a save only when it cannot be moved: its file is
+  not on this site's disk, belongs to another theme, is of a kind the media
+  library does not accept, or the theme's `assets` folder would not take it; or
+  it is under `wp-content`, `wp-includes` or `wp-admin` and in neither the media
+  library nor a theme, as a plugin's file is.
+  ([architecture](docs/architecture.md#nothing-of-this-sites-is-written))
 - **The vendored runtime must stay logic-identical** to
   [synced-patterns-for-themes](https://github.com/Twenty-Bellows/synced-patterns-for-themes):
   `Pattern_Block`, `Pattern_Resolver`, `Block_Markup`,

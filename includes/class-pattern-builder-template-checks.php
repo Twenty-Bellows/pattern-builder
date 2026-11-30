@@ -312,8 +312,9 @@ class Pattern_Builder_Template_Checks {
 	}
 
 	/**
-	 * Images placed directly in a template, which can only point at this site's media library
-	 * or at an absolute URL, since a template file has no PHP to reach the theme's own assets.
+	 * Media a template still names as this site's: by a media library ID, or by an address
+	 * on this site. A write moves a file of the media library into a pattern of the theme,
+	 * so what is left is what could not be a file to move.
 	 *
 	 * @param array $blocks Parsed blocks.
 	 * @return array[] Warnings: one, naming the blocks, or none.
@@ -328,7 +329,12 @@ class Pattern_Builder_Template_Checks {
 			}
 
 			foreach ( self::MEDIA_ATTRIBUTES[ $name ] as $attribute ) {
-				if ( ! empty( $block['attrs'][ $attribute ] ) ) {
+				if ( empty( $block['attrs'][ $attribute ] ) ) {
+					continue;
+				}
+
+				$value = $block['attrs'][ $attribute ];
+				if ( ! is_string( $value ) || Pattern_Builder_Site_Data::site_urls( $value ) ) {
 					$found[ $name ] = true;
 					break;
 				}
@@ -344,7 +350,7 @@ class Pattern_Builder_Template_Checks {
 				'code'    => 'template_media',
 				'message' => sprintf(
 					/* translators: %s: block names, comma separated. */
-					__( 'The template places images directly (%s). A template file is plain HTML, so an image in it is a URL or media library ID on this site, and it will not travel with the theme. Put the imagery in a pattern, which can point at the theme\'s own assets, and reference the pattern here.', 'pattern-builder' ),
+					__( 'The template names media as this site\'s (%s): by a media library ID, or by an address on this site that is not a file of the media library or the theme. A template file is plain HTML, so neither will travel with the theme. A file of the media library is moved into a pattern when the template is written; put anything else in the theme\'s own folder and name it from a pattern.', 'pattern-builder' ),
 					implode( ', ', array_keys( $found ) )
 				),
 			),

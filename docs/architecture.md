@@ -6,8 +6,10 @@ the patternbuilderwp.com integration is [`cloud.md`](cloud.md).
 ## The idea
 
 Theme pattern files are the single source of truth. Nothing is mirrored into the
-database, no core REST route is intercepted, and a synced pattern is referenced
-by its slug rather than by a post ID.
+database, a synced pattern is referenced by its slug rather than by a post ID,
+and no core REST route is intercepted but one: saving a template or a template
+part, which [writes the theme's file](#save-goes-to-the-theme) while a switch
+is on.
 
 Two constraints shaped the design, and each is answered with a mechanism core
 already uses elsewhere.
@@ -1527,7 +1529,7 @@ delete is still asked about. The parameter is not core's `force`, which on a
 course by clients that mean nothing more than that.
 
 A user pattern is deleted through core's own `wp/v2/blocks` route, as it always
-was, because no core route is intercepted. So for a user pattern the question
+was, because that route is not intercepted. So for a user pattern the question
 is the client's to ask, with the instances route; `delete_pattern()` enforces
 it for callers on the server. `usePatternActions` asks the instances route
 for either kind, deletes straight away when the answer is empty, and otherwise
@@ -1667,7 +1669,12 @@ it could not be.
 the order it was written. Preserved rather than parsed, because a docblock tail
 is freeform: tags, a note to the next reader, a license paragraph. A user
 pattern has no file and so always has an empty one, and nothing carries it to
-the cloud, where a tag naming this theme would be wrong in anybody else's.
+the cloud, where a tag naming this theme would be wrong in anybody else's. One
+line of it is not kept: `Template Media:`, which marks a pattern a template save
+made of its media, goes on every write of one pattern but that save's, so a
+pattern someone wrote again through Pattern Builder is no longer one a template
+save may write over ([below](#nothing-of-this-sites-is-written)). Re-writing
+every pattern of the theme at once keeps it where the file had it.
 
 The value is free text from the editor written into a PHP comment, so the
 writer breaks apart the one sequence that escapes one rather than refusing the
@@ -1689,7 +1696,7 @@ and a list of what it took out.
 
 | Removed | From |
 |---|---|
-| The attachment: `id`, `mediaId`, `ids`, and the `wp-image-N` class of that attachment on the block's own image | Image, Cover, Media & Text, Video, Audio, File, Playlist Track, Gallery |
+| The attachment: `id`, `mediaId`, `ids`, and the `wp-image-N` class of that attachment on the block's own image, or on the `div` a fixed or repeated Cover shows its picture on | Image, Cover, Media & Text, Video, Audio, File, Playlist Track, Gallery |
 | `mediaLink`, and the image's `size-…` class | Media & Text |
 | `data-id` and `wp-image-N` on the images of a gallery saved before galleries nested Image blocks | Gallery with `ids` |
 | `style.background.backgroundImage.id` | Any block with a background image |
@@ -1738,8 +1745,10 @@ written back as `[]`.
 in the browser, by comparing the stored markup with what the block's `save()`
 writes for the stored attributes, so taking an attribute away means taking away
 what `save()` wrote because of it. Three blocks write the attachment into their
-markup: Image and Cover as `wp-image-N` on the `img`, and Media & Text as that
-class and a `size-…` class it writes only while it has a `mediaId`. Every other
+markup: Image and Cover as `wp-image-N` on the `img`, a fixed or repeated Cover
+as the same class on the `div` whose background is the picture, and Media &
+Text as that class and a `size-…` class it writes only while it has a
+`mediaId`. Every other
 attribute in the table is read by PHP at render or by the editor, and leaves no
 mark. `tests/php/fixtures/site-data-cases.json` holds each case as exact markup
 before and after; the PHP suite holds `strip()` to it, and
@@ -1866,16 +1875,26 @@ out, and what every theme save writes back through `restore_theme_file_links()`.
 That step runs before the import and turns each URL of a file in the active
 theme or its parent back into the call, so the theme's own files are never
 fetched or copied on a save. Both read the same places: a `src`, an `href`, a
-`poster` or an `object`'s `data` in the markup, and a block's `url`, `src`,
-`href`, `poster` or `image` attribute.
+`poster` or an `object`'s `data` in the markup, a `url(…)` in a style written
+into the markup, which is how a fixed or repeated cover names its picture, and a
+block's `url`, `src`, `href`, `poster` or `image` attribute.
 
 The import moves what a pattern shows into the theme. An image from anywhere on
 this site goes to `assets/images`, as it always did. A video, an audio file, a
 download or anything else the media library holds goes to `assets/media`
 (`Pattern_Builder_Assets::THEME_MEDIA_DIR`), when it comes out of the uploads
 folder and is a type WordPress accepts; a poster is an image and goes with the
-images. Each file is fetched once however often the markup names it, through
-the guard like every theme write. One that can't be fetched stays where it is
+images. Each file is brought in once however often the markup names it, through
+the guard like every theme write. A file of the media library that is on this
+server's disk is copied from there; only one that is not, as with media kept on
+another host, is fetched over HTTP, since a site cannot always reach itself. It keeps its name, unless a different file is
+already in the theme under that name: then it takes the name with a number
+(`hero-2.jpg`), so the theme's own picture, or another pattern's, is never
+written over; a file that is byte for byte the one already there is not copied
+again. Every theme pattern write goes through this: a save in Pattern Builder,
+Create theme pattern, a move to the theme, a duplicate, a copy of a plugin's
+pattern, a pattern installed from the cloud, the abilities that write a
+pattern, and a template's save. One that can't be fetched stays where it is
 and is reported as still pointing at this site
 ([above](#what-a-theme-write-removes)). `get_theme_file_uri()` falls back to the parent theme's file, so one call
 covers a child theme and its parent. The one exception is a parent's file that
@@ -1979,9 +1998,10 @@ binding, or in a new shape added to `written_call_shapes()` in code.
 
 Templates and template parts are files too, and the same rule holds for them:
 the theme's file is what Pattern Builder writes, and nothing it writes lands
-anywhere else. They are reached only through the abilities
-([`abilities.md`](abilities.md#templates-and-template-parts)); there is no
-editing surface for them here, because the Site Editor already is one.
+anywhere else. An agent reaches them through the abilities
+([`abilities.md`](abilities.md#templates-and-template-parts)), and a person
+through the Site Editor's own Save ([below](#save-goes-to-the-theme)); there is
+no editing surface for them here, because the Site Editor already is one.
 
 `Pattern_Builder_Template_Store` is the one door, the way
 `update_theme_pattern()` is for patterns. It asks the guard
@@ -2033,6 +2053,816 @@ as itself. Deleting removes
 the active theme's file, any customization and, when nothing of the slug is left
 to render, that entry. It refuses the last `index.html`, without which WordPress
 stops treating the theme as a block theme. A template a plugin registered is read-only, as a plugin pattern is.
+
+## Save goes to the theme
+
+While the switch is on, saving a template or a template part in the Site Editor
+writes the theme's file. There is no export step, and nothing is left in the
+database to render in place of the file afterwards. The person uses WordPress's
+own Save.
+
+**This is the one core route the plugin intercepts**, and
+`Pattern_Builder_Save_To_Theme` is the one place it happens. It filters
+`rest_dispatch_request`, which WordPress asks after it has validated the request
+and run the route's permission check, and before `rest_request_after_callbacks`.
+So core still decides who may save and what a valid request is, `Editor_Support`
+still recomposes the response for the editor, and only the controller's callback
+is replaced. The filter answers when the handler is the `create_item` or
+`update_item` of core's `WP_REST_Templates_Controller` on the `wp_template` or
+`wp_template_part` route, the template is the active theme's, and the switch is
+on. Everything else is left to core:
+
+- a request that carries `source: theme`, which is how WordPress's Reset removes
+  a customization;
+- deleting, autosaves and revisions, which have other callbacks or controllers.
+  Core refuses to delete a template that is a theme file, so one saved this way
+  is removed as any theme file is, or with the `delete-template` ability;
+- a template filed under a theme that isn't active;
+- every other entity. Pages, navigation menus and global styles in the same
+  Save are saved as they always were;
+- anything that isn't a REST save: `wp_update_post()` on a `wp_template` from
+  WP-CLI or another plugin writes a row, as before. Only the editor's route is
+  intercepted, because that is the one whose answer the plugin can see through.
+
+The actions core fires after it has inserted a template's post don't fire for an
+intercepted save, since there is no post to hand them.
+
+**What a save does.** The markup is given its references back and cleared of
+this site's data (both below), then written through
+`Pattern_Builder_Template_Store`, which asks the guard, writes into the active
+theme's folder and removes a customization of the same slug. A parent theme's
+template saved from a child theme is written into the child, and a template a
+plugin registered becomes the theme's own file of that slug, as a customization
+of it would have been the site's. A request with no
+content, which is what Save to theme sends for a customization nobody is
+editing, writes the markup stored on the site. A title and a part's area go to
+`theme.json` as the store records them; a description has nowhere to go in a
+theme and is dropped. A new template or part is created as a file, under a
+numbered slug when the one asked for is taken, as core numbers a second row of
+a name. A template made in the Site Editor is offered to every post type, where
+one that `theme.json` lists is offered to pages unless the entry says otherwise,
+so its entry names `page` and `post`, the two types every WordPress has. The
+site's own post types are this site's, and listing them would carry them to
+sites that have none of them. WordPress's own hierarchy templates (`single`,
+`page-about`) get no entry, and a title sent for one is answered with a note
+that WordPress names it.
+
+**Whose markup it is.** Someone without `unfiltered_html`, as a site
+administrator on a network is, cannot put a script into a post, and a template
+file is served to every visitor of every site that uses the theme. So their
+markup passes the filter core saves a post through, `wp_filter_post_kses()`,
+before anything else reads it.
+
+**The order of a save**, which is the order the rest of this section follows:
+ask whether the file can be written at all; filter the markup; read what the
+editor sent beside it; decide each Navigation block and take out what names a
+row; restore references; turn links into paths and find the blocks that hold a
+file of this site; make patterns of those; write the file; record its title and
+area. Everything that can refuse without writing comes before the first write.
+
+**If the write fails, the save fails**, with the reason, and nothing falls back
+to the database: a row would hide the file again. That includes the guard's
+refusals when someone has set the switch on, and the refusal names the switch.
+A save that fails leaves the theme as it found it. `store_file()` puts the
+template file back when its title or area could not be recorded in
+`theme.json`. `undo_writes()` puts back three kinds of file and no others: a
+pattern file the save made is removed, a pattern file it wrote over gets its
+earlier content back, and a file a pattern write brought into the theme's
+`assets` folder is removed. No file in `assets` is ever written over, so there
+is none to restore. When something throws while the template itself is stored,
+what was thrown goes on, and what is undone depends on the template's file. The
+store writes the file before it records the title and folds the customization
+in, and a plugin's hook on removing that row can throw after the file is
+written. So the bytes of the file are compared with what they were before the
+save (`undo_unless_written()`): while they are the same, the patterns are
+undone as above; once the file was written it references them, and they stay,
+so the theme is consistent either way and the file never references a pattern
+that is gone. The agent's `create-template` and `update-template` do the same.
+
+**A save over a file that changed is refused.** With each template it reads for
+editing the editor is given the mark of the file as it then was, in
+`pattern_builder_theme.file`, and sends it back with the save as
+`pattern_builder_file`. When the file is no longer that file, because someone
+else saved the template or the file was edited or checked out, the save is
+refused with 409 and `pattern_builder_theme_file_changed`, and the file stays
+as it is. A save that would write exactly what is there, which is what a request
+sent twice comes to, is not a conflict. The mark is the content's, not a time, so
+two saves in a row never trip it: each answer carries the new mark. A request
+that sends no mark is not checked, which is every client but the editor, and an
+editor that was opened while the switch was off: it was sent no mark, and its
+saves are unchecked until its page is loaded again.
+
+**One refusal names every file.** Before it refuses, the save collects each file
+of its own whose mark no longer matches and that it would change: the template's
+file and the media patterns below. The refusal names them all, and carries the
+mark of each as it is now (`files`, `marks`). When the person, shown it, chooses
+**Save anyway**, the editor sends those marks back as
+`pattern_builder_overwrite`, and the save overrides the refusal for exactly
+those files as they were when they were named. A file named that changed again
+since, or one that changed and was not named, is refused again, with every file
+that differs from what the editor read named once more, so a second Save anyway
+covers them all. When one Save holds several templates whose files changed,
+each template has its own notice and its own Save anyway.
+
+**So is a save that would undo a change to one of the template's media
+patterns.** The editor is also given, in `pattern_builder_theme.patterns`, the
+mark of each pattern made of the template's media
+([below](#nothing-of-this-sites-is-written)) that the template references, by
+name, and sends them back as `pattern_builder_patterns`. A mark is checked for
+every pattern the editor sent one for, whether or not it is still the
+template's own (`changed_patterns()`). When the pattern's file is no longer the
+one marked, because it was edited by hand, checked out or saved in Pattern
+Builder while the page was open, the save may keep the reference to it as it
+is, and nothing else: one that would write over it, make a new pattern of the
+page's copy of it, or drop or replace its reference is refused in the same
+way, naming the pattern's file. That is a pattern whose reference the file
+lost, or one such a pattern places. **Save anyway** then keeps what the page
+shows: it writes over a pattern that is still the template's own, and puts the
+page's copy of one that is the person's into a pattern of its own, leaving
+theirs as it is. The refusal says which is which: that saving would write over
+the change to the template's file and to its own patterns, and that Save anyway
+leaves as it is each pattern that is no longer the template's own
+(`file_changed()`). Each answer carries the marks as that save left them, so the
+page's own saves, and a save after an undo, go on. A pattern the template did
+not reference when the editor read it has no mark: it is a pattern left behind,
+and is reused only while its file is no newer than the `read` time the save
+carries (`may_write_over()`); one changed after that is someone's newer work,
+and the picture gets a pattern of its own. Both times are whole seconds, so a
+pattern changed in the second the editor read the template counts as no newer.
+A save that sends no marks, which is every client but the editor, is not
+checked.
+
+**The answer is core's own.** Once the file is written the template is read
+back with `get_block_template()` and prepared by the same controller, so the
+editor receives what WordPress answers for a theme file: `source: theme`,
+`wp_id: 0`, `has_theme_file: true`, no author, no modified date, the same
+`id`. Two things are added: a `pattern_builder_theme_save` field carrying the
+path written, any notes and the names of the patterns the save wrote, and an
+`X-Pattern-Builder-Theme-File` header.
+Nothing loads the template before the file is written, because `Editor_Support`
+recomposes a response from the first load of a template in the request. Core
+keeps each `theme.json` it has decoded for the rest of a request, so the title,
+area and post types just recorded are put on the template from the store's own
+reading before it is prepared.
+
+### References are restored
+
+WordPress hands the editor a template with its patterns inlined, and saves what
+comes back. Written as it arrives, a theme file would lose every
+`<!-- wp:pattern -->` and gain a copy of each pattern as this site renders it:
+this site's language, this site's address in every image. What arrives differs
+by version and by place:
+
+| | WordPress 7.2 | WordPress 6.8 |
+|---|---|---|
+| An unsynced pattern of one block | inlined, its root marked `metadata.patternName` with the pattern's title, description and categories | inlined, with no mark |
+| An unsynced pattern of several blocks | inlined, with no mark | inlined, with no mark |
+| A pattern nested in a pattern | inlined with it | inlined with it |
+| A synced theme pattern | kept as a reference, or inlined: both were captured (kept in a template, inlined and marked in a template part) | kept as a reference, or inlined: both were captured (inlined in a template, kept in a template part) |
+| A pattern placed from the inserter | marked `metadata.patternName` | marked `metadata.patternName` |
+| `core/template-part` | kept, with `theme` added | kept, with `theme` added |
+
+So the mark can't be relied on, and `restore_references()` goes by content.
+
+- **Which patterns are looked for, and where.** The ones the file referenced
+  before the save, and the customization's when there is one, each as often as
+  it was referenced and in that order; and a pattern *of the theme's* at a block
+  the editor marked with it. Blocks that merely equal a pattern, with no
+  reference left to account for them and no mark, stay blocks: the file placed
+  the pattern once, and a second run like it is something someone made. A mark
+  naming a pattern of a plugin's or of core's is not followed, since a reference
+  to it would make the theme need whatever registered it.
+- **What counts as the pattern.** A run of sibling blocks that equals the
+  pattern's blocks with every reference in both followed down to plain blocks,
+  so it doesn't matter which nested reference the editor kept and which it
+  inlined. The longest pattern that fits is taken. Where two patterns have the
+  same blocks, the run goes to the one that still stands there, then the one
+  marked, then the one the file reaches first, so no reference changes what it
+  points at.
+- **A pattern placed from the inserter** and left unchanged is written as a
+  reference too. In a post that would be a copy; a theme file that held a copy
+  would hold this site's rendering of it. The response notes it, since the
+  blocks follow the pattern from then on.
+- **A run that was changed is blocks.** Someone edited the copy, so the copy is
+  the truth: it is written inline, without the mark and without the title,
+  description and categories WordPress copied onto it. The response notes each
+  reference the file had and no longer has, and the editor shows the note.
+- **A reference the editor kept** is written as it is, whatever it names.
+
+**What the blocks are compared with** is the editor's own writing of the
+pattern, where the editor sent one. The editor does not keep a pattern as its
+file has it. Parsing runs every block's migrations, showing a block lets it
+rewrite itself, and writing it back spells attributes and HTML the editor's
+way: a paragraph's `align` moves into `style`, a button's `width` becomes a
+`style.dimensions.width`, a Post Date gains a binding, and the next WordPress
+will do something else again. A table of such rewritings kept on the server
+never keeps up, and each one it misses costs a reference.
+
+So the editor bears witness. With every template it reads for editing, the
+server sends a `pattern_builder_theme` field: `references`, every pattern the
+file references and every pattern those place; `read`, when it was read; and
+`file`, the mark of the file as it then was.
+When the template is saved, the monitor's middleware adds
+`pattern_builder_witnesses` to the request: for each of those patterns and for
+each the editor marked a block with, `serialize( parse( content ) )` of the
+pattern as the editor was given it (`witnessesOf()`). `restore_blocks()` then
+looks for each pattern twice, first as its witness and then as its file, so a
+pattern the editor sent no witness for is still found the old way.
+
+A witness is trusted for one thing. It can make saved blocks equal to a pattern
+the file already referenced, or a pattern of the theme's the editor marked, and
+so put that reference back. It is never written anywhere, it cannot add a
+reference the file did not have, and it cannot name a pattern that isn't
+registered; at most 400 are read, and 1 MB in all, which costs a save some tens
+of megabytes of memory at the most. Past the cap the rest go unread and those
+patterns are compared with their files. The worst a false witness does is turn
+blocks of the file's own into the reference the file had; sending one takes the
+person's own nonce.
+
+**A witness is never read for a pattern a save may write.** The editor bears
+witness to a pattern as its page was given it, and keeps that for as long as
+the page is open. The only patterns a save writes are the template's own media
+patterns ([below](#nothing-of-this-sites-is-written)), and after a save wrote a
+new picture into one, the editor's witness of it is the old picture. Undo
+brings the old picture back, and blocks that equal a stale witness would be put
+back as the reference, which now shows the new picture: the save would answer
+200, write nothing, and lose what the editor showed. So
+`forget_witnesses_of_own_patterns()` drops the witness of each of this
+template's own media patterns before anything is compared, and such a pattern is
+compared with its file as it is now. Blocks that differ from it are a copy
+holding a picture and go through the media move, which writes them back into
+the pattern: a reload shows what the editor showed.
+
+Compared with its file, the page's copy of such a pattern is a difference too
+when the pattern was changed elsewhere while the page was open, and the move
+would write the old copy over the newer file. That is what the pattern's mark is
+for ([above](#save-goes-to-the-theme)): the save is refused, and only **Save
+anyway** writes over it. A pattern rewritten in Pattern Builder's editor is no
+longer the template's own ([below](#nothing-of-this-sites-is-written)), so its
+witness is read like any other's. Every theme pattern but the template's own is
+written by no save, and one rewritten elsewhere, after the page was given it,
+has an old witness: blocks that equal it are put back as the reference. They are
+the copy the editor was given of a pattern the file referenced and nobody
+changed here, which is what the reference stands for, so nothing of the
+template's is lost and the newer pattern stays. The editor stops sending a
+witness for a pattern a save reported writing, and reads the theme's patterns
+again ([below](#what-the-editor-shows)). So a pattern the page's own save made,
+and a person then changed in Pattern Builder while the page stayed open, has no
+witness: the page's copy is compared with the newer file and differs, and it is
+the pattern's mark that refuses the save, rather than the copy going into a new
+pattern beside the person's. The server relies on neither the witness nor its
+absence.
+
+**What "equals" means** is decided by one rule: when in doubt, the blocks
+differ. Taking a pattern for a change costs a reference and says so. Taking a
+change for the pattern would replace someone's work with the reference, with no
+row and no revision to get it back from. So `signature()` compares a block's
+name, its attributes *under their keys*, its HTML, and its inner blocks. Against
+a witness almost nothing needs evening out, because both sides are the editor's
+writing. What is left is what the editor does only once a block is *shown*,
+which no parse reproduces, and the few differences between a file written by
+hand and one the editor wrote, for the patterns compared with their files:
+
+| Evened out | Why |
+|---|---|
+| An attribute absent, and the same attribute at the default its block type declares | The editor drops a default; a file written by hand may spell it. It is the whole attribute or nothing: a key left out of an object is read by each block in its own way, so `{"query":{"perPage":3}}` is not the same as that with the rest of the default spelled. A `false` that is not the default is a value. |
+| `metadata.patternName`, and the description, categories and name beside it when they are that pattern's own | WordPress copies them onto the root of a pattern it inlines. A name someone gave the block is kept. So is the name of a block bound to `core/pattern-overrides`, which is what its content is filed under; a block bound to any other source is named like any block. Where the pattern's own block has a name, one WordPress keeps it and another writes the title over it, and either reads as that name; no name at all is someone having cleared it, and is a change. |
+| The `metadata.name` of a block bound to a source, when it is the source's label | The editor names such a block once it shows it. |
+| A template part's `theme`, when it is the active theme | The editor adds it. |
+| A paragraph's `align` against `style.typography.textAlign` | WordPress 7.2 moves one to the other on load. Captured in `tests/php/fixtures/save-to-theme/editor-7.2.json`. |
+| A Query Loop's `queryId` | A counter the editor numbers the queries on a page with. |
+| A Query Loop's `perPage`, when the query takes the request's own | The editor writes the site's posts-per-page setting over it. |
+| A Spacer's size (`canonical_spacer()`) | Shown inside a row or a stack, a Spacer's `height` becomes `0px` and its size moves to `style.layout.flexSize`, a preset resolved to its value on the way; and a Spacer that says no size is as tall as its block type says. So the size is read from the attributes, and the `height` and `width` declarations of the HTML's `style` are left out of the comparison. Everything else in a Spacer's HTML is compared like any block's: an anchor or a class someone added is a change. |
+| What names a row of the database, and a Navigation block's `ref` | Taken out of both sides first, by the same code that takes it out of the file. See [below](#nothing-of-this-sites-is-written) for when a block keeps no menu. |
+| Whitespace with no words in it, beside the tag of a block-level element or at the edge of a block's HTML | The indentation of a file written by hand. A space at the start or end of someone's words is theirs, as is whitespace inside text, beside an inline tag, and anywhere in `pre` or `code`. |
+| The order of a tag's attributes and of its classes; the order of style declarations that set different properties; an attribute with no value against the same one empty; `&amp;` against `&` | The editor writes them its own way. Two declarations of one property keep their order, since the last is the one that counts. |
+| `wp-block-heading` on a heading | Added to headings written before WordPress gave them one. |
+
+Everything else is a difference, including an empty object against none
+(`"layout":{}` is not a missing `layout` to the block that reads it), a value
+moved from one attribute to another, text outside any block, a comment, the body
+of a `script` or a `style`, the order of `rel`, a doubled class, and a number
+written as a string. `Test_Save_To_Theme_Equality` holds some eighty changes to
+being changes, read in both directions, and the rows above to being the
+pattern.
+
+**How this is held.** Twelve patterns shaped like the ones a theme ships, each
+holding something the editor rewrites, are in
+`tests/e2e/fixtures/save-to-theme-patterns`. A browser test puts each in a
+template part by itself, opens the part in the Site Editor, adds a paragraph
+and saves, on both versions, and every reference has to be there afterwards.
+Run with `PATTERN_BUILDER_CAPTURE` naming a file, the same test writes down
+what the editor sent, and those captures
+(`tests/php/fixtures/save-to-theme/survivors-7.2.json` and its 6.8 twin) are
+what the server's own tests save.
+
+A pattern with no witness whose markup the editor rewrites in a way that is not
+in the table reads as changed, and is treated as any changed copy is: written
+inline with the note, or, where it holds media, as a pattern of the template's
+own (see [below](#nothing-of-this-sites-is-written)). The pattern it came from
+is never changed either way. The editor always sends its witnesses, so this is
+a client that is not the editor.
+
+### Nothing of this site's is written
+
+There is one implementation of what names a row of this site's database, and a
+template save uses it as every theme pattern write does:
+`Pattern_Builder_Site_Data::strip()`, whose table is
+[above](#what-a-theme-write-removes). An attachment's ID goes with the class
+that repeats it, a navigation link's page ID goes, a Query Loop's filters by
+category, author or post go, and `messages()` gives the sentences for whatever
+changes what a block shows, which the response carries as notes and the editor
+shows.
+
+What is a template's own is in `Pattern_Builder_Save_To_Theme`, because a
+template file is plain HTML: it has no PHP to call, which is how a pattern file
+reaches the site's address and the theme's folder.
+
+**A menu is written into its block.** A Navigation block names its menu by the
+ID of a `wp_navigation` post, and the editor gives a block that names none the
+site's own menu as soon as it shows one. A theme carries a menu as the blocks
+inside its Navigation block, so that is what `with_menus_written()` writes: the
+menu's links as inner blocks, through the same rules as everything else, and no
+`ref`. The site shows the menu it showed, and the file names no row.
+
+One kind of block is left bare instead, and **each block is decided by itself**,
+against the Navigation block in its own place in the file with every reference
+followed. A block stays bare when all of this holds: the block in its place in
+the file held no links; it comes back naming the menu that block would show
+anyway; and nobody has built or changed that menu since the editor read the
+template. `menu_is_untouched()` says no for a menu the editor saved a change to
+since its page loaded (`pattern_builder_menus`): the editor reads a template
+again after every save, so the times alone would call such a menu old. It says
+yes for a menu that was not modified after the `read` time the editor sends
+back; for a menu nobody built, which the editor lists in
+`pattern_builder_fallback`: the one WordPress answered with for blocks that name
+none, which on a site with a classic menu or no menu at all it makes there and
+then, after the template was read, as long as the editor has not saved it
+since; and for a menu that is only the list of the site's pages. A menu the
+editor itself made or changed is someone's work. So a theme that means "the site's menu" keeps meaning it,
+and a menu someone built for that block in this session goes into the theme.
+When the file's Navigation blocks and the saved ones don't line up one to one,
+or the editor did not say when it read the template, nothing is known and every
+menu is written out. A block that carried its links in the file is never written
+bare, whatever another block in the same file was.
+
+What happened is always said: a note for a block left bare, naming the menu it
+shows here; a note for a menu written into its block; and a note for a menu
+that can't be read, which leaves the block naming none. A note is said only of
+a block that is still in the file, not of one inside a pattern that went back as
+a reference.
+
+**A menu's link to a file.** A menu may link to a PDF in the media library,
+which no theme file can reach. `menu_without_files()` leaves that one link out,
+with a note naming it and the menu, and writes the rest. The menu's content also
+passes `wp_filter_post_kses()` for someone without `unfiltered_html`: whoever
+saved the menu, it is this person writing it into a file.
+
+For comparison, a Navigation block with no links is one thing and a block with
+links another, so a menu someone built for a pattern's bare block is a change to
+that copy of the pattern, and the copy is written as blocks.
+
+What the editor then does is core's own, and is worth knowing. A Navigation
+block that holds its links is edited in place until someone works on the menu;
+then WordPress makes a new `wp_navigation` post of the links and names it. The
+next save writes that menu into the file again. So the file always holds the
+menu, and each session spent editing the menu in the Site Editor leaves one
+more `wp_navigation` post on the site. A save that only touches something else
+makes none.
+
+Two things about saving are the monitor's to arrange, in its `apiFetch`
+middleware. One Save sends the template and the menu at the same moment, and a
+template that arrived first would be written with the menu as it was before, so
+a template's request waits until no menu is being saved, and *fails*, saying
+so, if a menu's save failed or twenty seconds pass.
+
+And a menu built from a Navigation block changes the menu and nothing of the
+template, so the editor saves the menu alone and the file would never hear of
+it. After a change to a menu is saved, `followMenus()` saves each template or
+part that shows it and was not part of the same Save, as it is on screen.
+Nobody pressed Save for that, so it is held to less than a save is:
+
+- **Only a template's own blocks.** The blocks on screen belong to a template
+  part when they are inside a `core/template-part` block, and to the document
+  being edited when that document is a template or a part
+  (`templatesShowingMenu()`). A page's blocks are the page's, in the post editor
+  and in the Site Editor alike, whichever template shows it, and so are the
+  blocks inside a synced pattern. So a menu edited from a Navigation block in a
+  page's content writes no template, and one that sits in a template outside
+  any part is followed only while the template itself is being edited.
+- **Not one with edits of its own** that were left out of the Save; its own
+  next save writes the menu.
+- **It says what it is,** with `pattern_builder_follows_menu`, and the server
+  holds it to three things before it writes anything. The file has to be the
+  one this editor read: the save carries the file's mark like any other, and
+  where the mark is missing or is not the file's, it is refused, with no Save
+  anyway to offer. It may not have a picture to move into a pattern, which is
+  more than a menu. And what it would write has to be the template as the
+  editor read it, every reference followed, but for the menus its Navigation
+  blocks name or hold; a Navigation block's own settings are the template's and
+  have to be the same (`shape_without_menus()`). "As the editor read it" is the
+  file, or the editor's own writing of the file, which the save carries as
+  `pattern_builder_document`: WordPress 7.2 rewrites a part written by hand as
+  it parses it, a button's `width`, a text alignment, a Post Date, so an
+  untouched part does not come back as its file. The editor sends that writing,
+  and the server reads it, only while the template is the theme's file
+  (`source: theme`). For a customized one what the editor read is the row, not
+  the file, so the save is compared with the file alone and refused: a newer
+  file from git is never written over with an old customization by a save
+  nobody pressed. Each refusal is the same 409
+  and says which of the three it was; the file is left alone, and the monitor
+  says in a notice that the menu was saved and the part was not updated.
+
+**A link becomes a path.** An address on this site that isn't a file becomes a
+path from the site's root, so the file reads the same wherever the theme goes.
+The site is its host under either of `http` and `https`, and only what is under
+its own address: where WordPress is in a folder of its host
+(`https://example.com/blog`), `https://example.com/blog/about/` becomes
+`/about/`, with a note that the folder was taken off, and
+`https://example.com/other/` is somewhere else and is left as written. On the
+site in the folder itself such a path no longer resolves; a theme file has no
+way to say "this site's root". A link that names a page by its number
+(`/?page_id=4`, which is every link while a site has no permalink structure) is
+written as a path too, with a note that the number is another page, or none, on
+another site.
+
+Only an address that is an address is rewritten: the whole of a block attribute
+that holds one, or one of the HTML attributes that do (`href`, `src`, `poster`,
+`data`, `action`, `cite`). Words someone wrote are theirs, whatever they spell:
+text is never read, and neither are the attributes that hold words
+(`TEXT_ATTRIBUTES`: a `label`, a `title`, an `alt`, a `caption` and the like).
+
+**A template that shows a picture shows it by way of a pattern.** A template
+file is plain HTML and cannot say where the theme is; a pattern file is PHP and
+can. So a block that shows a file of this site's media library is never written
+into a template with the site's address, and the save is not refused for it:
+`media_as_patterns()` gives the block to `update_theme_pattern()` as a pattern
+of its own, which copies the file into the theme's `assets` and writes the call
+that loads it from there, as it does for any theme pattern, and the template
+gets the reference. Attachment IDs and `wp-image-N` go, as in every pattern.
+
+What counts is where the picture is named, not which block names it: an Image, a
+Cover, a Media & Text, a Video or its `poster`, an Audio, a File; a background
+image on a Group, a Column or any other block
+(`style.background.backgroundImage.url`); and a `url(…)` in a style in the
+block's own HTML, with or without an attribute that names the same file. The
+unit that moves is the block that shows the picture, with everything inside it:
+a Cover goes with its inner blocks, a Group with a background goes with what it
+holds. A block that only *contains* such a block stays in the template, around
+the reference. A file already in the theme's own folder is handled the same
+way without being copied again, since the pattern write turns its address back
+into the call. An untouched pattern that holds pictures is not part of this at
+all: it stays the reference it was ([above](#references-are-restored)). The
+response says what was moved: a block of the media library's that the save made
+a pattern of, or whose file it brought into the theme. A block whose picture was
+the theme's already is said to be written as a pattern, and a pattern of the
+template's own written again with what was changed in it, its file in the theme
+already, is said to be that. A pattern written again exactly as it was is not
+mentioned. That is what a page that placed a picture sends with every later
+save until it is loaded again, since it still holds the block as it placed it.
+
+Three things are done to an address on the way. Media is found however it is
+addressed (the site's host, the other scheme, no scheme, a path from the root)
+and is written in full before the move, because the pattern write moves a file
+it is given with this site's own scheme and host (`with_media_absolute()`). A
+query after a file's name is dropped: `hero.jpg?v=2` is `hero.jpg`. And the
+other sizes of a picture, listed from this site in a `srcset`, are left out
+with a note, along with `sizes` when none is left: a theme carries the one file
+its block shows and has no generated sizes to list.
+
+**Such a pattern is marked as made here, and only one still as it was made, and
+as the editor read it, is ever written over or reused.** It is unsynced, kept out of the inserter and
+titled after the template and the block ("Header image"), numbered like its name
+when the name is taken ("Header image 2"), so two pictures of one template are
+told apart in a list too. Its file's header is `Title`, `Slug`,
+`Inserter: no` and the mark, and nothing that explains it: no `Description`
+line is written for one that has no description, where every other pattern
+file carries the line empty (`build_pattern_file_metadata()`). Its name begins
+`template-media-` (`MEDIA_PATTERN_PREFIX`) followed by the template's slug, and
+the mark is `Template Media: parts/header`: the template it was made for, as
+that template's path in the theme. On the next save the editor sends the pattern
+back inlined and unchanged, and it is restored to the same reference like any
+other, so there is still one pattern.
+
+When someone changes the image, `is_own_media_pattern()` decides whether the
+pattern is the template's own to write over. It has the name; its file's header
+is exactly the one written for it (`header_as_made()`): the title as made, which
+is the template's title and the word for the block, numbered when the name is,
+the slug, `Inserter: no` and the mark naming *this* template, and not one line
+more; and nothing else places it — no other file of the theme, no pattern a
+plugin registered, no post but this template's own customization
+(`Pattern_Builder_References::places()`). The title is compared letter for
+letter: its word has to be one of the words for a block, or the title of a
+registered pattern a copy was named after (`is_made_word()`), so a title changed
+by hand in a letter's case or its punctuation alone is a title changed.
+
+**Every write of one pattern but the one that makes such a pattern takes the
+mark out.** `update_theme_pattern()` drops the `Template Media:` line unless the
+caller asks it to keep the line (`template_media`). The save of a template's
+media asks; so does **Reprocess All Theme Patterns** on the Configuration
+screen, for each file that had the line, since it re-writes every pattern of the
+theme and is nobody editing one of them (`has_template_media_line()`). So a
+pattern a person saved in Pattern Builder's editor, through an agent, by
+duplicating it or by any other write of that one pattern is theirs from then on,
+even when only its blocks changed, and the template's next picture gets a
+pattern of its own; the one they edited stays as it is, a pattern the template
+no longer uses. A rename in the editor changes the `Title:` line alone and
+leaves the mark, and the new title is enough.
+By hand, the header is what a file can show: one a person put in the inserter,
+retitled, described, filed under a category, gave keywords or made synced, or
+wrote a line of their own into, is theirs. So is one whose template has since
+been given another title. Only a person who changes the blocks of such a pattern
+by hand, and leaves its header as it was, leaves no trace a file can show.
+
+A pattern that passes, and whose reference the file lost, is written over with
+the block that is its copy, unless its file changed after the editor read the
+template, which refuses the save ([above](#save-goes-to-the-theme)). Each such
+pattern is paired with its copy before any block is given a pattern
+(`own_copies_paired()`): the block the editor marked with it, and otherwise the
+block of its own kind most like it, by the longest run of block names the two
+share (`likeness()`), then by showing the same file, then by having more
+attributes the same, then by coming first. Where the block stands is not asked:
+someone who moves the template's pictures about and changes them has not
+swapped what each pattern is. A block of another kind never takes the pattern,
+nor does a block marked with, or standing in the place of, the copy of a pattern
+that is not the template's own. A block left unpaired gets a pattern of its own,
+or one the template left behind. A block that would get a new pattern first
+takes one of the template's own that nothing references any more, by its name
+(`orphaned_media_patterns()`): a picture placed and saved, then taken out and
+saved, leaves its pattern behind, and the next picture that would be named the
+same is written into it rather than into `…-image-2`. Such a pattern passes the
+same test, with the template's own file not placing it either, and its file is
+no newer than the editor's reading of the template. It is reused rather than
+removed: nothing is deleted from the theme, and a pattern stays put until the
+template has a picture for it. The picture it held before stays in the theme's
+`assets` folder, and once the pattern holds the new one nothing in the theme
+uses it: a save never removes or writes over a file in `assets`, since the
+editor's undo may still show it and a file there may be something else's. In
+every other case the block gets a new pattern, numbered when the name is taken.
+So a hidden pattern someone wrote and titled "Header …" is never touched, nor
+one a person has made their own, a pattern another template has come to place
+is left for it, and two parts with one title each get their own.
+
+**A copy of a pattern that holds a picture moves whole.** Blocks that came from
+a pattern and were changed in the template are saved, never refused. With no
+picture in them they are written as blocks. With one, they are written as a
+pattern of the template's own, named after the pattern they were ("Header
+Hero"), and the note says so and that the pattern itself was not changed. The
+copy moves as one piece, so a picture is never split from the group it came in.
+
+A pattern of the template's own whose file was deleted while the page was open
+has no file to write over, and the page's copy of it is made a new pattern,
+which takes the same name where that is free. Nothing registers the deleted
+pattern any more to say what it was titled, so when the copy goes into a
+pattern of that name, a name on it that is the new pattern's title is the one
+WordPress 7.2 copied onto it, and is left out
+(`without_name_of_a_deleted_pattern()`).
+
+WordPress 7.2 marks the one block of a one-block pattern, and 6.8 marks
+nothing; no WordPress marks a pattern of several blocks. A mark is the editor's
+word: `media_by_copy()` moves a marked block as that pattern's copy wherever it
+stands, and each block marked with a pattern the file lost accounts for one of
+the references lost, so nothing else is looked for in its place. What no mark
+accounts for, `media_by_lost_pattern()` finds by place and by shape, the same
+way on every version.
+
+A copy is known by where it stands and by its shape, never by its settings. The
+file's blocks and the saved ones are laid side by side, list by list, every
+reference on both sides followed to the blocks it stands for, so a pattern of
+several blocks takes as many places on either side and a reference the save put
+back stands beside the reference it was (`placed_side_by_side()`). Two blocks
+can stand in each other's place when they have the same name and are the same
+block, or are alike enough (`likeness()`): the longest run of block names the
+two share in order, depth first, their own names included, has to be more than
+the name alone when the file's block holds blocks, while a block that holds
+none is stood in for by any block of its name. Of the ways to lay the two lists
+side by side in their order, `side_by_side()` takes the one that pairs the most
+blocks, a block the same on both sides counting twice, and of those the one
+whose pairs are most alike, by that run first and then by the nearer size. So a
+block someone added, moved or took out moves nothing else from its place, and of
+two blocks of one name the one more like what stood there is taken for it: a
+group someone placed in front of the copy, holding a picture alone, is not the
+copy of a group of a heading and a picture, and a block of the file moved past
+the copy stays that block. Being alike enough only decides between blocks that
+compete: between each two pairs found that way, what is left on both sides is
+laid side by side again by name alone, the more alike first. So the one block of
+the pattern's root name in its place is its copy however little else it kept: a
+Cover whose paragraph became a heading, was taken out or was replaced by
+buttons, its picture changed too, is still the copy, as it is on 7.2 by its
+mark. Then:
+
+- a saved block laid beside one of the lost reference's top-level blocks is its
+  copy, whatever it gained or lost inside: a group of a heading and a picture
+  that gained a paragraph is still the copy, and moves whole. For a pattern of
+  several blocks each top-level block is a unit of its own, the one that holds
+  a picture moves and the others are written as blocks;
+- a saved block laid beside a block the file had around the reference is that
+  block, whatever its settings, and is never taken for the copy. So when a
+  header group held the pattern, and the pattern was taken out and a picture
+  placed in the group instead, the group stays in the template, with a
+  background colour given to it or not, and the picture alone becomes a
+  pattern;
+- a place nothing is laid beside decides nothing: a block of another name
+  there, or a saved list in which the block around the reference is gone, finds
+  no copy, and each picture there moves by itself.
+
+A copy laid beside no place, because it was moved past another block of the
+file, is looked for among the saved blocks nothing was laid beside
+(`moved_copy()`): a block with the name of the pattern's block that holds a
+picture and is alike enough, and of those the most alike, in no copy already
+found. With no place to go by, alike enough is asked of every block: it shares a
+block besides its own name with the pattern's block, or it shows a file the
+pattern's block shows (`same_media()`), so a moved Cover whose paragraph became a
+heading is the copy while it keeps the pattern's picture. That
+is done only for a block 7.2 would have marked, the one block of a one-block
+pattern or a one-block pattern placed among the blocks of another, so a moved
+copy moves whole on 6.8 as its mark moves it on 7.2. A copy that is a one-block
+pattern placed in another is named after that one-block pattern, by its mark on
+7.2 and by its place on 6.8.
+
+So an edit gives the same files on 7.2 and 6.8, except where the mark says
+more than the shape can. 7.2 follows the mark; 6.8 decides by shape, and can
+choose otherwise in three cases:
+
+- in the copy's place, another block of the same name is more like the
+  pattern's block than the copy is, or is as like and comes first;
+- the copy was moved, and another block of its name holding a picture that
+  nothing was laid beside is more like the pattern's block, or is as like and
+  comes first; or the copy is not alike enough at all (the pattern's block
+  holds blocks, and the copy keeps none of them and none of its pictures), and
+  then 6.8 finds no copy;
+- for one of the template's own patterns, another block of its kind is more
+  like the pattern than the copy is (by its blocks, then its picture, then its
+  attributes), or is as like and comes first.
+
+Either way every block is written and no pattern a person made or changed is
+written over; only which blocks go into which pattern, and what a new one is
+called, differ.
+
+One pattern placed twice is two places, each looked at by itself, as many as
+the save lost: when the copy inside a group is untouched and goes back as the
+reference, and the copy at the top had its picture changed, the one at the top
+is the copy, though it has the shape and the depth of the group around the
+other. Each reference the file lost gets one note: that its copy became a
+pattern of the template's own, or that the file no longer references it, never
+both. The second is said only when the file as written references the pattern
+nowhere: a pattern placed twice and edited in one place is still referenced.
+It says that what is there is written as blocks only when the save made no
+pattern; otherwise the notes about the patterns it made say where the pictures
+went.
+
+**The pattern is read back, and one thing still refuses.** After the write the
+pattern file is read, and if any of the files' paths is still in it the file
+did not move: the save is refused and everything written for it is undone, so
+nothing that stayed on the site is ever written out silently. With the store
+moving a picture wherever a block can name one, what is left is a file that is
+not on this site's disk, and the refusal says exactly that
+(`unmoved_file_problem()`); a file of another theme, or of a kind the media
+library does not accept, is refused in the same way with its own words.
+
+*Refused, naming it, because it can't be said without the site and can't be
+moved:*
+
+- a `core/block`, which references a synced pattern stored on the site by its
+  post ID (`site_pattern_references()` finds them). The refusal names the
+  pattern and says to move it to the theme first;
+- a file under the content, includes or admin folders that is in neither the
+  media library nor a theme, such as a plugin's asset;
+- media that is not on this site's disk to move, or that the theme could not
+  take. The pattern begun for it is removed, with whatever it brought into the
+  theme.
+
+And two refusals that are about the file rather than the site, both
+[above](#save-goes-to-the-theme): a save over a file that changed since the
+editor read it, and a save sent after a menu that would change more than the
+menu.
+
+`queryId` is left alone: it numbers a query on the page and names no row. The
+active theme's own `theme` attribute on a template part reference is dropped by
+the store. Blocks other plugins hooked into the template arrive as blocks and
+are written as blocks, as core's own theme export writes them.
+
+The file is written with `safe_file_replace()`, beside the old one and renamed
+over it, so a request that reads the template during a save reads one or the
+other.
+
+### The switch
+
+One site option, `pattern_builder_save_to_theme`, holding `yes` or `no` once
+someone has set it. Until then `is_enabled()` answers for the site:
+
+- by `wp_get_environment_type()`, on for `local`, `development` and `staging`
+  and off for `production`, so the plugin left active on a live site doesn't
+  turn a client's save into a theme write;
+- off on a multisite network whatever the environment, because one site's save
+  would change a file every site on the network serves;
+- off while the theme's template folders can't be written (`is_held_back()`),
+  because every save would fail. Saves stay on the site as they do without the
+  plugin, and the theme-write notice gains a sentence saying so.
+
+Someone who sets the switch on gets it on in all three cases, and then a save
+that can't be written fails and says why. The `pattern_builder_save_to_theme`
+filter has the last word. The option is removed on uninstall.
+
+A person sets it with one toggle, **Save templates to the theme**, under
+Configuration in the editor's Pattern Builder sidebar, through
+`POST /pattern-builder/v1/save-to-theme`. The sentence beside it is the one
+place the costs are said: WordPress keeps no revisions of a template saved this
+way, because the theme's history is git; and on a multisite network the option
+is each site's own but the theme is shared, so one site's save changes the file
+for every site that uses the theme.
+
+Nothing is written when the plugin is updated. A customization that was there
+stays until someone edits and saves it, chooses Save to theme, or resets it.
+
+### What the editor shows
+
+`SaveToThemeMonitor`, in the editor bundle, runs in every block editor, the
+post editor included, and does nothing there or anywhere while the switch is
+off. It shows three things, below, and two notices that go with them: the
+refusal of a save over a file that changed, which carries **Save anyway**, and
+the warning that a part was not updated after a menu was saved.
+
+Its `apiFetch` middleware does the rest, none of which shows:
+
+- with each template save it sends what the server compares against: the
+  editor's witnesses, when the template was read, the marks of the file and of
+  the template's media patterns as read, the menus changed in this session and
+  the menus that were only made
+  ([above](#references-are-restored)); and with the save that follows **Save
+  anyway**, the marks of the files the refusal named;
+- it holds a template's save for the menus saved with it, and fails it when one
+  of them failed;
+- it notes each menu WordPress hands over for blocks that name none, and each
+  menu the editor saves;
+- when a save's answer names patterns it wrote, it has core read the theme's
+  patterns again (`patternsReadAgain()`) before the editor takes in the answer,
+  which references them: the editor shows a reference with a pattern as it last
+  read it, and the page read them once, when it loaded. It sends no witness for
+  those patterns for the rest of the page's life;
+- after a change to a menu is saved by itself, it saves the templates and parts
+  whose own blocks show that menu, marked as such
+  ([above](#nothing-of-this-sites-is-written)). This is the only save it sends
+  that nobody asked for, and it sends none for a page.
+
+**"Saved to theme · parts/header.html."** An `apiFetch` middleware reads
+`pattern_builder_theme_save` from each template save's response. When
+WordPress's own snackbar for the save appears (`editor-save` for one entity,
+`site-editor-save-success` for the Save panel), it is replaced under the same id
+by one naming the files, up to three by name and more by count. If the same
+save also held things that didn't go to the theme, WordPress's words stay and
+the files follow them. A snackbar already on screen when a save begins is the
+last save's, and is left as it is however long it stays: the one replaced is
+the one WordPress raises for this save. WordPress raises no findable snackbar when a template is
+created, so that one is said beside it.
+
+**Why a save was refused.** WordPress says "Saving failed." and nothing more.
+The monitor shows the server's message in an error notice for a refusal in
+plain words, and takes down WordPress's.
+
+**One notice on a customized template.** When the template or part open in the
+editor has `source: custom`, the switch is on and the theme can be written:
+"This template has customizations that aren't in the theme.", with **Save to
+theme** and, when there is a file to go back to, **Reset**. Save to theme saves
+the entity, with the edits on screen if there are any, which is the intercepted
+save. Reset removes what is stored on the site with its revisions, so it asks
+first, in WordPress's own words ("Reset to default and clear all
+customizations?"), and then does what WordPress's Reset does with the same
+public calls: it reads the file's version, makes its blocks the template's with
+`source: theme`, and saves, which core answers by deleting the row. WordPress's
+action itself is private to its editor, which is why it is repeated rather than
+called.
+
+On WordPress 7.2 a customized template's or part's row in the Site Editor's
+lists gets **Save to theme** too, from
+`Pattern_Builder_Site_Editor::template_action_definitions()` with the module
+`@pattern-builder/template-actions`. It is registered with the `list` context,
+so it is not in the editor's own Actions menu, where it would save the stored
+row rather than the edits on screen; and only for someone who can edit the
+theme, while the switch is on and the theme can be written. WordPress's own
+Reset is already on those rows.
+
+**With the switch off the monitor does nothing.** The middleware passes every
+request through and the subscription returns at once, so a failed save is
+WordPress's own notice and nothing is added to any screen.
+
+**The lists the page was printed with.** The Site Editor prints its lists of
+templates and parts into the page, and `apiFetch` answers the first request for
+each from there, however long after. The editor reads both lists again after
+every save, so the first save of a session used to be followed by the template
+as it was before: stored on the site, customized. The monitor asks for both
+lists itself when the first template save comes back, which uses the printed
+copies up and leaves the editor's request to reach the server. The two paths
+are spelled out in `PRELOADED_LISTS`. If WordPress prints them under another
+address, nothing breaks, and that one symptom returns: after the first save of
+a session the notice on a customized template stays until the page is loaded
+again.
+
+**After a save** the entity is clean, undo and redo work as after any save, and
+a reload shows the file. The first paragraph of this section is what a browser
+test holds on both versions: it edits the header in the Site Editor, saves, and
+finds the change in the file, each reference still a reference, no address of
+the site and no ID in it, and no row in the database.
 
 ## Previews
 
@@ -2158,7 +2988,7 @@ the reason, until a later attempt succeeds or the theme registers them itself.
 | `Pattern_Builder_Functions_File` | The one line in the theme's `functions.php` that loads that file, and where it may go. |
 | `Pattern_Builder_Admin` | Appearance → Pattern Builder: the browse grid and the edit-mode boot, and the address a pattern opens at there (`edit_url()`). |
 | `Pattern_Builder_Editor` | Enqueues the management bundle on block-editor screens. |
-| `Pattern_Builder_Site_Editor` | WordPress 7.2's entity actions and fields for the Site Editor's Patterns list, and the script modules behind them. See [above](#the-site-editors-patterns-list). |
+| `Pattern_Builder_Site_Editor` | WordPress 7.2's entity actions and fields for the Site Editor's Patterns list, Save to theme on its template and part rows, and the script modules behind them. See [above](#the-site-editors-patterns-list). |
 | `Pattern_Builder_Preview` | Whole-page renders, the lab-theme swap, and the grid's tiles. |
 | `Pattern_Builder_Assets` / `Pattern_Builder_Fonts` | The images and typefaces a pattern can point at. |
 | `Pattern_Builder_Theme_Json` | One load/save/edit door over the two places a theme.json-shaped config lives. |
@@ -2168,6 +2998,7 @@ the reason, until a later attempt succeeds or the theme registers them itself.
 | `Pattern_Builder_Site_Data` | What block markup holds that names a row of this site's database, and its removal. See [above](#what-a-theme-write-removes). |
 | `Pattern_Builder_Markup_Checks` | The failures PHP can see and every one of them silent at render. |
 | `Pattern_Builder_Template_Store` | The theme's templates and template parts: resolved as core resolves them, written only into the active theme. See [below](#templates-and-template-parts). |
+| `Pattern_Builder_Save_To_Theme` | The Site Editor's Save for a template or a template part, answered from the theme's file: the one intercepted core route, reference restoration, site data, and the switch. See [above](#save-goes-to-the-theme). |
 | `Pattern_Builder_Template_Checks` | The markup checks, plus what a theme file may not carry and what will not travel with it. |
 | `Pattern_Builder_Usage` | Where a pattern is used: the patterns, templates, template parts and posts that place it, directly or through another pattern. See [`abilities.md`](abilities.md). |
 | `Pattern_Builder_Page_Blocks` | A post's blocks for a caller with no editor: which whole blocks a fragment of its markup names, whether they could become a pattern where they are, who has the post open, and the revision that keeps what it held. See [`abilities.md`](abilities.md#a-theme-pattern-from-blocks-on-a-page). |
@@ -2185,7 +3016,8 @@ Three classic webpack bundles:
 - **`PatternBuilder_EditorTools`** — every block-editor screen: the sidebar,
   "Create theme pattern" in the Options menu, the one panel of settings for
   `pb_pattern` and `wp_block`, the panel a block of a pattern gets, the
-  question a save may ask, and the save monitor.
+  question a save may ask, the save monitor, and `SaveToThemeMonitor` for
+  templates.
 - **`PatternBuilder_Runtime`** — the vendored content runtime, enqueued only
   when this plugin owns it.
 - **`PatternBuilder_Admin`** — the browse grid, and the edit-mode boot of
@@ -2194,7 +3026,7 @@ Three classic webpack bundles:
   post.php and rewrites the address bar; a string id would 404 there), and a
   `MainDashboardButton` fill whose Back button returns to the `back` URL.
 
-Five script modules, built by the second of the two configurations
+Six script modules, built by the second of the two configurations
 `webpack.config.js` exports (`--experimental-modules` is what makes there be
 two):
 
@@ -2213,6 +3045,9 @@ two):
 - **`site-editor/theme-pattern-actions`** — registered as
   `@pattern-builder/theme-pattern-actions`: a theme pattern's own actions, in
   the menu its editor keeps beside its name.
+- **`site-editor/template-actions`** — registered as
+  `@pattern-builder/template-actions`: Save to theme on a customized template's
+  or part's row. See [above](#what-the-editor-shows).
 
 A module entry is a line in that configuration's `entry` and a line in
 `Pattern_Builder_Site_Editor::MODULES`. The module configuration waits for the
@@ -2232,9 +3067,10 @@ Supporting modules: `src/site-editor/` (`pattern-item`, `settings`, `edit-url`, 
 `src/utils/` (`tileKey`, `patternTree`, `blockValidity`, `patternExport`,
 `telemetry`, `bindings`, `patternConversion`, `repointBlocks`,
 `patternDeletion`, `createThemePattern`, `themeCategories`, `patternSettings`,
-`overrides`, `overrideChangeGuard`, and `patternEditorUrl`, which is apart from
-`patternNavigation` so a script module can build an address without the data
-stores), and
+`overrides`, `overrideChangeGuard`, `saveToTheme`, which reads no page so a
+bundle and a module get the same answers from it, and `patternEditorUrl`, which
+is apart from `patternNavigation` so a script module can build an address
+without the data stores), and
 `src/runtime/` (vendored; keep identical to the companion's `src/`).
 
 State comes from the core data stores (`core`, `core/editor`,

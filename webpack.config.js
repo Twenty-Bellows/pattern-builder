@@ -37,6 +37,8 @@ module.exports = [
 			'site-editor/pattern-fields': './src/site-editor/pattern-fields.js',
 			'site-editor/core-pattern-actions':
 				'./src/site-editor/core-pattern-actions.js',
+			'site-editor/template-actions':
+				'./src/site-editor/template-actions.js',
 		},
 		optimization: {
 			...moduleConfig.optimization,
