@@ -160,6 +160,80 @@ async function customize( { requestUtils, site }, base, id, content ) {
 	await site.setSaveToTheme( true );
 }
 
+/**
+ * Keeps the words of every notice that says a save went through, from now on: a
+ * snackbar raised under the id of another is gone from the screen at once.
+ *
+ * @param {import('@playwright/test').Page} page The page.
+ * @return {Promise<Function>} Returns a promise of the words kept so far.
+ */
+async function keepSuccesses( page ) {
+	await page.evaluate( () => {
+		const seen = new WeakSet();
+		window.pbSuccesses = [];
+		const keep = () => {
+			for ( const raised of window.wp.data
+				.select( 'core/notices' )
+				.getNotices() ) {
+				if ( ! seen.has( raised ) && raised.status === 'success' ) {
+					seen.add( raised );
+					window.pbSuccesses.push( String( raised.content ) );
+				}
+			}
+		};
+		keep();
+		window.wp.data.subscribe( keep );
+	} );
+
+	return () => page.evaluate( () => window.pbSuccesses );
+}
+
+/**
+ * Adds a paragraph to each of some templates the editor holds, as edits still to save.
+ *
+ * @param {import('@playwright/test').Page} page  The page.
+ * @param {Array[]}                         edits Each `[ postType, id, words ]`.
+ */
+async function addParagraphs( page, edits ) {
+	await page.evaluate( async ( list ) => {
+		const { dispatch, resolveSelect } = window.wp.data;
+		for ( const [ type, id, words ] of list ) {
+			const record = await resolveSelect( 'core' ).getEditedEntityRecord(
+				'postType',
+				type,
+				id
+			);
+			const content =
+				typeof record.content === 'string'
+					? record.content
+					: record.content.raw;
+			dispatch( 'core' ).editEntityRecord( 'postType', type, id, {
+				content: `${ content }\n\n<!-- wp:paragraph -->\n<p>${ words }</p>\n<!-- /wp:paragraph -->`,
+			} );
+		}
+	}, edits );
+}
+
+/**
+ * Holds back the answer to every save whose URL holds some text.
+ *
+ * @param {import('@playwright/test').Page} page The page.
+ * @param {string}                          text What the URL holds, decoded.
+ * @param {number}                          ms   How long, in milliseconds.
+ * @return {Promise<void>}
+ */
+function holdSaves( page, text, ms ) {
+	return page.route(
+		( url ) => decodeURIComponent( url.toString() ).includes( text ),
+		async ( route ) => {
+			if ( [ 'POST', 'PUT' ].includes( route.request().method() ) ) {
+				await new Promise( ( resolve ) => setTimeout( resolve, ms ) );
+			}
+			return route.fallback();
+		}
+	);
+}
+
 test.describe( 'Saving a template part in the Site Editor', () => {
 	test( 'writes the theme file, with its references and nothing of this site', async ( {
 		admin,
@@ -461,40 +535,14 @@ test.describe( 'A template part with customizations that aren’t in the theme',
 		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
 		await expect( noticeButton( page, 'Reset' ) ).toBeVisible();
 
-		await page.evaluate( async () => {
-			const { dispatch, resolveSelect } = window.wp.data;
-			for ( const [ type, id, words ] of [
-				[ 'wp_template_part', 'simple-theme//footer', 'Footer, saved' ],
-				[ 'wp_template', 'simple-theme//page', 'Page, saved' ],
-			] ) {
-				const record = await resolveSelect(
-					'core'
-				).getEditedEntityRecord( 'postType', type, id );
-				const content =
-					typeof record.content === 'string'
-						? record.content
-						: record.content.raw;
-				dispatch( 'core' ).editEntityRecord( 'postType', type, id, {
-					content: `${ content }\n\n<!-- wp:paragraph -->\n<p>${ words }</p>\n<!-- /wp:paragraph -->`,
-				} );
-			}
-		} );
+		await addParagraphs( page, [
+			[ 'wp_template_part', 'simple-theme//footer', 'Footer, saved' ],
+			[ 'wp_template', 'simple-theme//page', 'Page, saved' ],
+		] );
 
 		// Reset is answered once the Save's footer has gone through and before its page has.
-		const slow = ( id, ms ) =>
-			page.route(
-				( url ) => decodeURIComponent( url.toString() ).includes( id ),
-				async ( route ) => {
-					if ( isSave( route ) ) {
-						await new Promise( ( resolve ) =>
-							setTimeout( resolve, ms )
-						);
-					}
-					return route.fallback();
-				}
-			);
-		await slow( `/template-parts/${ HEADER }`, 3000 );
-		await slow( '/templates/simple-theme//page', 7000 );
+		await holdSaves( page, `/template-parts/${ HEADER }`, 3000 );
+		await holdSaves( page, '/templates/simple-theme//page', 7000 );
 
 		await noticeButton( page, 'Reset' ).click();
 		await page
@@ -510,6 +558,131 @@ test.describe( 'A template part with customizations that aren’t in the theme',
 		const named = snackbar( page, /templates\/page\.html/ );
 		await expect( named ).toBeVisible( { timeout: 20000 } );
 		await expect( named ).toContainText( 'parts/footer.html' );
+		expect( await site.themeFile( 'parts/footer.html' ) ).toContain(
+			'Footer, saved'
+		);
+		expect( await site.themeFile( PAGE_FILE ) ).toContain( 'Page, saved' );
+	} );
+
+	test( 'is saved to the theme from its notice while a Save of other templates goes on, and each names only its own files', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await customize(
+			{ requestUtils, site },
+			'template-parts',
+			HEADER,
+			CUSTOMIZED
+		);
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await expect( noticeButton( page, 'Save to theme' ) ).toBeVisible();
+		const successes = await keepSuccesses( page );
+
+		await addParagraphs( page, [
+			[ 'wp_template_part', 'simple-theme//footer', 'Footer, saved' ],
+			[ 'wp_template', 'simple-theme//page', 'Page, saved' ],
+		] );
+
+		// The header is answered once the Save's footer has gone through and before its page has.
+		await holdSaves( page, `/template-parts/${ HEADER }`, 1500 );
+		await holdSaves( page, '/templates/simple-theme//page', 6000 );
+
+		await saveOnly( page, /Footer|Pages/ );
+		await noticeButton( page, 'Save to theme' ).click();
+
+		const named = snackbar( page, /templates\/page\.html/ );
+		await expect( named ).toBeVisible( { timeout: 20000 } );
+		await expect( named ).toContainText( 'parts/footer.html' );
+		await expect( named ).not.toContainText( 'header' );
+		expect( await successes() ).toContain(
+			'Saved to theme · parts/header.html'
+		);
+		expect(
+			( await successes() ).filter( ( words ) =>
+				/header\.html/.test( words )
+			)
+		).toEqual( [ 'Saved to theme · parts/header.html' ] );
+
+		expect( await site.themeFile( HEADER_FILE ) ).toBe( CUSTOMIZED + '\n' );
+		expect( await site.themeFile( 'parts/footer.html' ) ).toContain(
+			'Footer, saved'
+		);
+		expect( await site.themeFile( PAGE_FILE ) ).toContain( 'Page, saved' );
+	} );
+} );
+
+test.describe( 'Styles with customizations that aren’t in the theme', () => {
+	test( 'are saved to the theme from their notice while a Save of templates goes on, and each names only its own files', async ( {
+		admin,
+		page,
+		requestUtils,
+		site,
+	} ) => {
+		await site.setSaveToTheme( false );
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		const id = await page.evaluate( () =>
+			window.wp.data
+				.resolveSelect( 'core' )
+				.__experimentalGetCurrentGlobalStylesId()
+		);
+		await requestUtils.rest( {
+			method: 'POST',
+			path: `/wp/v2/global-styles/${ id }`,
+			data: {
+				settings: {},
+				styles: { color: { background: '#c0ffee' } },
+			},
+		} );
+		await site.setSaveToTheme( true );
+
+		await openInSiteEditor( { admin, page }, 'wp_template_part', HEADER );
+		await page.evaluate( async ( stylesId ) => {
+			const { resolveSelect } = window.wp.data;
+			await resolveSelect( 'core' ).getEditedEntityRecord(
+				'root',
+				'globalStyles',
+				stylesId
+			);
+			await resolveSelect(
+				'core'
+			).__experimentalGetCurrentThemeBaseGlobalStyles();
+		}, id );
+		await expect(
+			notice(
+				page,
+				'These styles have customizations that aren’t in the theme.'
+			)
+		).toBeVisible();
+		const successes = await keepSuccesses( page );
+
+		await addParagraphs( page, [
+			[ 'wp_template_part', 'simple-theme//footer', 'Footer, saved' ],
+			[ 'wp_template', 'simple-theme//page', 'Page, saved' ],
+		] );
+
+		// The styles are answered once the Save's footer has gone through and before its page has.
+		await holdSaves( page, '/global-styles/', 2000 );
+		await holdSaves( page, '/templates/simple-theme//page', 6000 );
+
+		await saveOnly( page, /Footer|Pages/ );
+		await noticeButton( page, 'Save to theme' ).click();
+
+		const named = snackbar( page, /templates\/page\.html/ );
+		await expect( named ).toBeVisible( { timeout: 20000 } );
+		await expect( named ).toContainText( 'parts/footer.html' );
+		await expect( named ).not.toContainText( 'theme.json' );
+		expect(
+			( await successes() ).filter( ( words ) =>
+				/theme\.json/.test( words )
+			)
+		).toEqual( [ 'Saved to theme · theme.json' ] );
+
+		expect(
+			JSON.parse( await site.themeFile( 'theme.json' ) ).styles.color
+				.background
+		).toBe( '#c0ffee' );
 		expect( await site.themeFile( 'parts/footer.html' ) ).toContain(
 			'Footer, saved'
 		);
