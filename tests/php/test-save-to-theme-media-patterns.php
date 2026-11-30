@@ -1245,6 +1245,66 @@ class Test_Save_To_Theme_Media_Patterns extends Pattern_Test_Case {
 	}
 
 	/**
+	 * Which of the part's two own patterns was changed by hand.
+	 *
+	 * @return array[]
+	 */
+	public function one_of_two() {
+		return array(
+			'the first'  => array( 0 ),
+			'the second' => array( 1 ),
+		);
+	}
+
+	/**
+	 * The page changed both of the part's own pictures, and one pattern was changed by hand
+	 * meanwhile: the refusal leaves nothing written, the other pattern included.
+	 *
+	 * @dataProvider one_of_two
+	 *
+	 * @param int $changed Which pattern changed.
+	 */
+	public function test_a_refusal_leaves_the_other_pattern_unwritten( $changed ) {
+		$this->save( "<!-- wp:site-title /-->\n\n" . $this->image( $this->upload(), 'one' ) . "\n\n" . $this->image( $this->upload( 'test-image.png' ), 'two' ) );
+		$slugs = array( $this->register_file( 'template-media-header-image.php' ), $this->register_file( 'template-media-header-image-2.php' ) );
+		$read  = $this->as_read();
+		$edits = array();
+		foreach ( $slugs as $index => $slug ) {
+			$word    = $index ? 'two' : 'one';
+			$edits[] = str_replace( 'alt="' . $word . '"', 'alt="' . $word . ' edited"', WP_Block_Patterns_Registry::get_instance()->get_registered( $slug )['content'] );
+		}
+		$path = $changed ? 'patterns/template-media-header-image-2.php' : 'patterns/template-media-header-image.php';
+		$this->changed_by_hand( $path, 'git' );
+		$before = $this->snapshot();
+
+		$response = $this->save( "<!-- wp:site-title /-->\n\n" . implode( "\n\n", $edits ), $this->evidence( $read ) );
+
+		$this->assertSame( 409, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( array( $path ), $response->get_data()['data']['files'] );
+		$this->assertSame( $before, $this->snapshot() );
+	}
+
+	/**
+	 * The copy of a group pattern whose heading was made a paragraph and whose picture was
+	 * changed moves whole, marked or not.
+	 *
+	 * @dataProvider marks
+	 *
+	 * @param bool $mark Whether the editor marks the copy.
+	 */
+	public function test_a_group_s_copy_whose_heading_became_a_paragraph_moves_whole( $mark ) {
+		$slug = $this->hero();
+		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:site-title /-->\n\n" . $this->reference( $slug ) . "\n" );
+		$copy = "<!-- wp:group -->\n<div class=\"wp-block-group\"><!-- wp:paragraph -->\n<p>Welcome</p>\n<!-- /wp:paragraph -->\n\n" . $this->image( $this->upload(), 'changed hero' ) . "</div>\n<!-- /wp:group -->";
+
+		$response = $this->save( "<!-- wp:site-title /-->\n\n" . ( $mark ? $this->marked( $copy, $slug, 'Hero' ) : $copy ) );
+
+		$this->assertSame( 200, $response->get_status(), $this->said( $response ) );
+		$this->assertSame( "<!-- wp:site-title /-->\n\n" . $this->reference( $this->media( 'header-hero' ) ) . "\n", $this->file( 'parts/header.html' ) );
+		$this->assertStringContainsString( '<p>Welcome</p>', $this->file( 'patterns/template-media-header-hero.php' ) );
+	}
+
+	/**
 	 * The part's own file and one of its patterns both changed: one refusal names both, and
 	 * Save anyway writes both.
 	 */

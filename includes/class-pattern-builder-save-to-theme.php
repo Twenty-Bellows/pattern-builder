@@ -1396,8 +1396,9 @@ class Pattern_Builder_Save_To_Theme {
 	 * its place. What is left is known by its place. The file's blocks and the saved ones
 	 * are laid side by side, list by list, every reference on both sides followed to the
 	 * blocks it stands for (`placed_side_by_side()`). A saved block at the place of one of a
-	 * lost reference's top-level blocks, with that block's name and like it (`likeness()`),
-	 * is its copy, whatever it gained or lost inside; one that holds a picture moves whole,
+	 * lost reference's top-level blocks, with that block's name, and the most like it
+	 * (`likeness()`) where several compete for the place, is its copy, whatever it gained
+	 * or lost inside; one that holds a picture moves whole,
 	 * as one pattern. A saved block at the place of a block the file had around the
 	 * reference is that block, whatever its settings, and is never taken for the copy. A
 	 * block 7.2 would have marked, the one block of a one-block pattern or a one-block

@@ -156,17 +156,20 @@ The things that bite. Each is expanded in the document beside it.
   and the server writes it only if the file is the one that editor read and
   nothing but the menus its Navigation blocks name would differ. Every editor
   save says which file it read, and which file of each of the template's media
-  patterns, and is refused when one it would write over has changed; a
-  person can then choose to save anyway, and the script's own save cannot. A file moved
-  into `assets` never replaces a different file of the same name.
+  patterns, and is refused when the file has changed, or one of those patterns
+  has and the save would do anything but keep its reference to it. One refusal
+  names every such file; a person can then choose to save anyway, which writes
+  over those files as they are and no others, and the script's own save cannot.
+  A file moved into `assets` never replaces a different file of the same name.
   ([architecture](docs/architecture.md#save-goes-to-the-theme))
 - **A save to the theme writes over a pattern only if it made it.** A pattern
   made of a template's media is named `template-media-…` and its header names
   the template; it is written over or reused for that template alone, while its
   header is still exactly the one written for it, nothing else places it, and
-  its file is the one the editor read. Every other write of Pattern Builder's
-  takes the header's `Template Media:` line out, so a pattern a person edited
-  there, if only its blocks, is theirs. Anything else gets a new pattern; a
+  its file is the one the editor read. Every write Pattern Builder makes of one
+  pattern takes the header's `Template Media:` line out, so a pattern a person
+  edited there, if only its blocks, is theirs; re-writing every pattern of the
+  theme at once keeps the line where it was. Anything else gets a new pattern; a
   pattern someone wrote or made their own is never written over, and an
   untouched one stays the reference it was.
   ([architecture](docs/architecture.md#nothing-of-this-sites-is-written))
