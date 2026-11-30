@@ -199,6 +199,26 @@ export function announceThemeStylesChanged() {
 }
 
 /**
+ * The event that says a save of templates to the theme made outside the Save panel is
+ * over, and has said what came of it in words of its own.
+ */
+export const OWN_SAVE_ENDED = 'pattern-builder-own-save-ended';
+
+/**
+ * Says a save of templates to the theme made outside the Save panel is over and has said
+ * what came of it, so nothing of it is said again: neither the files it wrote nor why it
+ * was refused.
+ *
+ * @param {{name: string, key: string}[]} records The templates it saved, by post type and id.
+ * @param {string[]}                      paths   The files it wrote.
+ */
+export function announceOwnSaveEnded( records, paths ) {
+	window.dispatchEvent(
+		new window.CustomEvent( OWN_SAVE_ENDED, { detail: { records, paths } } )
+	);
+}
+
+/**
  * The field of a Global Styles response that says what Save to theme would write of the
  * site's styles as they are stored.
  */

@@ -34,6 +34,7 @@ import {
 	FOLLOWS_MENU_PARAM,
 	MENUS_PARAM,
 	OVERWRITE_PARAM,
+	OWN_SAVE_ENDED,
 	PATTERNS_PARAM,
 	READ_PARAM,
 	SAVE_PANEL_NOTICE,
@@ -137,10 +138,11 @@ const menusOfSave = new Set();
 const menusFailed = new Set();
 
 /**
- * The menus the templates of this Save waited for, by ID. A save of one that starts while
- * nothing else is saving goes on with this Save.
+ * The menus this Save waited for, by ID: those its templates waited for, and those a read
+ * held back while it was saving. A save of one that starts while nothing else is saving
+ * goes on with this Save.
  *
- * @type {Set<string>}
+ * @type {Set<number>}
  */
 const menusWaitedFor = new Set();
 
@@ -435,6 +437,44 @@ export function announceSaves() {
 		} );
 		showNotes( saves );
 	}
+}
+
+/**
+ * Runs a save the plugin makes outside the Save panel, which says what came of it in words
+ * of its own or in none, and ends the Save: what it wrote to the theme is left for no other
+ * save to name.
+ *
+ * @param {Function} save Starts the save, and returns its promise.
+ * @return {Promise<*>} What the save settles with.
+ */
+async function ownSave( save ) {
+	const earlier = [ ...unannounced ];
+	try {
+		return await save();
+	} finally {
+		unannounced = unannounced.filter( ( entry ) =>
+			earlier.includes( entry )
+		);
+		endSave();
+	}
+}
+
+/**
+ * Ends a save of templates to the theme made outside the Save panel, by another of the
+ * plugin's scripts, once it has said what came of it.
+ *
+ * @param {CustomEvent} event The event that says so, whose detail holds the templates it
+ *                            saved as `records` and the files it wrote as `paths`.
+ */
+function endOwnSave( event ) {
+	const { records, paths } = event.detail;
+	unannounced = unannounced.filter(
+		( entry ) => ! paths.includes( entry.path )
+	);
+	records.forEach( ( { name, key } ) =>
+		forgetRefusal( `${ name }/${ key }` )
+	);
+	endSave();
 }
 
 /**
@@ -888,7 +928,7 @@ const MENU_READS = [
 /**
  * Whether WordPress is reading a menu, so a save of it waits.
  *
- * @param {number|string} key The menu's ID.
+ * @param {number} key The menu's ID.
  * @return {boolean} Whether a read that holds its lock is under way.
  */
 function isMenuBeingRead( key ) {
@@ -901,8 +941,9 @@ function isMenuBeingRead( key ) {
 				state?.status === 'resolving' &&
 				args?.[ 0 ] === 'postType' &&
 				args?.[ 1 ] === 'wp_navigation' &&
+				// A read asked for by a screen's address names its menu as a string.
 				( selector === 'getEntityRecords' ||
-					String( args[ 2 ] ) === String( key ) )
+					Number( args[ 2 ] ) === key )
 			) {
 				reading = true;
 			}
@@ -915,12 +956,30 @@ function isMenuBeingRead( key ) {
 /**
  * The IDs of the menus being saved.
  *
- * @return {string[]} Their IDs.
+ * @return {number[]} Their IDs.
  */
 function menusBeingSaved() {
 	return ( select( coreStore ).__experimentalGetEntitiesBeingSaved?.() ?? [] )
 		.filter( ( { name } ) => name === 'wp_navigation' )
-		.map( ( { key } ) => String( key ) );
+		.map( ( { key } ) => key );
+}
+
+/**
+ * The menus with changes to save that are not saving and that WordPress is reading: a
+ * save of one started now waits for the read to end.
+ *
+ * @param {number[]} inFlight The IDs of the menus being saved.
+ * @return {number[]} Their IDs.
+ */
+function menusHeldBack( inFlight = menusBeingSaved() ) {
+	return ( select( coreStore ).__experimentalGetDirtyEntityRecords?.() ?? [] )
+		.filter(
+			( { name, key } ) =>
+				name === 'wp_navigation' &&
+				! inFlight.includes( key ) &&
+				isMenuBeingRead( key )
+		)
+		.map( ( { key } ) => key );
 }
 
 /**
@@ -929,34 +988,32 @@ function menusBeingSaved() {
  * menu's waits for a read of it to end; once the read ends, the menu is saving if it is in
  * the Save.
  *
- * @return {{saving: string[], loading: string[]}} Their IDs: of the menus saving or saved in
+ * @return {{saving: number[], loading: number[]}} Their IDs: of the menus saving or saved in
  *                                                 this Save, and of those only being read.
  */
 function menusUnanswered() {
 	const inFlight = menusBeingSaved();
-	const held = (
-		select( coreStore ).__experimentalGetDirtyEntityRecords?.() ?? []
-	)
-		.filter(
-			( { name, key } ) =>
-				name === 'wp_navigation' &&
-				! inFlight.includes( String( key ) ) &&
-				isMenuBeingRead( key )
-		)
-		.map( ( { key } ) => String( key ) );
-	const ofSave = ( key ) => menusOfSave.has( Number( key ) );
+	const held = menusHeldBack( inFlight );
 
 	return {
-		saving: [ ...inFlight, ...held.filter( ofSave ) ],
-		loading: held.filter( ( key ) => ! ofSave( key ) ),
+		saving: [
+			...inFlight,
+			...held.filter( ( key ) => menusOfSave.has( key ) ),
+		],
+		loading: held.filter( ( key ) => ! menusOfSave.has( key ) ),
 	};
 }
 
+/**
+ * Whether a look at the menus waited for is due, so that one change of the stores after
+ * another asks for no more than one.
+ */
 let lettingGo = false;
 
 /**
- * Forgets each menu waited for that is neither saving nor being read, a turn after it is
- * seen so: the save a read held back starts in the turn that read ends.
+ * Forgets each menu waited for that is neither saving nor being read, looked at a turn
+ * after a change of the stores: the save a read held back starts in the turn that read
+ * ends.
  */
 function letGoOfMenus() {
 	if ( lettingGo || menusWaitedFor.size === 0 ) {
@@ -1429,6 +1486,7 @@ export function installSaveToThemeMonitor() {
 			refreshThemeStyles();
 		}
 	} );
+	window.addEventListener( OWN_SAVE_ENDED, endOwnSave );
 
 	apiFetch.use( ( options, next ) => {
 		// With the switch off this is WordPress's own editor, and nothing here takes part.
@@ -1629,12 +1687,23 @@ let changedWhileWatching = false;
 const MAX_PASSES = 20;
 
 /**
+ * Whether the last Save, not seen to end, has something still to come: a menu it waited
+ * for, still saving or being read, or the saves of the Font Library, named together once
+ * its window closes.
+ *
+ * @return {boolean} Whether a save beginning now goes on with it.
+ */
+function lastSaveGoesOn() {
+	return ! saveEnded && ( menusWaitedFor.size > 0 || awaitingFontLibrary );
+}
+
+/**
  * Begins a Save the person started. What a menu that failed refuses is of one Save, so it
- * is forgotten whether or not the last Save was seen to end, and so are the menus waited
- * for and the warning that a part was not updated after a menu. Once the last Save was seen
- * to end, a refusal of it whose entity holds no edits any more comes down; any other stands
- * until that entity is saved in this Save, whose answer then decides, or until this Save
- * ends without it.
+ * is forgotten whether or not the last Save goes on, and so are the menus waited for and
+ * the warning that a part was not updated after a menu. Unless the last Save goes on, a
+ * refusal of it whose entity holds no edits any more comes down, and no save to the theme
+ * from before is named by this one; any other refusal stands until that entity is saved in
+ * this Save, whose answer then decides, or until this Save ends without it.
  */
 function beginSave() {
 	menusOfSave.clear();
@@ -1651,6 +1720,7 @@ function beginSave() {
 	saveEnded = false;
 	personSave = false;
 	saving.clear();
+	unannounced = [];
 	refusedWords.clear();
 	stylesWentToTheme = false;
 
@@ -1686,14 +1756,17 @@ function watchSaves() {
 	const isSaving = beingSaved.length > 0 || editorSaving;
 
 	if ( isSaving && ! wasSaving ) {
-		// A menu a template of the last Save waited for, whose save a read held back.
+		// A menu the last Save waited for, whose save a read held back.
 		const lateMenu =
 			! editorSaving &&
 			beingSaved.every(
 				( { name, key } ) =>
-					name === 'wp_navigation' &&
-					menusWaitedFor.has( String( key ) )
+					name === 'wp_navigation' && menusWaitedFor.has( key )
 			);
+		if ( continuing === 0 && ! lateMenu && ! lastSaveGoesOn() ) {
+			// Over, though nothing was seen to end it: WordPress raises no notice for it.
+			endSave();
+		}
 		if ( saveEnded && ! lateMenu ) {
 			// The notices on screen are an earlier save's, however long they stay.
 			select( noticesStore )
@@ -1709,7 +1782,8 @@ function watchSaves() {
 
 	if (
 		continuing === 0 &&
-		( editorSaving ||
+		( ( editorSaving &&
+			editor.getCurrentPostType?.() !== 'wp_navigation' ) ||
 			beingSaved.some( ( { name } ) => name !== 'wp_navigation' ) )
 	) {
 		personSave = true;
@@ -1717,8 +1791,11 @@ function watchSaves() {
 	for ( const { kind, name, key } of beingSaved ) {
 		saving.set( `${ kind }/${ name }/${ key }`, { kind, name, key } );
 		if ( name === 'wp_navigation' ) {
-			menusOfSave.add( Number( key ) );
+			menusOfSave.add( key );
 		}
+	}
+	if ( isSaving ) {
+		menusHeldBack().forEach( ( menu ) => menusWaitedFor.add( menu ) );
 	}
 	letGoOfMenus();
 
@@ -1759,7 +1836,18 @@ export async function saveTemplateToTheme( postType, id ) {
  * @param {Object} record The template or template part.
  * @return {Promise<void>}
  */
-export async function resetTemplate( record ) {
+export function resetTemplate( record ) {
+	// WordPress raises no notice for it.
+	return ownSave( () => resetFromFile( record ) );
+}
+
+/**
+ * Makes the theme's file a template's again, and says so.
+ *
+ * @param {Object} record The template or template part.
+ * @return {Promise<void>}
+ */
+async function resetFromFile( record ) {
 	const { createErrorNotice, createSuccessNotice } = dispatch( noticesStore );
 
 	try {
@@ -1810,9 +1898,6 @@ export async function resetTemplate( record ) {
 				  ),
 			{ type: 'snackbar' }
 		);
-	} finally {
-		// WordPress raises no notice for it.
-		endSave();
 	}
 }
 
@@ -1832,17 +1917,20 @@ export async function saveStylesToTheme( id ) {
 
 	savingEverything = true;
 	try {
-		await dispatch( coreStore ).saveEntityRecord(
-			'root',
-			STYLES_ENTITY,
-			{
-				id,
-				settings: record?.settings ?? {},
-				styles: record?.styles ?? {},
-			},
-			{ throwOnError: true }
-		);
-		announceSaves();
+		// WordPress raises no notice for it.
+		await ownSave( async () => {
+			await dispatch( coreStore ).saveEntityRecord(
+				'root',
+				STYLES_ENTITY,
+				{
+					id,
+					settings: record?.settings ?? {},
+					styles: record?.styles ?? {},
+				},
+				{ throwOnError: true }
+			);
+			announceSaves();
+		} );
 
 		return true;
 	} catch ( error ) {
@@ -1860,8 +1948,6 @@ export async function saveStylesToTheme( id ) {
 		return false;
 	} finally {
 		savingEverything = false;
-		// WordPress raises no notice for it.
-		endSave();
 	}
 }
 

@@ -3362,37 +3362,68 @@ styles, and Reset.
 
 Whatever begins saving while nothing was saving begins a Save the person
 started: the editor's Save or the Save panel's, the Font Library, Save to theme
-and Reset, and also a save the editor makes of a menu alone, the Navigation
-block's "Create new menu" or a rename in Design → Navigation. Three kinds of
-save go on with the Save before them instead. Save anyway and a save that
-follows a menu do (`goOnWithSave()`), so what it was refused for, and a menu
-that failed in it, still stand. So does the save of a menu a template of that
-Save waited for (`menusWaitedFor`), when it starts while nothing else is
-saving: a read held it back past the template's twenty seconds, and the Save
-panel's notice of that Save comes only after it. A menu stays one waited for
-until it is seen neither saving nor being read, looked at a turn after it is
-seen so, since the save a read held back starts in the turn the read ends.
-WordPress raises no notice for a save of a menu alone, so the Save it began is
-never seen to end. The menus that failed, the templates refused for one, the
-menus waited for and the warning that a part was not updated after a menu are
-therefore forgotten whenever the person starts a Save, whether or not the last
-one was seen to end; the rest of a Save's account waits for that end before
-another begins.
+and Reset, WordPress's own Reset and Rename on a list's row, and also a save the
+editor makes of a menu alone, the Navigation block's "Create new menu" or a
+rename in Design → Navigation. Three kinds of save go on with the Save before
+them instead. Save anyway and a save that follows a menu do (`goOnWithSave()`),
+so what it was refused for, and a menu that failed in it, still stand. So does
+the save of a menu that Save waited for (`menusWaitedFor`), when it starts
+while nothing else is saving: a read held it back, past a template's twenty
+seconds or past the end of everything else the Save sent, and the Save panel's
+notice of that Save comes only after it. A menu is one waited for when a
+template of the Save waited for it, or when it had changes to save and was being
+read while the Save was saving, which is when the editor's save of it waits for
+the read. It stays one until it is seen neither saving nor being read, which is
+looked at a turn after each change of the stores, since the save a read held
+back starts in the turn the read ends.
 
-When a Save begins and the last one was seen to end, whatever began it, a
-refusal of the last one comes down at once if its entity holds no edits any
-more; when the last one was not seen to end, nothing comes down as the Save
-begins. One whose entity is saved again stands until that save is answered,
-which then decides, whatever started the save. One whose entity the Save leaves
-out, unticked in the Save panel, comes down when the Save ends (`endSave()`),
-but only when WordPress's own notice ended it, which only the Save panel's Save
-and the editor's own Save raise, and only when the Save held more than menus:
-the panel still lists that entity as unsaved, and its reason is said again when
-it is saved, so a refusal of styles, or a part's "Nothing was saved", does not
-stand beside a Save that saved something else. Every other Save leaves what it
-did not save as it was: the Font Library's, Save to theme on a template or on
-styles, Reset, Save anyway, a save that follows a menu, and a save of menus
-alone. WordPress's notice is the sign, on 7.2 and on 6.8 alike, because nothing
+WordPress raises no notice for a save of a menu alone, nor for its own Reset
+and Rename, nor for the saves the plugin makes outside the Save panel, so the
+Save each began is never seen to end. When the person starts a Save and the
+last one was not seen to end, the monitor asks whether that Save goes on
+(`lastSaveGoesOn()`): whether a menu it waited for is still saving or being
+read, or the Font Library, whose saves are named together once its window
+closes, is still open after a save of it went to the theme. WordPress's own
+store has nothing of it saving by then, on 7.2 and on 6.8 alike, since a Save
+begins only when something starts saving while nothing was, the editor's save
+of its own entity included; what can still be to come is what that store does
+not list, a menu's save held back by a read, and what the plugin itself waits
+for. When nothing goes on, the last Save is over: it ends quietly, taking down
+nothing and saying nothing, and the new one begins as if the last had been seen
+to end. Its entities, the words and notes said in it, the saves to the theme it
+left unnamed and the notices it left on screen are all its own, so a menu that
+failed in it is not said again beside a refusal of the new one, and a file it
+wrote is not named by the new one's snackbar. When something goes on, the new
+Save joins it, as it always has. The menus that failed, the templates refused
+for one, the menus waited for and the warning that a part was not updated after
+a menu are forgotten whenever the person starts a Save, whether or not the last
+one goes on.
+
+The saves the plugin makes outside the Save panel say what came of them in
+words of their own, or in none: Save to theme on a list's row, on the notice
+of a customized template and on styles, and Reset. Each ends its Save when it
+is answered and leaves none of the files it wrote for another save to name. The
+row's action is a script module apart from the monitor, so it says it is done
+with an event (`OWN_SAVE_ENDED`), naming the templates it saved and the files
+it wrote; the monitor then also forgets a refusal of those templates, which
+the row's own snackbar has said already, under an id of the plugin's so that it
+is not taken for WordPress's word of the same failure.
+
+When a Save begins and the last one is over, whatever began it, a refusal of
+the last one comes down at once if its entity holds no edits any more; when
+the last one goes on, nothing comes down as the Save begins. One whose entity
+is saved again stands until that save is answered, which then decides,
+whatever started the save. One whose entity the Save leaves out, unticked in
+the Save panel, comes down when the Save ends (`endSave()`), but only when
+WordPress's own notice ended it, which only the Save panel's Save and the
+editor's own Save raise, and only when the Save held more than menus: the
+panel still lists that entity as unsaved, and its reason is said again when it
+is saved, so a refusal of styles, or a part's "Nothing was saved", does not
+stand beside a Save that saved something else. The editor's own Save of a menu
+it has open, in Design → Navigation, is a Save of menus alone. Every other Save
+leaves what it did not save as it was: the Font Library's, Save to theme on a
+template or on styles, Reset, Save anyway, a save that follows a menu, and a
+save of menus alone. WordPress's notice is the sign, on 7.2 and on 6.8 alike, because nothing
 else marks a Save the person chose from the panel's list: the editor's
 `savePost()` runs only when that list includes the entity the editor has open,
 so whether the editor is saving says nothing of whether the panel did.

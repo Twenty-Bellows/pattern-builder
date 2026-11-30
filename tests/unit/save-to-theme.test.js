@@ -3,7 +3,10 @@
  * Templates list are offered Save to theme.
  */
 
+import { dispatch } from '@wordpress/data';
+
 import {
+	OWN_SAVE_ENDED,
 	canResetTemplate,
 	canSaveToTheme,
 	chosenStyleVariation,
@@ -36,7 +39,10 @@ import {
 import { resetSettings } from '../../src/site-editor/settings';
 import templateActions, {
 	isSavableToTheme,
+	saveToTheme,
 } from '../../src/site-editor/template-actions';
+
+jest.mock( '@wordpress/data', () => ( { dispatch: jest.fn() } ) );
 
 const ON = { saveToTheme: { enabled: true }, themeWrite: { allowed: true } };
 
@@ -1040,6 +1046,69 @@ describe( 'Save to theme on a row', () => {
 		expect( action.isEligible ).toBe( isSavableToTheme );
 		expect( typeof action.callback ).toBe( 'function' );
 		expect( action.supportsBulk ).toBe( true );
+	} );
+
+	describe( 'when run', () => {
+		const notices = {
+			createErrorNotice: jest.fn(),
+			createSuccessNotice: jest.fn(),
+		};
+		const ended = jest.fn();
+		const listen = ( event ) => ended( event.detail );
+		let saveEntityRecord;
+
+		beforeEach( () => {
+			saveEntityRecord = jest.fn();
+			dispatch.mockImplementation( ( store ) =>
+				store === 'core' ? { saveEntityRecord } : notices
+			);
+			window.addEventListener( OWN_SAVE_ENDED, listen );
+		} );
+
+		afterEach( () => {
+			window.removeEventListener( OWN_SAVE_ENDED, listen );
+			jest.clearAllMocks();
+		} );
+
+		it( 'names the files it wrote, and says it is done with them', async () => {
+			saveEntityRecord.mockResolvedValue( {
+				pattern_builder_theme_save: { path: 'templates/page.html' },
+			} );
+
+			await saveToTheme( [ customized ] );
+
+			expect( ended ).toHaveBeenCalledWith( {
+				records: [ { name: 'wp_template', key: 'acme//page' } ],
+				paths: [ 'templates/page.html' ],
+			} );
+			expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
+				'Saved to theme · templates/page.html',
+				expect.objectContaining( { type: 'snackbar' } )
+			);
+		} );
+
+		it( 'says a refusal decoded, under an id of its own, and says it is done', async () => {
+			saveEntityRecord.mockRejectedValue( {
+				code: 'pattern_builder_site_data',
+				message:
+					'Nothing was saved, because of “Tom &amp; Jerry &lt;b&gt;”.',
+				data: { status: 409 },
+			} );
+
+			await saveToTheme( [ customized ] );
+
+			expect( notices.createErrorNotice ).toHaveBeenCalledWith(
+				'Nothing was saved, because of “Tom & Jerry <b>”.',
+				{
+					type: 'snackbar',
+					id: 'pattern-builder/save-to-theme-failed',
+				}
+			);
+			expect( ended ).toHaveBeenCalledWith( {
+				records: [ { name: 'wp_template', key: 'acme//page' } ],
+				paths: [],
+			} );
+		} );
 	} );
 } );
 

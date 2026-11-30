@@ -5,10 +5,12 @@
  */
 
 import { dispatch } from '@wordpress/data';
+import { decodeEntities } from '@wordpress/html-entities';
 import { __ } from '@wordpress/i18n';
 import { upload } from '@wordpress/icons';
 
 import {
+	announceOwnSaveEnded,
 	canSaveToTheme,
 	isCustomizedTemplate,
 	refusalMessage,
@@ -56,13 +58,20 @@ export async function saveToTheme( items, { onActionPerformed } = {} ) {
 			}
 		}
 	} catch ( error ) {
+		// Said as text, as WordPress says the words of a failure.
 		createErrorNotice(
-			refusalMessage( error ) ||
+			decodeEntities( refusalMessage( error ) ) ||
 				__(
 					'The template could not be saved to the theme.',
 					'pattern-builder'
 				),
-			{ type: 'snackbar' }
+			// An id of the plugin's, so it is not taken for WordPress's word of the failure.
+			{ type: 'snackbar', id: 'pattern-builder/save-to-theme-failed' }
+		);
+	} finally {
+		announceOwnSaveEnded(
+			items.map( ( item ) => ( { name: item.type, key: item.id } ) ),
+			paths
 		);
 	}
 
