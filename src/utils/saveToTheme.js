@@ -155,6 +155,20 @@ export function isStylesSaveRequest( options ) {
 }
 
 /**
+ * The site's Global Styles a request saves.
+ *
+ * @param {Object} options The options `apiFetch` was called with.
+ * @return {string|null} Its id, or null for a request that names none.
+ */
+export function stylesOfRequest( options ) {
+	const match = /\/wp\/v2\/global-styles\/(\d+)(\?|$)/.exec(
+		String( options?.path ?? options?.url ?? '' )
+	);
+
+	return match ? match[ 1 ] : null;
+}
+
+/**
  * Whether the Font Library is open. It saves the site's styles itself as a font is
  * installed, activated or removed, and WordPress raises no notice for that save.
  *
@@ -206,15 +220,15 @@ export const OWN_SAVE_ENDED = 'pattern-builder-own-save-ended';
 
 /**
  * Says a save of templates to the theme made outside the Save panel is over and has said
- * what came of it, so nothing of it is said again: neither the files it wrote nor why it
- * was refused.
+ * what came of it, so nothing of it is said again: neither the files those templates
+ * wrote nor why one was refused.
  *
- * @param {{name: string, key: string}[]} records The templates it saved, by post type and id.
- * @param {string[]}                      paths   The files it wrote.
+ * @param {{name: string, key: string}[]} records The templates it sent whose answer it
+ *                                                said, by post type and id.
  */
-export function announceOwnSaveEnded( records, paths ) {
+export function announceOwnSaveEnded( records ) {
 	window.dispatchEvent(
-		new window.CustomEvent( OWN_SAVE_ENDED, { detail: { records, paths } } )
+		new window.CustomEvent( OWN_SAVE_ENDED, { detail: { records } } )
 	);
 }
 

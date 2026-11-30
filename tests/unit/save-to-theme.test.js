@@ -30,6 +30,7 @@ import {
 	savedToThemeMessage,
 	siteSaveNotesOf,
 	styleSaveNotesOf,
+	stylesOfRequest,
 	templateOfRequest,
 	templatesShowingMenu,
 	themeSaveOf,
@@ -1079,7 +1080,6 @@ describe( 'Save to theme on a row', () => {
 
 			expect( ended ).toHaveBeenCalledWith( {
 				records: [ { name: 'wp_template', key: 'acme//page' } ],
-				paths: [ 'templates/page.html' ],
 			} );
 			expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
 				'Saved to theme · templates/page.html',
@@ -1106,9 +1106,71 @@ describe( 'Save to theme on a row', () => {
 			);
 			expect( ended ).toHaveBeenCalledWith( {
 				records: [ { name: 'wp_template', key: 'acme//page' } ],
-				paths: [],
 			} );
 		} );
+
+		it( 'stops at a refusal, and says it is done with the rows it sent and no other', async () => {
+			const part = {
+				...customized,
+				id: 'acme//footer',
+				type: 'wp_template_part',
+			};
+			const header = { ...part, id: 'acme//header' };
+			saveEntityRecord
+				.mockResolvedValueOnce( {
+					pattern_builder_theme_save: { path: 'templates/page.html' },
+				} )
+				.mockRejectedValueOnce( {
+					code: 'pattern_builder_site_data',
+					message: 'Nothing was saved, because of the footer.',
+					data: { status: 409 },
+				} );
+
+			await saveToTheme( [ customized, part, header ] );
+
+			expect( saveEntityRecord ).toHaveBeenCalledTimes( 2 );
+			expect( ended ).toHaveBeenCalledTimes( 1 );
+			expect( ended ).toHaveBeenCalledWith( {
+				records: [
+					{ name: 'wp_template', key: 'acme//page' },
+					{ name: 'wp_template_part', key: 'acme//footer' },
+				],
+			} );
+			expect( notices.createErrorNotice ).toHaveBeenCalledWith(
+				'Nothing was saved, because of the footer.',
+				expect.objectContaining( { type: 'snackbar' } )
+			);
+			expect( notices.createSuccessNotice ).toHaveBeenCalledWith(
+				'Saved to theme · templates/page.html',
+				expect.objectContaining( { type: 'snackbar' } )
+			);
+		} );
+	} );
+} );
+
+describe( 'stylesOfRequest', () => {
+	it( 'names the Global Styles a request saves', () => {
+		expect(
+			stylesOfRequest( {
+				method: 'PUT',
+				path: '/wp/v2/global-styles/12?_locale=user',
+			} )
+		).toBe( '12' );
+		expect(
+			stylesOfRequest( {
+				url: 'https://example.com/wp-json/wp/v2/global-styles/7',
+			} )
+		).toBe( '7' );
+	} );
+
+	it( 'names none for any other request', () => {
+		expect(
+			stylesOfRequest( { path: '/wp/v2/global-styles/themes/acme' } )
+		).toBeNull();
+		expect(
+			stylesOfRequest( { path: '/wp/v2/global-styles/12/revisions' } )
+		).toBeNull();
+		expect( stylesOfRequest( undefined ) ).toBeNull();
 	} );
 } );
 

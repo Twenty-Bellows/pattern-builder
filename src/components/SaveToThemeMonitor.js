@@ -63,6 +63,7 @@ import {
 	isFontLibraryOpen,
 	pathsOf,
 	styleSaveNotesOf,
+	stylesOfRequest,
 	stylesToSave,
 	templateOfRequest,
 	templatesShowingMenu,
@@ -92,9 +93,10 @@ const STYLES_REFUSED = 'pattern-builder/styles-refused';
 export const SETTINGS_CHANGED = 'pattern-builder-settings-changed';
 
 /**
- * The saves to the theme no notice has named yet.
+ * The saves to the theme no notice has named yet, each with the entity that wrote it as
+ * `name/key`, when the request named one.
  *
- * @type {{path: string, notes: string[]}[]}
+ * @type {{path: string, notes: string[], entity: ?string}[]}
  */
 let unannounced = [];
 
@@ -440,40 +442,59 @@ export function announceSaves() {
 }
 
 /**
- * Runs a save the plugin makes outside the Save panel, which says what came of it in words
- * of its own or in none, and ends the Save: what it wrote to the theme is left for no other
- * save to name.
+ * Leaves for no other save to name what some entities wrote to the theme: a save of them
+ * that said what came of it in words of its own. What anything else wrote, a Save under
+ * way beside it included, is still to be named.
  *
- * @param {Function} save Starts the save, and returns its promise.
+ * @param {string[]} entities The entities, as `name/key`.
+ */
+function forgetSavesOf( entities ) {
+	unannounced = unannounced.filter(
+		( entry ) => ! entities.includes( entry.entity )
+	);
+}
+
+/**
+ * Runs a save the plugin makes outside the Save panel, which says what came of it in words
+ * of its own or in none, and ends the Save.
+ *
+ * @param {string[]} entities What it saves, as `name/key`.
+ * @param {Function} save     Starts the save, and returns its promise.
  * @return {Promise<*>} What the save settles with.
  */
-async function ownSave( save ) {
-	const earlier = [ ...unannounced ];
+async function ownSave( entities, save ) {
 	try {
 		return await save();
 	} finally {
-		unannounced = unannounced.filter( ( entry ) =>
-			earlier.includes( entry )
-		);
+		forgetSavesOf( entities );
 		endSave();
 	}
 }
 
 /**
  * Ends a save of templates to the theme made outside the Save panel, by another of the
- * plugin's scripts, once it has said what came of it.
+ * plugin's scripts, once it has said what came of it: neither the files of the templates
+ * it sent nor the refusal of one is said again. An event without that detail is ignored.
  *
  * @param {CustomEvent} event The event that says so, whose detail holds the templates it
- *                            saved as `records` and the files it wrote as `paths`.
+ *                            sent whose answer it said, as `records`.
  */
 function endOwnSave( event ) {
-	const { records, paths } = event.detail;
-	unannounced = unannounced.filter(
-		( entry ) => ! paths.includes( entry.path )
-	);
-	records.forEach( ( { name, key } ) =>
-		forgetRefusal( `${ name }/${ key }` )
-	);
+	const records = event?.detail?.records;
+	if (
+		! Array.isArray( records ) ||
+		! records.every(
+			( record ) =>
+				typeof record?.name === 'string' &&
+				[ 'string', 'number' ].includes( typeof record.key )
+		)
+	) {
+		return;
+	}
+
+	const entities = records.map( ( { name, key } ) => `${ name }/${ key }` );
+	forgetSavesOf( entities );
+	entities.forEach( forgetRefusal );
 	endSave();
 }
 
@@ -1530,7 +1551,13 @@ export function installSaveToThemeMonitor() {
 						await refreshThemeStyles();
 						stylesWentToTheme = true;
 						// Its notes are said already.
-						unannounced.push( { ...save, notes: [] } );
+						unannounced.push( {
+							...save,
+							notes: [],
+							entity: `${ STYLES_ENTITY }/${ stylesOfRequest(
+								options
+							) }`,
+						} );
 
 						// WordPress raises no notice for the save the Font Library makes.
 						if ( isFontLibraryOpen( document ) ) {
@@ -1629,7 +1656,12 @@ export function installSaveToThemeMonitor() {
 					await patternsReadAgain( save.patterns );
 				}
 				if ( save ) {
-					unannounced.push( save );
+					unannounced.push( {
+						...save,
+						entity: template
+							? `${ template.postType }/${ template.id }`
+							: null,
+					} );
 
 					// WordPress says a new template was created, in a snackbar with no name
 					// to find it by, so where it went is said beside it.
@@ -1838,7 +1870,9 @@ export async function saveTemplateToTheme( postType, id ) {
  */
 export function resetTemplate( record ) {
 	// WordPress raises no notice for it.
-	return ownSave( () => resetFromFile( record ) );
+	return ownSave( [ `${ record.type }/${ record.id }` ], () =>
+		resetFromFile( record )
+	);
 }
 
 /**
@@ -1918,7 +1952,7 @@ export async function saveStylesToTheme( id ) {
 	savingEverything = true;
 	try {
 		// WordPress raises no notice for it.
-		await ownSave( async () => {
+		await ownSave( [ `${ STYLES_ENTITY }/${ id }` ], async () => {
 			await dispatch( coreStore ).saveEntityRecord(
 				'root',
 				STYLES_ENTITY,

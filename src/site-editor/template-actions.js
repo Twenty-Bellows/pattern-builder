@@ -42,10 +42,14 @@ export async function saveToTheme( items, { onActionPerformed } = {} ) {
 	const { saveEntityRecord } = dispatch( 'core' );
 	const { createErrorNotice, createSuccessNotice } =
 		dispatch( 'core/notices' );
+	const sent = [];
 	const paths = [];
 
 	try {
 		for ( const item of items ) {
+			// Counted before it is answered: a refusal of it is the one said below, and
+			// the rows after it are never sent.
+			sent.push( { name: item.type, key: item.id } );
 			const saved = await saveEntityRecord(
 				'postType',
 				item.type,
@@ -69,10 +73,7 @@ export async function saveToTheme( items, { onActionPerformed } = {} ) {
 			{ type: 'snackbar', id: 'pattern-builder/save-to-theme-failed' }
 		);
 	} finally {
-		announceOwnSaveEnded(
-			items.map( ( item ) => ( { name: item.type, key: item.id } ) ),
-			paths
-		);
+		announceOwnSaveEnded( sent );
 	}
 
 	const message = savedToThemeMessage( paths );
