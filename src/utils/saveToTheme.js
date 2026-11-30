@@ -91,8 +91,9 @@ export function customizedMessage( postType ) {
  * What a response says about where its save went.
  *
  * @param {*} response The parsed body of a REST response.
- * @return {?{path: string, notes: string[]}} The file written and what a person should
- *                                            know about it, or null for any other response.
+ * @return {?{path: string, notes: string[], patterns: string[]}} The file written, what a
+ *     person should know about it and the patterns written with it, or null for any other
+ *     response.
  */
 export function themeSaveOf( response ) {
 	const save = response?.[ THEME_SAVE_FIELD ];
@@ -104,6 +105,7 @@ export function themeSaveOf( response ) {
 	return {
 		path: save.path,
 		notes: Array.isArray( save.notes ) ? save.notes : [],
+		patterns: Array.isArray( save.patterns ) ? save.patterns : [],
 	};
 }
 
@@ -506,8 +508,50 @@ export const READ_PARAM = 'pattern_builder_read';
 export const MENUS_PARAM = 'pattern_builder_menus';
 
 /**
- * The field of a template's REST response that says which patterns its file references
- * and when it was read.
+ * The request parameters that say which file the editor read, as the server marked it in
+ * `EDITOR_FIELD`, and which files that changed since the person chose to save over: the
+ * mark of each, by its path, as the refusal named them.
+ */
+export const FILE_PARAM = 'pattern_builder_file';
+export const OVERWRITE_PARAM = 'pattern_builder_overwrite';
+
+/**
+ * The request parameter that says, by name, which file of each of the template's media
+ * patterns the editor read, as the server marked them in `EDITOR_FIELD`.
+ */
+export const PATTERNS_PARAM = 'pattern_builder_patterns';
+
+/**
+ * The request parameter on a save nobody pressed Save for: the one sent after a menu.
+ */
+export const FOLLOWS_MENU_PARAM = 'pattern_builder_follows_menu';
+
+/**
+ * The request parameter that carries, with a save sent after a menu, the editor's own
+ * writing of the template as it read it.
+ */
+export const DOCUMENT_PARAM = 'pattern_builder_document';
+
+/**
+ * The request parameter that names the menu WordPress gave the editor for Navigation
+ * blocks that name none.
+ */
+export const FALLBACK_PARAM = 'pattern_builder_fallback';
+
+/**
+ * The code of the server's refusal to save over a file that changed under the editor.
+ */
+export const FILE_CHANGED = 'pattern_builder_theme_file_changed';
+
+/**
+ * Blocks whose inner blocks are another document's: a synced pattern's, or the page's
+ * inside its template.
+ */
+const OTHER_DOCUMENTS = [ 'core/block', 'core/post-content' ];
+
+/**
+ * The field of a template's REST response that says which patterns its file references,
+ * when it was read, and the marks of its file and of its media patterns.
  */
 export const EDITOR_FIELD = 'pattern_builder_theme';
 
@@ -571,17 +615,29 @@ export function candidatePatterns( record, content = '' ) {
  * editor can say what that comes to, so it says, and the server compares the saved blocks
  * with this instead of guessing at what the editor did.
  *
- * @param {string[]} slugs     The patterns to bear witness to.
- * @param {Object[]} patterns  The patterns the editor was given, each with a `name` and
- *                             its `content`.
- * @param {Function} parse     The editor's parser.
- * @param {Function} serialize The editor's serializer.
+ * @param {string[]}    slugs     The patterns to bear witness to.
+ * @param {Object[]}    patterns  The patterns the editor was given, each with a `name` and
+ *                                its `content`.
+ * @param {Function}    parse     The editor's parser.
+ * @param {Function}    serialize The editor's serializer.
+ * @param {Set<string>} written   The patterns a save wrote since the editor was given
+ *                                them, which it no longer has as they are.
  * @return {Object<string, string>} Markup by pattern slug, for the patterns that were found.
  */
-export function witnessesOf( slugs, patterns, parse, serialize ) {
+export function witnessesOf(
+	slugs,
+	patterns,
+	parse,
+	serialize,
+	written = new Set()
+) {
 	const witnesses = {};
 
 	for ( const slug of slugs ) {
+		if ( written.has( slug ) ) {
+			continue;
+		}
+
 		const pattern = ( patterns ?? [] ).find(
 			( candidate ) => candidate?.name === slug
 		);
@@ -615,16 +671,33 @@ export function isMenuSaveRequest( options ) {
 }
 
 /**
+ * Which menu a save request is of.
+ *
+ * @param {Object} options The options `apiFetch` was called with.
+ * @return {number} The menu's ID; 0 for a request that makes a new one, or is of
+ *                  something else.
+ */
+export function menuOfRequest( options ) {
+	const match = /\/wp\/v2\/navigation\/(\d+)/.exec(
+		String( options?.path ?? options?.url ?? '' )
+	);
+
+	return match ? Number( match[ 1 ] ) : Number( options?.data?.id ) || 0;
+}
+
+/**
  * The templates and template parts on screen whose blocks show a menu by its ID.
  *
- * A Navigation block belongs to the template part it is inside, and to the template on
- * screen when it is inside none. Only the active theme's are answered: another theme's
- * part is not this theme's to write.
+ * A Navigation block belongs to the template part it is inside, and to the document on
+ * screen when it is inside none and that document is a template or a part. A page's own
+ * blocks are no template's, whichever template shows the page, and neither are the blocks
+ * inside a synced pattern or inside the page's content. Only the active theme's are
+ * answered: another theme's part is not this theme's to write.
  *
  * @param {Object[]} blocks The editor's blocks.
  * @param {number}   menuId A `wp_navigation` post's ID.
- * @param {?Object}  root   The template the blocks are of: `postType` and `id`, or null
- *                          when they are of something else.
+ * @param {?Object}  root   The document the blocks are of: `postType` and `id`. Anything
+ *                          but a template or a part is the owner of nothing.
  * @param {string}   theme  The active theme's stylesheet.
  * @return {{postType: string, id: string, blocks: Object[]}[]} Each with its own blocks.
  */
@@ -653,7 +726,9 @@ export function templatesShowingMenu( blocks, menuId, root, theme ) {
 				found.set( `${ owner.postType }/${ owner.id }`, owner );
 			}
 
-			walk( block?.innerBlocks, inside );
+			if ( ! OTHER_DOCUMENTS.includes( block?.name ) ) {
+				walk( block?.innerBlocks, inside );
+			}
 		}
 	};
 

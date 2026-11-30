@@ -24,9 +24,16 @@ import { addQueryArgs } from '@wordpress/url';
 
 import {
 	BASE_HEADER,
+	DOCUMENT_PARAM,
 	EDITOR_FIELD,
 	EVERYTHING_HEADER,
+	FALLBACK_PARAM,
+	FILE_CHANGED,
+	FILE_PARAM,
+	FOLLOWS_MENU_PARAM,
 	MENUS_PARAM,
+	OVERWRITE_PARAM,
+	PATTERNS_PARAM,
 	READ_PARAM,
 	STYLES_ENTITY,
 	TEMPLATE_POST_TYPES,
@@ -43,6 +50,7 @@ import {
 	isMenuSaveRequest,
 	isStylesSaveRequest,
 	isTemplateCreateRequest,
+	menuOfRequest,
 	isTemplateSaveRequest,
 	nextStyleClaim,
 	refusalMessage,
@@ -66,6 +74,7 @@ const SAVED_NOTICE = 'pattern-builder/saved-to-theme';
 const NOTES_NOTICE = 'pattern-builder/saved-to-theme-notes';
 const REFUSED_NOTICE = 'pattern-builder/save-to-theme-refused';
 const CUSTOMIZED_NOTICE = 'pattern-builder/template-customized';
+const NOT_FOLLOWED_NOTICE = 'pattern-builder/menu-not-written';
 const STYLES_NOTES = 'pattern-builder/styles-notes';
 const STYLES_CUSTOMIZED = 'pattern-builder/styles-customized';
 const STYLES_REFUSED = 'pattern-builder/styles-refused';
@@ -282,6 +291,14 @@ let lastRefusal = '';
 const seenNotices = new WeakSet();
 
 /**
+ * The notices on screen when the save in progress began: an earlier save's, which says
+ * nothing of this one, however long it stays.
+ *
+ * @type {WeakSet<Object>}
+ */
+const earlierNotices = new WeakSet();
+
+/**
  * Whether the editor's own notice of a failed save is still to come, and is to be taken
  * down because the reason is already on screen.
  */
@@ -384,7 +401,8 @@ function replaceCoreNotice() {
 		.find(
 			( candidate ) =>
 				CORE_SUCCESS_NOTICES.includes( candidate.id ) &&
-				candidate.status === 'success'
+				candidate.status === 'success' &&
+				! earlierNotices.has( candidate )
 		);
 	if ( ! notice ) {
 		return;
@@ -441,6 +459,7 @@ function reportRefusals() {
 			canSaveToTheme( window.patternBuilderSettings );
 		if (
 			! ( TEMPLATE_POST_TYPES.includes( name ) || isStyles ) ||
+			following.has( `${ name }/${ key }` ) ||
 			isSavingEntityRecord( kind, name, key )
 		) {
 			continue;
@@ -473,8 +492,39 @@ function reportRefusals() {
 				say( STYLES_REFUSED, 'error', message, actions );
 			} else {
 				dispatch( noticesStore ).createErrorNotice( message, {
-					id: REFUSED_NOTICE,
-					actions,
+					// One notice for each file, so each can be saved anyway by itself.
+					id:
+						error.code === FILE_CHANGED
+							? `${ REFUSED_NOTICE }/${ name }/${ key }`
+							: REFUSED_NOTICE,
+					// The files named changed under the editor. What is on screen is the
+					// person's to keep over those files as they are now, if they say so,
+					// now that they have been told; a file that changes again is refused
+					// again.
+					actions:
+						error.code === FILE_CHANGED
+							? [
+									{
+										label: __(
+											'Save anyway',
+											'pattern-builder'
+										),
+										onClick: () => {
+											overwriteNext.set(
+												`${ name }/${ key }`,
+												error.data?.marks ?? {}
+											);
+											dispatch(
+												coreStore
+											).saveEditedEntityRecord(
+												kind,
+												name,
+												key
+											);
+										},
+									},
+							  ]
+							: actions,
 				} );
 			}
 		}
@@ -618,9 +668,23 @@ function menusSaved() {
 }
 
 /**
+ * A template as the editor writes it when nobody has touched it.
+ *
+ * @param {string} content The template's markup, as it was read.
+ * @return {string} The same, parsed and written back by the editor.
+ */
+function documentAsRead( content ) {
+	try {
+		return serialize( parse( content ) );
+	} catch {
+		return content;
+	}
+}
+
+/**
  * A template's save request with what the server compares the saved blocks against: the
- * editor's own writing of each pattern the template may hold a copy of, and when the
- * template was read.
+ * editor's own writing of each pattern the template may hold a copy of, when the template
+ * was read, and the marks of its file and of its media patterns as they were read.
  *
  * @param {Object} options The options `apiFetch` was called with.
  * @return {Promise<Object>} The options to send.
@@ -644,6 +708,11 @@ async function withEvidence( options ) {
 			: record?.content?.raw ?? '';
 	const slugs = candidatePatterns( record, content );
 	const read = record?.[ EDITOR_FIELD ]?.read;
+	const file = record?.[ EDITOR_FIELD ]?.file;
+	const marks = record?.[ EDITOR_FIELD ]?.patterns;
+	const key = template ? `${ template.postType }/${ template.id }` : '';
+	const overwrite = overwriteNext.get( key );
+	overwriteNext.delete( key );
 
 	let patterns = [];
 	if ( slugs.length ) {
@@ -659,6 +728,25 @@ async function withEvidence( options ) {
 			// When the template was read says which menus were changed since, whether
 			// or not it holds a pattern.
 			...( read ? { [ READ_PARAM ]: read } : {} ),
+			...( typeof file === 'string' ? { [ FILE_PARAM ]: file } : {} ),
+			// The template's media patterns as read: a save never writes over one that
+			// changed since. An empty list is sent too, and says none was referenced.
+			...( marks && typeof marks === 'object'
+				? { [ PATTERNS_PARAM ]: marks }
+				: {} ),
+			...( overwrite ? { [ OVERWRITE_PARAM ]: overwrite } : {} ),
+			// A save sent after a menu may differ from the template as it was read in
+			// its menus alone, and the editor's own writing of what it read is what
+			// that is measured against: parsing rewrites blocks nobody touched. Only
+			// while the record is the theme's file: a customization is not the file.
+			...( options.data[ FOLLOWS_MENU_PARAM ] &&
+			record?.source === 'theme' &&
+			typeof record?.content?.raw === 'string'
+				? { [ DOCUMENT_PARAM ]: documentAsRead( record.content.raw ) }
+				: {} ),
+			...( menusMade.size
+				? { [ FALLBACK_PARAM ]: [ ...menusMade ] }
+				: {} ),
 			...( menusChanged.size
 				? { [ MENUS_PARAM ]: [ ...menusChanged ] }
 				: {} ),
@@ -668,13 +756,50 @@ async function withEvidence( options ) {
 							slugs,
 							patterns,
 							parse,
-							serialize
+							serialize,
+							patternsWritten
 						),
 				  }
 				: {} ),
 		},
 	};
 }
+
+/**
+ * The patterns a save to the theme wrote while this page was open. The editor was given
+ * each as it was when the page loaded and does not read them again, so it no longer bears
+ * witness to them.
+ *
+ * @type {Set<string>}
+ */
+const patternsWritten = new Set();
+
+/**
+ * Has the editor read the theme's patterns again once a save wrote some, before the
+ * editor takes in the save's answer: the answer references them, and the editor shows a
+ * reference with the pattern as it last read it.
+ *
+ * @param {string[]} names The patterns the save wrote.
+ * @return {Promise<void>} Settled once they are read, or reading failed.
+ */
+async function patternsReadAgain( names ) {
+	names.forEach( ( name ) => patternsWritten.add( name ) );
+	try {
+		await dispatch( coreStore ).invalidateResolution(
+			'getBlockPatterns',
+			[]
+		);
+		await resolveSelect( coreStore ).getBlockPatterns();
+	} catch {}
+}
+
+/**
+ * The templates whose next save the person chose to send over files that changed, by
+ * `postType/id`: for each, the mark of every file the refusal named, by its path.
+ *
+ * @type {Map<string, Object<string, string>>}
+ */
+const overwriteNext = new Map();
 
 /**
  * When each template's save was last sent, by `postType/id`.
@@ -694,12 +819,29 @@ const menusJustSaved = new Map();
 let followingMenus = false;
 
 /**
+ * The templates a save is being sent for after a menu, by `postType/id`.
+ *
+ * @type {Set<string>}
+ */
+const following = new Set();
+
+/**
  * Every menu saved in the editor since the page loaded. The editor reads a template again
  * after each save, so when it last read one says nothing of a menu changed before that.
  *
  * @type {Set<number>}
  */
 const menusChanged = new Set();
+
+/**
+ * The menus WordPress handed the editor for Navigation blocks that name none, and that
+ * the editor has not saved since. On a site with a classic menu, or with no menu at all,
+ * WordPress makes that menu when it is first asked, which is after the template was read
+ * and is nobody building a menu.
+ *
+ * @type {Set<number>}
+ */
+const menusMade = new Set();
 
 /**
  * How far before a menu's save a template's can have been sent and still be of the same
@@ -716,6 +858,12 @@ const SAME_SAVE = 1000;
  * it. The template is sent as it is on screen, so its file takes the menu. One with edits
  * of its own that were left out of the Save is left alone: saving it is still the
  * person's to choose, and its next save writes the menu.
+ *
+ * Nobody pressed Save for this, so it is held to less than a save is. Only where the
+ * blocks on screen are a template's or a part's own: a page in the post editor is neither,
+ * whichever template it uses. And the save says what it is, and the server writes it only
+ * if nothing but the file's Navigation blocks would change; when the file is no longer
+ * what this editor shows, it is left alone and the person is told.
  */
 function followMenus() {
 	if ( followingMenus ) {
@@ -736,9 +884,7 @@ function followMenus() {
 
 		const editor = select( 'core/editor' );
 		const postType = editor?.getCurrentPostType?.();
-		const root = TEMPLATE_POST_TYPES.includes( postType )
-			? { postType, id: editor.getCurrentPostId() }
-			: { postType: 'wp_template', id: editor?.getCurrentTemplateId?.() };
+		const root = { postType, id: editor?.getCurrentPostId?.() };
 		// A template part's blocks are a list of the part's own, which the template's
 		// tree does not hold: each block is asked for the blocks inside it.
 		const inside = ( clientId ) =>
@@ -772,12 +918,30 @@ function followMenus() {
 				}
 
 				templateSaveSent.set( key, Date.now() );
-				await dispatch( coreStore ).saveEntityRecord(
-					'postType',
-					owner.postType,
-					{ id: owner.id, content: serialize( owner.blocks ) }
-				);
-				saved = true;
+				following.add( key );
+				try {
+					await dispatch( coreStore ).saveEntityRecord(
+						'postType',
+						owner.postType,
+						{
+							id: owner.id,
+							content: serialize( owner.blocks ),
+							[ FOLLOWS_MENU_PARAM ]: true,
+						},
+						{ throwOnError: true }
+					);
+					saved = true;
+				} catch ( error ) {
+					// Said here, as what it is: nobody's Save failed.
+					reported.add( error );
+					const message = refusalMessage( error );
+					if ( message ) {
+						dispatch( noticesStore ).createWarningNotice( message, {
+							id: NOT_FOLLOWED_NOTICE,
+						} );
+					}
+				}
+				following.delete( key );
 			}
 		}
 
@@ -862,19 +1026,43 @@ export function installSaveToThemeMonitor() {
 			} );
 		}
 
+		// The menu for blocks that name none, as WordPress hands it over.
+		if (
+			/\/wp-block-editor\/v1\/navigation-fallback/.test(
+				String( options?.path ?? options?.url ?? '' )
+			)
+		) {
+			return next( options ).then( ( body ) => {
+				if (
+					Number.isInteger( body?.id ) &&
+					! menusChanged.has( body.id )
+				) {
+					menusMade.add( body.id );
+				}
+
+				return body;
+			} );
+		}
+
 		if ( isMenuSaveRequest( options ) ) {
 			const sent = Date.now();
+			const made = ! menuOfRequest( options );
 
 			return next( options ).then( ( body ) => {
 				if ( body?.id ) {
+					// Made or changed, a menu saved from the editor is someone's work.
+					menusMade.delete( body.id );
 					menusChanged.add( body.id );
-				}
-				if (
-					body?.id &&
-					canSaveToTheme( window.patternBuilderSettings )
-				) {
-					menusJustSaved.set( body.id, sent );
-					followMenus();
+
+					// A menu just made is named by its block, which is a change to the
+					// template for its own Save to carry.
+					if (
+						! made &&
+						canSaveToTheme( window.patternBuilderSettings )
+					) {
+						menusJustSaved.set( body.id, sent );
+						followMenus();
+					}
 				}
 
 				return body;
@@ -896,10 +1084,13 @@ export function installSaveToThemeMonitor() {
 		return menusSaved()
 			.then( () => withEvidence( options ) )
 			.then( ( evidenced ) => next( evidenced ) )
-			.then( ( body ) => {
+			.then( async ( body ) => {
 				dropPreloadedLists();
 
 				const save = themeSaveOf( body );
+				if ( save?.patterns.length ) {
+					await patternsReadAgain( save.patterns );
+				}
 				if ( save ) {
 					unannounced.push( save );
 
@@ -924,8 +1115,12 @@ export function installSaveToThemeMonitor() {
 
 		if ( beingSaved.length && ! wasSaving && saveEnded ) {
 			saveEnded = false;
-			// A new save: what the last one was refused for no longer stands.
+			// A new save: what the last one was refused for no longer stands, and the
+			// notice it ended with is not this one's.
 			saving.clear();
+			select( noticesStore )
+				.getNotices()
+				.forEach( ( notice ) => earlierNotices.add( notice ) );
 			replaced.clear();
 			coreFailureExpected = false;
 			stylesWentToTheme = false;
@@ -951,6 +1146,17 @@ export function installSaveToThemeMonitor() {
 
 		for ( const { kind, name, key } of beingSaved ) {
 			saving.set( `${ kind }/${ name }/${ key }`, { kind, name, key } );
+
+			// What this file's last save was refused for no longer stands; another
+			// file's refusal does, until that file is saved again.
+			const refusal = `${ REFUSED_NOTICE }/${ name }/${ key }`;
+			if (
+				select( noticesStore )
+					.getNotices()
+					.some( ( notice ) => notice.id === refusal )
+			) {
+				dispatch( noticesStore ).removeNotice( refusal );
+			}
 		}
 
 		if ( canSaveToTheme( window.patternBuilderSettings ) ) {

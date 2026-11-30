@@ -24,6 +24,7 @@ class Test_Save_To_Theme_Equality extends Pattern_Test_Case {
 		'attr default explicit (artefact)',
 		'align -> style.typography.textAlign (artefact per builder)',
 		'indentation between block tags (artefact)',
+		'a Spacer at the height it has by itself (artefact)',
 		'a whole attribute at its default (artefact)',
 		'an attribute with no value (artefact)',
 	);
@@ -123,6 +124,14 @@ class Test_Save_To_Theme_Equality extends Pattern_Test_Case {
 		$c['a space after a summary\'s words']              = array( '<!-- wp:details --><details class="wp-block-details"><summary>Q</summary></details><!-- /wp:details -->', '<!-- wp:details --><details class="wp-block-details"><summary>Q </summary></details><!-- /wp:details -->' );
 		$c['a newline for a space inside a sentence']       = array( $p( "<p>Hello\nworld</p>" ), $p( '<p>Hello world</p>' ) );
 		$c['words added between two blocks']                = array( $p( '<p>A</p>' ), $p( '<p>A</p>' ) . "\n\nstray text\n\n" );
+		$spacer = static function ( $attributes = ' {"height":"40px"}', $html = '' ) {
+			return '<!-- wp:spacer' . $attributes . ' -->' . "\n" . '<div style="height:40px" aria-hidden="true" class="wp-block-spacer"' . $html . '></div>' . "\n" . '<!-- /wp:spacer -->';
+		};
+		// A Spacer's size is read from its attributes; everything else in its HTML is someone's.
+		$c['an anchor given to a Spacer']                   = array( $spacer(), $spacer( ' {"height":"40px"}', ' id="jump-here"' ) );
+		$c['a class given to a Spacer']                     = array( $spacer(), '<!-- wp:spacer {"height":"40px","className":"mine"} -->' . "\n" . '<div style="height:40px" aria-hidden="true" class="wp-block-spacer mine"></div>' . "\n" . '<!-- /wp:spacer -->' );
+		$c['a Spacer made taller']                          = array( $spacer(), str_replace( '40px', '64px', $spacer() ) );
+		$c['a Spacer at the height it has by itself (artefact)'] = array( str_replace( '40px', '100px', $spacer() ), str_replace( '40px', '100px', $spacer( '' ) ) );
 		$c['indentation between block tags (artefact)']     = array( "<!-- wp:group -->\n<div class=\"wp-block-group\">\n\t<!-- wp:paragraph -->\n\t<p>A</p>\n\t<!-- /wp:paragraph -->\n</div>\n<!-- /wp:group -->", '<!-- wp:group --><div class="wp-block-group"><!-- wp:paragraph --><p>A</p><!-- /wp:paragraph --></div><!-- /wp:group -->' );
 		$c['a whole attribute at its default (artefact)']   = array( '<!-- wp:post-title {"level":2} /-->', '<!-- wp:post-title /-->' );
 		$c['an attribute with no value (artefact)']         = array( '<!-- wp:audio --><figure class="wp-block-audio"><audio controls src="https://example.com/a.mp3"></audio></figure><!-- /wp:audio -->', '<!-- wp:audio --><figure class="wp-block-audio"><audio controls="" src="https://example.com/a.mp3"></audio></figure><!-- /wp:audio -->' );
