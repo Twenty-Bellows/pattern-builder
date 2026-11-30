@@ -3252,7 +3252,9 @@ Its `apiFetch` middleware does the rest, none of which shows:
   ([above](#references-are-restored)); and with the save that follows **Save
   anyway**, the marks of the files the refusal named;
 - it holds a template's save for the menus saved with it, and fails it when one
-  of them failed;
+  of them failed. A menu that failed stays failed for the rest of its Save, so
+  the editor's second save of its own entity, which starts once no menu is
+  saving, is refused too, and so is a save that follows a menu;
 - it notes each menu WordPress hands over for blocks that name none, and each
   menu the editor saves;
 - when a save's answer names patterns it wrote, it has core read the theme's
@@ -3281,7 +3283,8 @@ WordPress raises for this save. WordPress raises no findable snackbar when a
 template is created, so that one is said beside it. Nor does it for the saves
 that follow a menu, which are nobody's Save: the templates and parts they wrote
 are named together in a snackbar of the plugin's own, beside the Save's, which
-goes on naming what the Save wrote. It raises none either for the save the Font
+goes on naming what the Save wrote. Nor for **Save anyway**, whose file is
+named the same way. It raises none either for the save the Font
 Library makes. That save writes the theme only when it carries something
 besides a font nobody uses yet (a font whose slug the styles already use, or
 edits to styles made before the library was opened). A snackbar raised
@@ -3297,9 +3300,10 @@ with **Save anyway**. Any other has a notice of its words, which every refusal
 of the Save in the same words shares: two reasons each show, and one reason
 given for several templates shows once. Styles refused in words a template
 shares are said once, as the styles' refusal, which also reaches Design →
-Styles. A notice is taken down only when no refusal of the Save still says it,
-so a template that goes through on its second save takes down only what it
-alone said.
+Styles. A notice of words is keyed by the words themselves, so two reasons
+never share one. A notice is taken down only when no refusal still says it, so
+a template that goes through on its second save takes down only what it alone
+said.
 
 WordPress's notices of the same failure are taken down
 (`isRefusedFailure()`). One Save can raise two, in either order and before or
@@ -3307,21 +3311,33 @@ after the refusals come back: the Save panel's, which on 7.2 is a snackbar
 carrying the first failure's words ("Saving failed." when none has any) and on
 6.8 a plain "Saving failed.", and "Updating failed." for the entity the editor
 has open. The editor's goes when that entity was refused. The panel's stands for
-the whole Save, so it goes only when every entity of the Save that failed was
-refused, which each entity's last save error in the store says; when a page or
-a menu failed beside a refused template, it stays beside the refusal.
+the whole Save, so it goes only when the Save had a refusal and every entity of
+it whose last save error still stands in the store was refused: a refusal that
+was since forgotten, because its entity went through on a second save, leaves
+the panel nothing to say. When a page or a menu failed beside a refused
+template, the panel's stays beside the refusal, and on 7.2, where its words can
+be the refusal's said a second time, it is raised again under the same id with
+the words of the first other failure that has any, else "Saving failed."
+(`panelWordsInstead()`).
 
 The editor saves its own entity twice in one Save: `savePost()` is started, as
 the publish button's callback, by the panel's `close()` before the panel's own
-saves, and only the lock on each entity puts it second. That second save is part of the same Save: its refusal stays on
-screen until it is answered, and is then replaced, taken down if the save went
-through, or left to WordPress's notice if it failed for another reason. A Save
-ends with WordPress's notice of it, whether it went through or failed, and one
-WordPress raises no notice for ends when it is answered: Save anyway, a save
-the Font Library makes, a save that follows a menu, and Save to theme on
-styles. The next save begins another Save, which takes down the last one's
-refusals in words; a refusal over a file that changed stays until that file is
-saved again.
+saves, and only the lock on each entity puts it second. That second save is
+part of the same Save: its refusal stays on screen until it is answered, and is
+then replaced, taken down if the save went through, or left to WordPress's
+notice if it failed for another reason. A Save ends with WordPress's notice of
+it, whether it went through or failed, and one WordPress raises no notice for
+ends when it is answered: the Font Library's, Save to theme on a template or on
+styles, and Reset.
+
+Only a Save the person starts begins another: the editor's Save or the Save
+panel's, and the Font Library, Save to theme and Reset. Save anyway and a save
+that follows a menu go on with the Save before them (`goOnWithSave()`), so what
+it was refused for, and a menu that failed in it, still stand. When the person
+starts a Save, a refusal of the last one comes down only if its entity holds no
+edits any more; one whose entity is saved again stands until that save is
+answered, which then decides, and one whose entity is left out of the Save
+stays, styles refused while a part is saved alone among them.
 
 **One notice on a customized template.** When the template or part open in the
 editor has `source: custom`, the switch is on and the theme can be written:
