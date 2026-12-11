@@ -108,11 +108,14 @@ Yes. Anything registered as post meta with show_in_rest is offered automatically
 
 == Screenshots ==
 
-1. Appearance > Pattern Builder. Theme patterns as tiles the site draws itself, with the details sidebar for the one selected.
-2. Create Pattern, in the editor's Pattern Builder sidebar. Pick the kind of pattern, and whether it is stored as a file in the theme or as a user pattern.
-3. A theme pattern open in the WordPress editor, with the Pattern Bindings panel naming the blocks whoever places it may change.
-4. The My collections tab. Your collections on patternbuilderwp.com, with install and edit for each pattern.
-5. The patterns of one collection: the pages and sections of a whole site, installed as theme patterns and yours to edit.
+1. The Site Editor's Patterns list on WordPress 7.2. Each pattern is labeled Theme, Site or Plugin, and a theme pattern's Actions menu offers Edit, Rename, Duplicate, Move to site and Delete.
+2. A theme pattern open in the editor, with its settings as fields of the editor's own sidebar.
+3. Create theme pattern, from a block's Options menu. A name and whether it's synced, and the selected blocks become a pattern file in the theme.
+4. A Site Editor save with Save to the theme on: the template and template part go to the theme's files, and the snackbar names them.
+5. A save over a file that changed since the editor opened it. The notice names the file and offers Save anyway.
+6. Global Styles saved into the theme's theme.json.
+7. Appearance > Pattern Builder. Theme patterns as tiles the site draws itself, with the details sidebar for the one selected.
+8. The Directory tab: a curated collection from patternbuilderwp.com, ready to install whole or one pattern at a time.
 
 == Changelog ==
 
