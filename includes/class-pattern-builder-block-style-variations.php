@@ -123,16 +123,12 @@ class Pattern_Builder_Block_Style_Variations {
 			$partial['description'] = sanitize_text_field( (string) $args['description'] );
 		}
 
-		$written = Pattern_Builder_Security::safe_file_write(
-			$path,
-			wp_json_encode( $partial, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n",
-			array( self::directory() )
-		);
+		$written = Pattern_Builder_Theme_Json::write_file( $path, $partial, array( self::directory() ) );
 		if ( is_wp_error( $written ) ) {
 			return $written;
 		}
 
-		wp_clean_theme_json_cache();
+		Pattern_Builder_Theme_Json::forget();
 
 		$answer = array(
 			'slug'       => $slug,
@@ -144,7 +140,7 @@ class Pattern_Builder_Block_Style_Variations {
 			'skipped'    => $skipped,
 		);
 
-		if ( $states ) {
+		if ( $states && self::core_has_block_states() ) {
 			$answer['note'] = sprintf(
 				/* translators: 1: the state keys given, comma separated, 2: the variation slug, 3: the block names, comma separated. */
 				__( 'A block state (%1$s) cannot live in a styles partial: WordPress reads the partial as a whole-theme styles tree, which has no states, so it was dropped. The state goes in theme.json under styles.blocks.{block}.variations.%2$s — call set-global-styles with { "blocks": { "%3$s": { "variations": { "%2$s": { ":hover": { … } } } } } } now that the variation exists. Only core/button and core/navigation-link take states, and a state set that way stays with this theme rather than travelling with a pattern.', 'pattern-builder' ),
@@ -152,9 +148,25 @@ class Pattern_Builder_Block_Style_Variations {
 				$slug,
 				implode( '", "', $block_types )
 			);
+		} elseif ( $states ) {
+			$answer['note'] = sprintf(
+				/* translators: %s: the state keys given, comma separated. */
+				__( 'A block state (%s) was dropped: this WordPress has no block states, which arrive in WordPress 7.0, so there is nowhere in theme.json to set one. Say it in this variation\'s own css instead, as a nested rule anchored on "&" — for example "&:hover { background-color: var(--wp--preset--color--contrast); }" — and call this again with the same slug.', 'pattern-builder' ),
+				implode( ', ', $states )
+			);
 		}
 
 		return $answer;
+	}
+
+	/**
+	 * Whether this WordPress styles a block's states, such as a button's `:hover`, from
+	 * theme.json. It does from 7.0.
+	 *
+	 * @return bool
+	 */
+	public static function core_has_block_states() {
+		return defined( 'WP_Theme_JSON::VALID_BLOCK_PSEUDO_SELECTORS' );
 	}
 
 	/**

@@ -1,14 +1,8 @@
 /**
- * The Pattern Bindings panel.
+ * The panel a block of a pattern gets: its attributes, and each one's menu.
  */
 
 .pattern-builder-bindings {
-
-	&__block {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-	}
 
 	&__rows {
 		border: 1px solid #e0e0e0;
@@ -43,13 +37,6 @@
 		gap: 8px;
 		width: 100%;
 		font-size: 12px;
-	}
-
-	&__type {
-		margin-left: auto;
-		color: #757575;
-		font-family: Menlo, Consolas, monaco, monospace;
-		font-size: 10px;
 	}
 
 	&__value {

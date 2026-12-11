@@ -54,7 +54,7 @@ export function connectMessage( {
 		'',
 		'Use exactly that scope. If the claude command is not available, stop and tell me, and ask me before saving the password in any file in this folder: it is a password for my site.',
 		'',
-		"When it is connected, tell me in plain words where it was saved: for this folder only, in Claude Code's own settings, not in the project. Tell me I can disconnect it by revoking it on the Agents tab of Pattern Builder on my site, or by asking you to remove the server.",
+		"When it is connected, tell me in plain words where it was saved: for this folder only, in Claude Code's own settings, not in the project. Tell me I can disconnect it by revoking it on the Agent tab of Pattern Builder on my site, or by asking you to remove the server.",
 		'',
 		'Then tell me to start a new session so the connection loads. In that session, read the site’s authoring guide with the pattern-builder-get-authoring-guide tool before writing any pattern.',
 	].join( '\n' );

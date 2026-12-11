@@ -65,6 +65,10 @@ const ALLOW = new Set( [
 	'_get_block_templates_paths()',
 	'block-templates/',
 	'block-template-parts/',
+	'wp-content/uploads/fonts',
+	// Paths inside whichever theme is active, and theme.json's way of naming one.
+	'assets/fonts/',
+	'file:./',
 	// The host environment and other repositories.
 	'sqlite-database-integration',
 	'db.copy',
@@ -77,15 +81,22 @@ const ALLOW = new Set( [
 	// The wp.org working copy the ship scripts check out: in the working folder,
 	// gitignored, so nothing tracked is ever under it.
 	'svn/',
+	// What the browser tests write, gitignored likewise, and two paths inside
+	// the WordPress they run against.
+	'artifacts/',
+	'wp-content/e2e-fixtures/',
+	'wp-content/themes/simple-theme',
 	// Illustrative, and one service nobody should be pointing a pattern at.
 	'patterns/studio-a/heroes/hero.php',
 	'my-theme/hero',
 	'studio-a/heroes/hero',
 	'acme/blocks/hero',
 	'placehold.co',
-	// A theme's own directory, a block's own manifest, and the theme.json
-	// property that happens to be spelled like a stylesheet.
+	// A theme's own directory, the file Pattern Builder generates in one, a
+	// block's own manifest, and the theme.json property that happens to be
+	// spelled like a stylesheet.
 	'patterns/',
+	'inc/pattern-categories.php',
 	'block.json',
 	'styles.css',
 ] );

@@ -42,6 +42,7 @@ import { CommunityTab } from './CommunityTab';
 import { UploadedTab } from './UploadedTab';
 
 import './cloud.scss';
+import { warnOfWhatWasRemoved } from '../utils/createThemePattern';
 
 /**
  * What this site's WordPress can render.
@@ -260,6 +261,7 @@ function ConnectPanel( { onConnected, intro, title, serviceUrl } ) {
 				</p>
 				{ isSignup && (
 					<TextControl
+						__next40pxDefaultSize
 						__nextHasNoMarginBottom
 						label={ __( 'Display name', 'pattern-builder' ) }
 						value={ name }
@@ -269,6 +271,7 @@ function ConnectPanel( { onConnected, intro, title, serviceUrl } ) {
 				) }
 				{ isSignup && (
 					<TextControl
+						__next40pxDefaultSize
 						__nextHasNoMarginBottom
 						label={ __( 'Handle', 'pattern-builder' ) }
 						value={ handle }
@@ -281,6 +284,7 @@ function ConnectPanel( { onConnected, intro, title, serviceUrl } ) {
 					/>
 				) }
 				<TextControl
+					__next40pxDefaultSize
 					__nextHasNoMarginBottom
 					label={ __( 'Email', 'pattern-builder' ) }
 					type="email"
@@ -291,6 +295,7 @@ function ConnectPanel( { onConnected, intro, title, serviceUrl } ) {
 				/>
 				{ ! isForgot && (
 					<TextControl
+						__next40pxDefaultSize
 						__nextHasNoMarginBottom
 						label={ __( 'Password', 'pattern-builder' ) }
 						type="password"
@@ -881,7 +886,7 @@ export function TokensList( { missing } ) {
 
 /**
  * The single-pattern save: a destination, then the tokens the site lacks, then the download
- * — as a hook, so the Directory and Uploaded tabs share one flow and render its two modals
+ * — as a hook, so the Directory and My collections tabs share one flow and render its two modals
  * where they like.
  *
  * @param {Object}   options              Hook options.
@@ -956,6 +961,7 @@ export function useDownloadFlow( { source, onDownloaded } ) {
 								result.title
 						  );
 				createSuccessNotice( message, { type: 'snackbar' } );
+				warnOfWhatWasRemoved( result, { type: 'snackbar' } );
 				const writtenCount = Object.values(
 					result.tokensWritten || {}
 				).reduce( ( sum, slugs ) => sum + slugs.length, 0 );
@@ -1053,7 +1059,7 @@ export function useDownloadFlow( { source, onDownloaded } ) {
 }
 
 /**
- * The cloud browsing surface: connect state and the account bar, then the Uploaded tab (the
+ * The cloud browsing surface: connect state and the account bar, then the My collections tab (the
  * account's collections and patterns) or the Directory tab (published collections first, then
  * patterns) — rendered in place of the local grid when a cloud tab is active.
  *
@@ -1062,9 +1068,9 @@ export function useDownloadFlow( { source, onDownloaded } ) {
  * @param {Function} props.onDownloaded  Called after a pattern lands locally.
  * @param {Function} props.onEditLocal   Opens an installed local copy's editor.
  * @param {string}   props.search        Search term, owned by the browser chrome.
- * @param {string}   props.collection    The Uploaded tab's rail selection: a collection id,
+ * @param {string}   props.collection    The My collections tab's rail selection: a collection id,
  *                                       or '' for all.
- * @param {Function} props.onCollections Reports the Uploaded tab's collections for the
+ * @param {Function} props.onCollections Reports the My collections tab's collections for the
  *                                       rail.
  */
 export function CloudBrowser( {

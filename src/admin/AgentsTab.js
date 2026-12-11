@@ -278,7 +278,7 @@ function CreatedConnection( { created, onDone } ) {
 }
 
 /**
- * The Agents tab: what connecting Claude to this site needs, a way to create the connection
+ * The Agent tab: what connecting Claude to this site needs, a way to create the connection
  * as a message to paste into Claude, and the connections made so far.
  *
  * @param {Object} props        Component props.

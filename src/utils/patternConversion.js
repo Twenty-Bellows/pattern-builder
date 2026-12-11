@@ -20,6 +20,53 @@ import {
  */
 
 /**
+ * A conversion the server answered, in the shape the editors pass around.
+ *
+ * @param {Object} previous  The pattern as it was: `{ id, name, source }`.
+ * @param {Object} converted What the conversion answered.
+ * @return {Conversion} The conversion.
+ */
+export function conversionOf( previous, converted ) {
+	return {
+		previous: {
+			id: previous.id,
+			name: previous.name ?? previous.id,
+			source: previous.source,
+		},
+		pattern: {
+			id: converted.id,
+			name: converted.name,
+			source: converted.source,
+			synced: !! converted.synced,
+		},
+		posts: ( converted.repointed?.posts ?? [] ).map( ( post ) => ( {
+			id: post.id,
+			postType: post.postType,
+		} ) ),
+	};
+}
+
+/**
+ * How many places a conversion moved: the files and rows the server rewrote, and the
+ * records whose unsaved changes this editor repointed.
+ *
+ * @param {Object}   converted What the conversion answered.
+ * @param {Object[]} unsaved   What syncEditorAfterConversion() repointed.
+ * @return {number} How many.
+ */
+export function countMovedPlaces( converted, unsaved = [] ) {
+	// A row the server rewrote can also have unsaved edits here; it is one place.
+	const places = new Set(
+		( converted.repointed?.posts ?? [] ).map(
+			( post ) => `${ post.postType }:${ post.id }`
+		)
+	);
+	unsaved.forEach( ( { name, key } ) => places.add( `${ name }:${ key }` ) );
+
+	return places.size + ( converted.repointed?.files?.length ?? 0 );
+}
+
+/**
  * How a pattern record is referenced from other markup.
  *
  * @param {Object} pattern A pattern record: `{ id, name, source }`.

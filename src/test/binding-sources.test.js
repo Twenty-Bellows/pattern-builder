@@ -14,10 +14,7 @@ import {
 import { select } from '@wordpress/data';
 
 import { OVERRIDES_SOURCE } from '../utils/bindings';
-import {
-	USER_INPUT_ONLY,
-	collectBindingSources,
-} from '../components/bindings/use-binding-sources';
+import { collectBindingSources } from '../components/bindings/use-binding-sources';
 
 const POST_META_SOURCE = 'core/post-meta';
 
@@ -38,9 +35,7 @@ describe( 'collectBindingSources', () => {
 		collectBindingSources( sources, select, postType, declared );
 
 	it( 'offers nothing at all when no post type is chosen', () => {
-		expect( collect( { 'test/keyed': keyed }, USER_INPUT_ONLY ) ).toEqual(
-			[]
-		);
+		expect( collect( { 'test/keyed': keyed }, '' ) ).toEqual( [] );
 	} );
 
 	it( 'lists a source that enumerates from a post type alone', () => {

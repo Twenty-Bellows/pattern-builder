@@ -1,21 +1,11 @@
-import apiFetch from '@wordpress/api-fetch';
-import { __, sprintf } from '@wordpress/i18n';
-import { useState } from '@wordpress/element';
+import { __ } from '@wordpress/i18n';
 import {
 	Button,
 	// eslint-disable-next-line @wordpress/no-unsafe-wp-apis
 	__experimentalVStack as VStack,
 } from '@wordpress/components';
-import { useDispatch, useSelect } from '@wordpress/data';
-import { store as coreStore } from '@wordpress/core-data';
-import { store as editorStore } from '@wordpress/editor';
-import { store as noticesStore } from '@wordpress/notices';
 
-import { getBrowseUrl, navigateToPattern } from '../utils/patternNavigation';
-import {
-	downloadPatternJson,
-	downloadPatternMarkup,
-} from '../utils/patternExport';
+import { usePatternActions } from './usePatternActions';
 
 /**
  * Whole-pattern actions: duplicate, delete, and the two exports.
@@ -26,158 +16,8 @@ import {
  * @param {Function} props.onChanged   Called after the pattern list changes.
  */
 export const PatternActionsPanel = ( { patternPost, postType, onChanged } ) => {
-	const [ busy, setBusy ] = useState( '' );
-	const { createSuccessNotice, createErrorNotice } =
-		useDispatch( noticesStore );
-	const { deleteEntityRecord } = useDispatch( coreStore );
-	const isEditingThisPattern = useSelect(
-		( select ) =>
-			select( editorStore )?.getCurrentPostId() === patternPost.id,
-		[ patternPost.id ]
-	);
-
-	const isThemePattern = postType === 'pb_pattern';
-	const title =
-		typeof patternPost.title === 'object'
-			? patternPost.title?.raw || ''
-			: patternPost.title || '';
-	const content =
-		typeof patternPost.content === 'object'
-			? patternPost.content?.raw || ''
-			: patternPost.content || '';
-	const slug = isThemePattern
-		? String( patternPost.name || '' )
-				.split( '/' )
-				.slice( 1 )
-				.join( '/' )
-		: patternPost.slug || String( patternPost.id );
-
-	const fail = ( error, fallback ) => {
-		setBusy( '' );
-		createErrorNotice( error?.message || fallback, { type: 'snackbar' } );
-	};
-
-	const duplicate = () => {
-		setBusy( 'duplicate' );
-		const copyTitle = sprintf(
-			/* translators: %s: pattern title. */
-			__( '%s (copy)', 'pattern-builder' ),
-			title
-		);
-
-		const request = isThemePattern
-			? {
-					path: '/pattern-builder/v1/patterns',
-					method: 'POST',
-					data: {
-						title: copyTitle,
-						content,
-						description: patternPost.description || '',
-						categories: patternPost.categories || [],
-						keywords: patternPost.keywords || [],
-						synced: !! patternPost.synced,
-					},
-			  }
-			: {
-					path: '/wp/v2/blocks',
-					method: 'POST',
-					data: {
-						title: copyTitle,
-						content,
-						status: 'publish',
-						meta: patternPost.meta?.wp_pattern_sync_status
-							? {
-									wp_pattern_sync_status:
-										patternPost.meta.wp_pattern_sync_status,
-							  }
-							: undefined,
-					},
-			  };
-
-		apiFetch( request )
-			.then( ( created ) => {
-				setBusy( '' );
-				createSuccessNotice(
-					__( 'Pattern duplicated.', 'pattern-builder' ),
-					{ type: 'snackbar' }
-				);
-				if ( onChanged ) {
-					onChanged();
-				}
-				navigateToPattern( {
-					id: created.id,
-					name: created.name,
-					source: isThemePattern ? 'theme' : 'user',
-				} );
-			} )
-			.catch( ( error ) =>
-				fail(
-					error,
-					__(
-						'The pattern could not be duplicated.',
-						'pattern-builder'
-					)
-				)
-			);
-	};
-
-	const remove = () => {
-		const message = __(
-			'Delete this pattern? This cannot be undone.',
-			'pattern-builder'
-		);
-		// eslint-disable-next-line no-alert
-		const confirmed = window.confirm( message );
-
-		if ( ! confirmed ) {
-			return;
-		}
-
-		setBusy( 'delete' );
-		deleteEntityRecord(
-			'postType',
-			postType,
-			patternPost.id,
-			{ force: true },
-			{ throwOnError: true }
-		)
-			.then( () => {
-				setBusy( '' );
-				createSuccessNotice(
-					__( 'Pattern deleted.', 'pattern-builder' ),
-					{ type: 'snackbar' }
-				);
-
-				if ( isEditingThisPattern ) {
-					window.location.href = getBrowseUrl();
-					return;
-				}
-
-				if ( onChanged ) {
-					onChanged();
-				}
-			} )
-			.catch( ( error ) =>
-				fail(
-					error,
-					__( 'The pattern could not be deleted.', 'pattern-builder' )
-				)
-			);
-	};
-
-	const exportable = {
-		title,
-		slug,
-		description: patternPost.description || '',
-		categories: patternPost.categories || [],
-		keywords: patternPost.keywords || [],
-		viewportWidth: patternPost.viewportWidth || undefined,
-		synced: !! patternPost.synced,
-		content,
-	};
-
-	const exportJson = () => downloadPatternJson( exportable );
-	const exportMarkup = () => downloadPatternMarkup( exportable );
+	const { busy, duplicate, startRemoving, exportJson, exportMarkup, dialog } =
+		usePatternActions( { patternPost, postType, onChanged } );
 
 	return (
 		<VStack spacing={ 2 }>
@@ -200,10 +40,11 @@ export const PatternActionsPanel = ( { patternPost, postType, onChanged } ) => {
 				isDestructive
 				isBusy={ busy === 'delete' }
 				disabled={ !! busy }
-				onClick={ remove }
+				onClick={ startRemoving }
 			>
 				{ __( 'Delete', 'pattern-builder' ) }
 			</Button>
+			{ dialog }
 		</VStack>
 	);
 };

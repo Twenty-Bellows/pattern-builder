@@ -136,6 +136,8 @@ class Test_Block_Style_Variations extends WP_UnitTestCase {
 	 * a root `styles` tree can: properties, `elements`, inner `blocks`.
 	 */
 	public function test_a_block_state_is_reported_with_where_it_goes_and_elements_survive() {
+		$this->require_block_states();
+
 		$result = Pattern_Builder_Block_Style_Variations::add(
 			$this->args(
 				array(
@@ -162,10 +164,65 @@ class Test_Block_Style_Variations extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Skips where core has no block states to set.
+	 */
+	private function require_block_states() {
+		if ( ! Pattern_Builder_Block_Style_Variations::core_has_block_states() ) {
+			$this->markTestSkipped( 'Block states in theme.json arrive in WordPress 7.0.' );
+		}
+	}
+
+	/**
+	 * Before WordPress 7.0 there is nowhere in theme.json to set a block's state, so the
+	 * answer cannot send the caller to set-global-styles, which would refuse it.
+	 */
+	public function test_without_block_states_the_state_is_sent_to_the_variation_s_css() {
+		if ( Pattern_Builder_Block_Style_Variations::core_has_block_states() ) {
+			$this->markTestSkipped( 'This WordPress has block states.' );
+		}
+
+		$result = Pattern_Builder_Block_Style_Variations::add(
+			$this->args(
+				array(
+					'slug'   => 'button-hover',
+					'styles' => array(
+						'color'    => array( 'background' => 'var:preset|color|accent' ),
+						':hover'   => array( 'color' => array( 'background' => 'var:preset|color|contrast' ) ),
+						'elements' => array( 'link' => array( 'color' => array( 'text' => 'var:preset|color|base' ) ) ),
+					),
+				)
+			)
+		);
+
+		$this->assertNotWPError( $result );
+		$this->assertContains( 'elements.link.color.text', $result['written'] );
+		$this->assertContains( ':hover', $result['skipped'] );
+		$this->assertStringContainsString( '&:hover {', $result['note'] );
+		$this->assertStringNotContainsString( 'set-global-styles', $result['note'] );
+
+		$with_css = Pattern_Builder_Block_Style_Variations::add(
+			$this->args(
+				array(
+					'slug'   => 'button-hover',
+					'styles' => array(
+						'color' => array( 'background' => 'var:preset|color|accent' ),
+						'css'   => '&:hover { background-color: var(--wp--preset--color--contrast); }',
+					),
+				)
+			)
+		);
+
+		$this->assertNotWPError( $with_css );
+		$this->assertContains( 'css', $with_css['written'] );
+	}
+
+	/**
 	 * The state does have a home: theme.json's block-level node for the variation, which
 	 * core merges over the partial.
 	 */
 	public function test_a_state_set_through_global_styles_reaches_the_rendered_css() {
+		$this->require_block_states();
+
 		$added = Pattern_Builder_Block_Style_Variations::add(
 			$this->args(
 				array(

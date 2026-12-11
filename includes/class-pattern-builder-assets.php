@@ -28,6 +28,11 @@ class Pattern_Builder_Assets {
 	const THEME_FONT_DIR = '/assets/fonts/';
 
 	/**
+	 * Where the video, audio and downloads a pattern shows are kept in the theme.
+	 */
+	const THEME_MEDIA_DIR = '/assets/media/';
+
+	/**
 	 * The longest edge a stored image keeps, in pixels.
 	 */
 	const MAX_DIMENSION = 2400;
@@ -169,7 +174,7 @@ class Pattern_Builder_Assets {
 			return $stored;
 		}
 
-		update_post_meta( $stored['id'], '_wp_attachment_image_alt', $alt );
+		update_post_meta( $stored['id'], '_wp_attachment_image_alt', wp_slash( $alt ) );
 		$stored['alt'] = $alt;
 
 		return $stored;
@@ -278,9 +283,10 @@ class Pattern_Builder_Assets {
 	 */
 	private static function store_in_theme( $temp, $filename ) {
 		$directory = get_stylesheet_directory() . self::THEME_IMAGE_DIR;
+		$writable  = Pattern_Builder_Security::guard_theme_write( $directory );
 
-		if ( ! is_dir( $directory ) ) {
-			wp_mkdir_p( $directory );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
 		}
 
 		$filename    = self::unique_filename( $directory, $filename );
@@ -292,7 +298,6 @@ class Pattern_Builder_Assets {
 			array(
 				dirname( $temp ),
 				get_stylesheet_directory() . '/assets',
-				get_template_directory() . '/assets',
 			)
 		);
 

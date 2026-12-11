@@ -2,10 +2,14 @@
 
 A WordPress plugin for creating, editing and organising block patterns in the
 admin. Theme patterns (PHP files in `patterns/`) and user patterns (`wp_block`
-posts) are managed in one interface, edited in the WordPress editor, and
-optionally shared through [patternbuilderwp.com](https://patternbuilderwp.com).
+posts) are managed in one interface — the Site Editor's own Patterns list on
+WordPress 7.2, the plugin's screen under Appearance before it — edited in the
+WordPress editor, and optionally shared through
+[patternbuilderwp.com](https://patternbuilderwp.com).
 Patterns a plugin registers are browsable beside them; copying one into the
-theme, with the patterns it places, makes it yours to edit.
+theme, with the patterns it places, makes it yours to edit. On a development or
+staging site, saving a template, a template part or styles in the Site Editor
+writes the theme's files.
 
 Agents can drive the same operations, and read and write the theme's templates
 and template parts, through WordPress core's Abilities API, and as MCP tools
@@ -39,6 +43,7 @@ Docker). `npm run watch` rebuilds on change.
 | [`docs/cloud.md`](docs/cloud.md) | The patternbuilderwp.com integration. |
 | [`docs/collections.md`](docs/collections.md) | Collections. |
 | [`docs/dependencies.md`](docs/dependencies.md) | Dependency trees and attribution. |
+| [`docs/browser-tests.md`](docs/browser-tests.md) | The browser tests and the sites they run on. |
 | [`CLAUDE.md`](CLAUDE.md) | Commands, invariants and coding standards. |
 
 ## Related

@@ -92,4 +92,88 @@ class Test_Pattern_Builder_Admin extends WP_UnitTestCase {
 
 		$this->assertSame( 'kept', $settings['pbTestSetting'] );
 	}
+
+	/**
+	 * The settings the browse screen is printed with, read back from the page.
+	 *
+	 * @param array $query The address's query, as `$_GET`.
+	 * @return array The settings.
+	 */
+	private function printed_settings( array $query = array() ): array {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		set_current_screen( 'appearance_page_pattern-builder' );
+		wp_deregister_script( 'pattern-builder-admin' );
+
+		$admin = new \TwentyBellows\PatternBuilder\Pattern_Builder_Admin();
+		$hook  = new ReflectionProperty( $admin, 'page_hook' );
+		$hook->setAccessible( true );
+		$hook->setValue( $admin, 'appearance_page_pattern-builder' );
+
+		$before = $_GET;
+		$_GET   = $query;
+		$admin->enqueue_assets( 'appearance_page_pattern-builder' );
+		$_GET = $before;
+
+		$printed = implode( '', (array) wp_scripts()->get_data( 'pattern-builder-admin', 'before' ) );
+		wp_deregister_script( 'pattern-builder-admin' );
+		set_current_screen( 'front' );
+
+		$this->assertSame( 1, preg_match( '/window\.patternBuilderAdmin = (.*);/s', $printed, $found ), 'The page prints its settings.' );
+
+		return json_decode( $found[1], true );
+	}
+
+	/**
+	 * The browse screen is told where the Site Editor's Patterns list is exactly where the
+	 * plugin is in that list, which is what decides its tabs.
+	 */
+	public function test_tells_the_browse_screen_whether_the_site_editor_lists_its_patterns() {
+		if ( ! file_exists( dirname( __DIR__, 2 ) . '/build/PatternBuilder_Admin.asset.php' ) ) {
+			$this->markTestSkipped( 'The admin bundle is not built.' );
+		}
+
+		$settings  = $this->printed_settings();
+		$available = \TwentyBellows\PatternBuilder\Pattern_Builder_Site_Editor::is_available();
+
+		$this->assertSame(
+			$available ? admin_url( 'site-editor.php?p=%2Fpattern' ) : '',
+			$settings['siteEditorPatternsUrl']
+		);
+		$this->assertSame( function_exists( 'wp_register_entity_actions' ) && function_exists( 'wp_update_entity_fields' ), $available );
+		$this->assertFalse( $settings['connected'], 'Nobody has connected this user.' );
+	}
+
+	/**
+	 * Someone with a cloud token is connected, which is what opens the screen on their
+	 * collections.
+	 */
+	public function test_tells_the_browse_screen_who_is_connected() {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+
+		$this->assertFalse( \TwentyBellows\PatternBuilder\Pattern_Builder_Admin::browse_state()['connected'] );
+
+		update_user_meta( get_current_user_id(), \TwentyBellows\PatternBuilder\Pattern_Builder_Cloud::META_TOKEN, 'a-token' );
+
+		$this->assertTrue( \TwentyBellows\PatternBuilder\Pattern_Builder_Admin::browse_state()['connected'] );
+		$this->assertSame(
+			array( 'siteEditorPatternsUrl', 'connected' ),
+			array_keys( \TwentyBellows\PatternBuilder\Pattern_Builder_Admin::browse_state() )
+		);
+	}
+
+	/**
+	 * The editor the same page boots for one pattern has no tabs, and is told nothing
+	 * about them.
+	 */
+	public function test_tells_the_editor_nothing_about_tabs() {
+		if ( ! file_exists( dirname( __DIR__, 2 ) . '/build/PatternBuilder_Admin.asset.php' ) ) {
+			$this->markTestSkipped( 'The admin bundle is not built.' );
+		}
+
+		$settings = $this->printed_settings( array( 'pattern' => 'simple-theme/hero' ) );
+
+		$this->assertSame( 'simple-theme/hero', $settings['pattern'] );
+		$this->assertArrayNotHasKey( 'siteEditorPatternsUrl', $settings );
+		$this->assertArrayNotHasKey( 'connected', $settings );
+	}
 }

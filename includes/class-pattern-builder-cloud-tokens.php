@@ -126,14 +126,38 @@ class Pattern_Builder_Cloud_Tokens {
 	}
 
 	/**
+	 * The block attributes that hold a preset's slug, with the kind of preset each holds.
+	 */
+	const PRESET_ATTRIBUTES = array(
+		'textColor'              => 'color',
+		'backgroundColor'        => 'color',
+		'borderColor'            => 'color',
+		'overlayColor'           => 'color',
+		'iconColor'              => 'color',
+		'iconBackgroundColor'    => 'color',
+		'overlayTextColor'       => 'color',
+		'overlayBackgroundColor' => 'color',
+		'gradient'               => 'gradient',
+		'fontSize'               => 'fontSize',
+		'fontFamily'             => 'fontFamily',
+	);
+
+	/**
 	 * Every preset reference in a pattern's markup, by token type.
 	 *
-	 * @param string $content Serialized block markup.
+	 * A preset is named in three places and nowhere else: a block attribute that holds a
+	 * slug, a `var:preset|…` or `var(--wp--preset--…)` value, and the class of a color given
+	 * to a run of text. The classes blocks print are not read: `has-text-color`,
+	 * `has-icon-background-color` and `has-inline-color` have the shape of a preset's class
+	 * and name none, and neither does a class written about in a paragraph.
+	 *
+	 * @param string $content Serialized block markup, or anything else that holds preset values.
 	 * @return array type => slug[]
 	 */
 	public static function referenced( $content ) {
-		$found      = array();
-		$note       = function ( $type, $slug ) use ( &$found ) {
+		$content = (string) $content;
+		$found   = array();
+		$note    = function ( $type, $slug ) use ( &$found ) {
 			$slug = strtolower( (string) $slug );
 			if ( 'custom' === $slug ) {
 				return;
@@ -142,21 +166,7 @@ class Pattern_Builder_Cloud_Tokens {
 				$found[ $type ][ $slug ] = true;
 			}
 		};
-		$attr_types = array(
-			'textColor'       => 'color',
-			'backgroundColor' => 'color',
-			'borderColor'     => 'color',
-			'gradient'        => 'gradient',
-			'fontSize'        => 'fontSize',
-			'fontFamily'      => 'fontFamily',
-		);
-		foreach ( $attr_types as $attr => $type ) {
-			if ( preg_match_all( '/"' . $attr . '"\s*:\s*"([a-z0-9-]+)"/i', $content, $matches ) ) {
-				foreach ( $matches[1] as $slug ) {
-					$note( $type, $slug );
-				}
-			}
-		}
+
 		$path_types = array(
 			'color'       => 'color',
 			'gradient'    => 'gradient',
@@ -164,42 +174,52 @@ class Pattern_Builder_Cloud_Tokens {
 			'font-size'   => 'fontSize',
 			'font-family' => 'fontFamily',
 		);
-		if ( preg_match_all( '/var:preset\|([a-z-]+)\|([a-z0-9-]+)/i', $content, $matches, PREG_SET_ORDER ) ) {
-			foreach ( $matches as $match ) {
-				if ( isset( $path_types[ strtolower( $match[1] ) ] ) ) {
-					$note( $path_types[ strtolower( $match[1] ) ], $match[2] );
-				}
-			}
-		}
-		if ( preg_match_all( '/var\(--wp--preset--([a-z-]+?)--([a-z0-9-]+)\)/i', $content, $matches, PREG_SET_ORDER ) ) {
-			foreach ( $matches as $match ) {
-				if ( isset( $path_types[ strtolower( $match[1] ) ] ) ) {
-					$note( $path_types[ strtolower( $match[1] ) ], $match[2] );
-				}
-			}
-		}
-		$class_types = array(
-			'/\bhas-([a-z0-9-]+)-color\b/'               => array( 'color', array( 'text', 'link', 'border', 'icon', 'heading', 'caption', 'button' ) ),
-			'/\bhas-([a-z0-9-]+)-background-color\b/'    => array( 'color', array() ),
-			'/\bhas-([a-z0-9-]+)-border-color\b/'        => array( 'color', array() ),
-			'/\bhas-([a-z0-9-]+)-gradient-background\b/' => array( 'gradient', array() ),
-			'/\bhas-([a-z0-9-]+)-font-size\b/'           => array( 'fontSize', array() ),
-			'/\bhas-([a-z0-9-]+)-font-family\b/'         => array( 'fontFamily', array() ),
-		);
-		foreach ( $class_types as $regex => $spec ) {
-			if ( preg_match_all( $regex, $content, $matches ) ) {
-				foreach ( $matches[1] as $slug ) {
-					if ( preg_match( '/-(background|border)$/', $slug ) ) {
-						continue;
-					}
-					if ( ! in_array( $slug, $spec[1], true ) ) {
-						$note( $spec[0], $slug );
+		foreach ( array( '/var:preset\|([a-z-]+)\|([a-z0-9-]+)/i', '/var\(--wp--preset--([a-z-]+?)--([a-z0-9-]+)\)/i' ) as $pattern ) {
+			if ( preg_match_all( $pattern, $content, $matches, PREG_SET_ORDER ) ) {
+				foreach ( $matches as $match ) {
+					if ( isset( $path_types[ strtolower( $match[1] ) ] ) ) {
+						$note( $path_types[ strtolower( $match[1] ) ], $match[2] );
 					}
 				}
 			}
 		}
 
+		if ( false !== strpos( $content, '<!-- wp:' ) ) {
+			self::note_block_presets( parse_blocks( $content ), $note );
+		}
+
 		return array_map( 'array_keys', $found );
+	}
+
+	/**
+	 * Notes the presets a list of blocks names in its attributes and in the colors given to
+	 * runs of its text, and those of the blocks inside them.
+	 *
+	 * @param array[]  $blocks Parsed blocks.
+	 * @param callable $note   Takes a token type and a slug.
+	 * @return void
+	 */
+	private static function note_block_presets( array $blocks, callable $note ) {
+		foreach ( $blocks as $block ) {
+			foreach ( self::PRESET_ATTRIBUTES as $attribute => $type ) {
+				if ( isset( $block['attrs'][ $attribute ] ) && is_string( $block['attrs'][ $attribute ] ) ) {
+					$note( $type, $block['attrs'][ $attribute ] );
+				}
+			}
+
+			// The editor's Highlight: `has-inline-color` and then the preset's own class.
+			if ( ! empty( $block['innerHTML'] ) && preg_match_all( '/<mark\b[^>]*\bclass="([^"]*\bhas-inline-color\b[^"]*)"/', $block['innerHTML'], $marks ) ) {
+				foreach ( $marks[1] as $classes ) {
+					if ( preg_match( '/\bhas-([a-z0-9-]+)-color\b/', str_replace( 'has-inline-color', '', $classes ), $class ) ) {
+						$note( 'color', $class[1] );
+					}
+				}
+			}
+
+			if ( ! empty( $block['innerBlocks'] ) ) {
+				self::note_block_presets( $block['innerBlocks'], $note );
+			}
+		}
 	}
 
 	/**
@@ -222,6 +242,106 @@ class Pattern_Builder_Cloud_Tokens {
 			}
 		}
 		return $missing;
+	}
+
+	/**
+	 * The presets a pattern's markup uses that the theme does not define: the ones the site's
+	 * Global Styles do, which have a value that could be written into the theme, and the ones
+	 * nothing on the site defines, which have none.
+	 *
+	 * @param string $content Serialized block markup.
+	 * @return array {
+	 *     addable: array[] PBP tokens, each `{ type, slug, name, value }`.
+	 *     unknown: array[] References with no value here, each `{ type, slug }`.
+	 * }
+	 */
+	public static function missing_from_theme( $content ) {
+		$addable = array();
+		$unknown = array();
+
+		foreach ( self::referenced( (string) $content ) as $type => $slugs ) {
+			foreach ( $slugs as $slug ) {
+				if ( self::find_preset( $type, $slug, array( 'theme', 'default' ) ) ) {
+					continue;
+				}
+
+				$preset = self::find_preset( $type, $slug, array( 'custom' ) );
+				$value  = $preset ? self::preset_value( $type, $preset ) : '';
+
+				if ( '' === $value || false === self::sanitize_value( $type, $value ) ) {
+					$unknown[] = array(
+						'type' => $type,
+						'slug' => $slug,
+					);
+					continue;
+				}
+
+				$addable[] = array(
+					'type'  => $type,
+					'slug'  => $slug,
+					'name'  => isset( $preset['name'] ) ? (string) $preset['name'] : ucwords( str_replace( '-', ' ', $slug ) ),
+					'value' => $value,
+				);
+			}
+		}
+
+		return array(
+			'addable' => $addable,
+			'unknown' => $unknown,
+		);
+	}
+
+	/**
+	 * Why presets cannot be written into the active theme: it has no `theme.json` of its own,
+	 * as a child theme often has not, or the file cannot be written.
+	 *
+	 * @return string The reason, in words to show; empty when they can be.
+	 */
+	public static function why_theme_cannot_take_presets() {
+		$path = Pattern_Builder_Theme_Json::theme_json_path();
+
+		if ( ! file_exists( $path ) ) {
+			return __( 'Your theme has no theme.json, so they can’t be added.', 'pattern-builder' );
+		}
+
+		$writable = Pattern_Builder_Security::guard_theme_write( $path );
+
+		return is_wp_error( $writable ) ? $writable->get_error_message() : '';
+	}
+
+	/**
+	 * Writes presets into the theme's `theme.json`, whatever else on the site defines them.
+	 *
+	 * @param array $tokens PBP token list, normally `missing_from_theme()`'s `addable`.
+	 * @return array|WP_Error Slugs written, keyed by type.
+	 */
+	public static function add_to_theme( $tokens ) {
+		$to_write = array();
+		$written  = array();
+
+		foreach ( (array) $tokens as $token ) {
+			$value = self::sanitize_value( $token['type'], (string) $token['value'] );
+			if ( false === $value ) {
+				continue;
+			}
+
+			$token['value']               = $value;
+			$to_write[ $token['type'] ][] = $token;
+			$written[ $token['type'] ][]  = $token['slug'];
+		}
+
+		if ( ! $to_write ) {
+			return array();
+		}
+
+		$result = Pattern_Builder_Theme_Json::edit(
+			'theme',
+			function ( $config ) use ( $to_write ) {
+				return self::merge_settings( $config, $to_write );
+			}
+		);
+
+		return is_wp_error( $result ) ? $result : $written;
 	}
 
 	/**
@@ -324,11 +444,12 @@ class Pattern_Builder_Cloud_Tokens {
 	 * Find a preset by slug in this site's merged settings, preferring user customizations
 	 * over the theme over core defaults.
 	 *
-	 * @param string $type Token type.
-	 * @param string $slug Preset slug.
+	 * @param string   $type    Token type.
+	 * @param string   $slug    Preset slug.
+	 * @param string[] $origins Where to look, in order: `custom`, `theme`, `default`.
 	 * @return array|null Preset entry.
 	 */
-	public static function find_preset( $type, $slug ) {
+	public static function find_preset( $type, $slug, $origins = array( 'custom', 'theme', 'default' ) ) {
 		$types = self::types();
 		if ( ! isset( $types[ $type ] ) ) {
 			return null;
@@ -338,17 +459,17 @@ class Pattern_Builder_Cloud_Tokens {
 		if ( ! is_array( $presets ) ) {
 			return null;
 		}
-		$origins = array();
-		foreach ( array( 'custom', 'theme', 'default' ) as $origin ) {
+		$lists = array();
+		foreach ( $origins as $origin ) {
 			if ( isset( $presets[ $origin ] ) && is_array( $presets[ $origin ] ) ) {
-				$origins[] = $presets[ $origin ];
+				$lists[] = $presets[ $origin ];
 			}
 		}
-		if ( ! $origins && array_values( $presets ) === $presets ) {
-			$origins[] = $presets;
+		if ( ! $lists && 3 === count( $origins ) && array_values( $presets ) === $presets ) {
+			$lists[] = $presets;
 		}
 
-		foreach ( $origins as $list ) {
+		foreach ( $lists as $list ) {
 			foreach ( $list as $entry ) {
 				if ( is_array( $entry ) && isset( $entry['slug'] ) && strtolower( (string) $entry['slug'] ) === strtolower( (string) $slug ) ) {
 					return $entry;

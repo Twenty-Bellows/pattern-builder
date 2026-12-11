@@ -41,7 +41,10 @@ body.appearance_page_pattern-builder {
 	&__header {
 		display: flex;
 		align-items: center;
-		gap: 24px;
+		// In a window too narrow for one row, the search and the button go below
+		// the tabs: a tab pushed under them is a tab nobody can reach.
+		flex-wrap: wrap;
+		gap: 12px 24px;
 		padding: 12px 24px;
 		border-bottom: 1px solid #ddd;
 		background: #fff;
@@ -64,8 +67,7 @@ body.appearance_page_pattern-builder {
 	&__tabs {
 		display: flex;
 		gap: 4px;
-		flex: 1 1 auto;
-		min-width: 0;
+		flex: 0 0 auto;
 	}
 
 	&__tab {
@@ -78,6 +80,7 @@ body.appearance_page_pattern-builder {
 		color: #1e1e1e;
 		cursor: pointer;
 		position: relative;
+		white-space: nowrap;
 
 		&:hover {
 			background: #f0f0f0;
@@ -102,7 +105,29 @@ body.appearance_page_pattern-builder {
 		display: flex;
 		align-items: center;
 		gap: 12px;
+		// Asks for the button and the search at its narrowest, so the row wraps
+		// only when even that does not fit, and takes whatever is left.
+		flex: 1 1 340px;
+		justify-content: flex-end;
+		min-width: 0;
+
+		.components-button {
+			flex: 0 0 auto;
+		}
+	}
+
+	&__notice {
 		flex: 0 0 auto;
+		margin: 0;
+	}
+
+	&__pointer {
+		margin: 0 0 16px;
+		color: #757575;
+
+		a {
+			white-space: nowrap;
+		}
 	}
 
 	&__body {
@@ -175,7 +200,7 @@ body.appearance_page_pattern-builder {
 	}
 
 	&__search {
-		flex: 0 1 auto;
+		flex: 1 1 150px;
 		min-width: 150px;
 		max-width: 280px;
 	}
@@ -199,43 +224,6 @@ body.appearance_page_pattern-builder {
 		display: flex;
 		flex-direction: column;
 		background: #fff;
-	}
-
-	// The create modal hands its whole body to the two-pane create panel,
-	// which draws its own edges — so the modal's own padding comes off.
-	&__create-modal {
-		// A fixed frame, so the two panes scroll inside it rather than
-		// growing the modal past the viewport.
-		width: min(880px, calc(100vw - 32px));
-		height: min(680px, calc(100vh - 64px));
-
-		.components-modal__header {
-			margin-bottom: 0;
-			padding-right: 16px;
-			padding-left: 24px;
-			border-bottom: 1px solid #e0e0e0;
-		}
-
-		.components-modal__content {
-			display: flex;
-			flex-direction: column;
-			padding: 0;
-			overflow: hidden;
-
-			// Core wraps the modal's children in a div of its own; without
-			// this the panel would sit at its content height rather than
-			// filling the frame, and the rail would stop short of the
-			// bottom edge. The header is positioned absolutely, so it is
-			// not a flex item here — excluded in case that ever changes.
-			> :not(.components-modal__header) {
-				flex: 1;
-				min-height: 0;
-			}
-		}
-
-		.pattern-builder-create {
-			height: 100%;
-		}
 	}
 
 	&__snackbars {
@@ -500,11 +488,12 @@ body.appearance_page_pattern-builder {
 // ---- Edit mode: the page hosts core's editor for one pattern.
 // The document tab opens with core's post card — the post's title, its
 // description, word count and read time. A pattern's name and description
-// are edited in the Pattern Metadata panel, so the card only duplicates
-// them. Its own wrapper is emotion-classed, so the rule anchors on the one
-// stable class inside it; that keeps the Block tab, whose first child is
-// the block inspector, untouched.
-body.appearance_page_pattern-builder
+// are edited in the pattern's own panel, so the card only duplicates them.
+// Its own wrapper is emotion-classed, so the rule anchors on the one stable
+// class inside it; that keeps the Block tab, whose first child is the block
+// inspector, untouched. Where WordPress shows a pattern's settings as fields
+// of that same summary, it stays.
+body.appearance_page_pattern-builder:not(.pattern-builder-settings-in-sidebar)
 .editor-sidebar__panel > div > div:first-child:has(.editor-post-card-panel__title) {
 	display: none;
 }

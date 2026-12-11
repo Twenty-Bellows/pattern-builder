@@ -66,7 +66,7 @@ class Pattern_Builder_Cloud_Porter {
 			}
 		);
 
-		$content    = $this->strip_attachment_identity( $content );
+		$content    = Pattern_Builder_Site_Data::strip_attachment_identity( $content );
 		$variations = Pattern_Builder_Block_Style_Variations::carried_by( $content );
 		if ( is_wp_error( $variations ) ) {
 			return $variations;
@@ -210,7 +210,7 @@ class Pattern_Builder_Cloud_Porter {
 				$from_plugin === $missing
 					? sprintf(
 						/* translators: %s: comma-separated list of pattern names. */
-						__( 'This pattern uses patterns a plugin registers, which cannot travel with it: %s. Copy this pattern from the Plugin tab instead — that brings the patterns it uses into your theme, where they can be uploaded.', 'pattern-builder' ),
+						__( 'This pattern uses patterns a plugin registers, which cannot travel with it: %s. Use Copy to theme on the plugin’s pattern instead, on the Plugin tab in Appearance → Pattern Builder or, on WordPress 7.2 and later, on its row in the Site Editor’s Patterns list — that brings the patterns it uses into your theme, where they can be uploaded.', 'pattern-builder' ),
 						implode( ', ', $missing )
 					)
 					: sprintf(
@@ -407,21 +407,37 @@ class Pattern_Builder_Cloud_Porter {
 		$categories  = array_map( 'sanitize_text_field', isset( $pbp['inserterCategories'] ) && is_array( $pbp['inserterCategories'] ) ? $pbp['inserterCategories'] : array() );
 		$synced      = ! empty( $pbp['synced'] );
 		$collection  = Pattern_Builder_Cloud::describe_collection( $collection );
+		$labels      = array();
 		if ( $collection ) {
-			$categories[] = Pattern_Builder_Cloud::collection_category_slug( $collection['owner'], $collection['slug'] );
-			$categories   = array_values( array_unique( $categories ) );
-			Pattern_Builder_Cloud::remember_collection_category( $collection );
+			$collection_category = Pattern_Builder_Cloud::collection_category_slug( $collection['owner'], $collection['slug'] );
+			$categories[]        = $collection_category;
+			$categories          = array_values( array_unique( $categories ) );
+			$labels              = array( $collection_category => $collection['title'] );
 		}
 
 		$origin = $this->origin_for( $pbp );
 		$cloud  = self::cloud_name_of_package( $pbp );
 
 		if ( 'theme' === $destination ) {
-			return $this->import_as_theme_pattern( $pbp, $title, $this->install_name( $pbp, $slug ), $description, $categories, $synced, $content, $origin, $cloud );
+			// A theme pattern's category has to be one the theme declares, or it goes when this
+			// plugin does. Asked before the pattern is written and declared after, so a pattern
+			// that could not be written leaves no category behind.
+			$declarable = $labels ? Pattern_Builder_Theme_Categories::plan( $labels ) : true;
+			if ( is_wp_error( $declarable ) ) {
+				return $declarable;
+			}
+
+			$imported = $this->import_as_theme_pattern( $pbp, $title, $this->install_name( $pbp, $slug ), $description, $categories, $synced, $content, $origin, $cloud );
+
+			if ( $labels && ! is_wp_error( $imported ) ) {
+				Pattern_Builder_Theme_Categories::add( $labels );
+			}
+
+			return $imported;
 		}
 		$content = $this->attach_media_library_ids( $content, $attachments );
 
-		return $this->import_as_user_pattern( $title, $slug, $description, $categories, $synced, $content, $origin, $cloud );
+		return $this->import_as_user_pattern( $title, $slug, $description, $categories, $synced, $content, $origin, $cloud, $labels );
 	}
 
 	/**
@@ -538,56 +554,6 @@ class Pattern_Builder_Cloud_Porter {
 	}
 
 	/**
-	 * Media blocks and the attributes that name a local attachment.
-	 *
-	 * @return array Block name => attribute keys.
-	 */
-	private function attachment_attributes() {
-		return array(
-			'core/image'      => array( 'id' ),
-			'core/cover'      => array( 'id' ),
-			'core/media-text' => array( 'mediaId' ),
-			'core/video'      => array( 'id' ),
-			'core/audio'      => array( 'id' ),
-			'core/gallery'    => array( 'ids' ),
-		);
-	}
-
-	/**
-	 * Forget which attachment an image was here.
-	 *
-	 * @param string $content Block markup.
-	 * @return string
-	 */
-	private function strip_attachment_identity( $content ) {
-		$blocks = implode( '|', array_map( 'preg_quote', array_keys( $this->attachment_attributes() ) ) );
-		$blocks = str_replace( 'core/', '', $blocks );
-
-		$content = preg_replace_callback(
-			'/<!--\s+wp:(' . $blocks . ')\s+(\{.*?\})\s+(\/?)-->/s',
-			function ( $matches ) {
-				$attributes = json_decode( $matches[2], true );
-				if ( ! is_array( $attributes ) ) {
-					return $matches[0];
-				}
-
-				foreach ( $this->attachment_attributes()[ 'core/' . $matches[1] ] as $key ) {
-					unset( $attributes[ $key ] );
-				}
-				return $attributes
-					? '<!-- wp:' . $matches[1] . ' ' . serialize_block_attributes( $attributes ) . ' ' . $matches[3] . '-->'
-					: '<!-- wp:' . $matches[1] . ' ' . $matches[3] . '-->';
-			},
-			$content
-		);
-		$content = preg_replace( '/\s*\bwp-image-\d+\b/', '', $content );
-		$content = preg_replace( '/\s+class="\s*"/', '', $content );
-		$content = preg_replace( '/\s+data-id="\d+"/', '', $content );
-
-		return $content;
-	}
-
-	/**
 	 * Name the attachments a downloaded pattern's images just became.
 	 *
 	 * @param string $content Block markup, placeholders already resolved.
@@ -622,8 +588,8 @@ class Pattern_Builder_Cloud_Porter {
 	 */
 	private function name_attachments_in_blocks( $blocks, $attachments ) {
 		foreach ( $blocks as &$block ) {
-			$keys = isset( $this->attachment_attributes()[ $block['blockName'] ] )
-				? $this->attachment_attributes()[ $block['blockName'] ]
+			$keys = isset( Pattern_Builder_Site_Data::ATTACHMENT_ATTRIBUTES[ $block['blockName'] ] )
+				? Pattern_Builder_Site_Data::ATTACHMENT_ATTRIBUTES[ $block['blockName'] ]
 				: array();
 
 			foreach ( $keys as $key ) {
@@ -887,17 +853,21 @@ class Pattern_Builder_Cloud_Porter {
 	 * @param string   $content Sanitized markup with local URLs.
 	 * @param string   $origin Attribution to record, or ''.
 	 * @param string   $cloud The cloud pattern this is a copy of, or ''.
+	 * @param array    $labels Category slug => the name its term is created with.
 	 * @return array|WP_Error
 	 */
-	private function import_as_user_pattern( $title, $slug, $description, $categories, $synced, $content, $origin = '', $cloud = '' ) {
+	private function import_as_user_pattern( $title, $slug, $description, $categories, $synced, $content, $origin = '', $cloud = '', $labels = array() ) {
+		// wp_insert_post() takes slashed data, and block attributes are full of backslashes.
 		$post_id = wp_insert_post(
-			array(
-				'post_title'   => $title,
-				'post_name'    => $slug,
-				'post_content' => wp_slash( $content ),
-				'post_excerpt' => $description,
-				'post_type'    => 'wp_block',
-				'post_status'  => 'publish',
+			wp_slash(
+				array(
+					'post_title'   => $title,
+					'post_name'    => $slug,
+					'post_content' => $content,
+					'post_excerpt' => $description,
+					'post_type'    => 'wp_block',
+					'post_status'  => 'publish',
+				)
 			),
 			true
 		);
@@ -923,7 +893,7 @@ class Pattern_Builder_Cloud_Porter {
 		if ( ! empty( $categories ) ) {
 			$term_ids = array();
 			foreach ( $categories as $category ) {
-				$term_ids[] = $this->pattern_category_term( $category );
+				$term_ids[] = $this->pattern_category_term( $category, isset( $labels[ $category ] ) ? $labels[ $category ] : $category );
 			}
 			wp_set_object_terms( $post_id, array_filter( $term_ids ), 'wp_pattern_category', false );
 		}
@@ -939,9 +909,10 @@ class Pattern_Builder_Cloud_Porter {
 	 * The wp_pattern_category term for a category name or slug, created when missing.
 	 *
 	 * @param string $category A category name or slug.
+	 * @param string $name The name to create it with.
 	 * @return int Term ID, or 0.
 	 */
-	private function pattern_category_term( $category ) {
+	private function pattern_category_term( $category, $name ) {
 		$existing = get_term_by( 'slug', sanitize_title( $category ), 'wp_pattern_category' );
 		if ( ! $existing ) {
 			$existing = get_term_by( 'name', $category, 'wp_pattern_category' );
@@ -950,10 +921,7 @@ class Pattern_Builder_Cloud_Porter {
 			return (int) $existing->term_id;
 		}
 
-		$labels = Pattern_Builder_Cloud::collection_categories();
-		$name   = isset( $labels[ $category ] ) ? $labels[ $category ] : $category;
-
-		$created = wp_insert_term( $name, 'wp_pattern_category', array( 'slug' => sanitize_title( $category ) ) );
+		$created = wp_insert_term( wp_slash( $name ), 'wp_pattern_category', array( 'slug' => sanitize_title( $category ) ) );
 		return is_wp_error( $created ) ? 0 : (int) $created['term_id'];
 	}
 
@@ -971,6 +939,11 @@ class Pattern_Builder_Cloud_Porter {
 		$destination = 'theme' === $destination ? 'theme' : 'user';
 		$owner       = (int) $owner;
 		$slug        = sanitize_title( (string) $slug );
+
+		$writable = self::guard_destination( $destination );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
 
 		$collection = Pattern_Builder_Cloud::request( 'GET', "/directory/collections/{$owner}/{$slug}" );
 		if ( is_wp_error( $collection ) ) {
@@ -1111,6 +1084,11 @@ class Pattern_Builder_Cloud_Porter {
 			return new WP_Error( 'pb_cloud_bad_request', __( 'Which pattern?', 'pattern-builder' ), array( 'status' => 400 ) );
 		}
 
+		$writable = self::guard_destination( $destination );
+		if ( is_wp_error( $writable ) ) {
+			return $writable;
+		}
+
 		$pbp = Pattern_Builder_Cloud::request( 'POST', "/{$source}/patterns/{$cloud_id}/download" );
 		if ( is_wp_error( $pbp ) ) {
 			return $pbp;
@@ -1127,6 +1105,16 @@ class Pattern_Builder_Cloud_Porter {
 			}
 		}
 
+		// Before the first write: the collection's category is declared in the theme.
+		if ( 'theme' === $destination && $collection ) {
+			$declarable = Pattern_Builder_Theme_Categories::plan(
+				array( Pattern_Builder_Cloud::collection_category_slug( $collection['owner'], $collection['slug'] ) => $collection['title'] )
+			);
+			if ( is_wp_error( $declarable ) ) {
+				return $declarable;
+			}
+		}
+
 		$tokens_written = array();
 		if ( $add_tokens && ! empty( $pbp['tokens'] ) ) {
 			$tokens_written = Pattern_Builder_Cloud_Tokens::apply( $pbp['tokens'], $destination );
@@ -1140,7 +1128,9 @@ class Pattern_Builder_Cloud_Porter {
 			foreach ( $pbp['variations'] as $variation ) {
 				$installed = Pattern_Builder_Block_Style_Variations::install( $variation );
 				if ( is_wp_error( $installed ) ) {
-					if ( 'pb_variation_css_refused' !== $installed->get_error_code() ) {
+					// A user pattern lands in the database whether or not the theme can take the
+					// style it wears, so a theme that cannot be written is reported, not fatal.
+					if ( 'pb_variation_css_refused' !== $installed->get_error_code() && ! Pattern_Builder_Security::is_guard_error( $installed ) ) {
 						return $installed;
 					}
 
@@ -1171,6 +1161,19 @@ class Pattern_Builder_Cloud_Porter {
 		$result['variationsWritten'] = $variations_written;
 		$result['variationsRefused'] = $variations_refused;
 		return $result;
+	}
+
+	/**
+	 * Whether an install into a destination can write what it has to, asked before anything
+	 * is downloaded: an install into the theme is several files.
+	 *
+	 * @param string $destination 'user' or 'theme'.
+	 * @return true|WP_Error
+	 */
+	private static function guard_destination( $destination ) {
+		return 'theme' === $destination
+			? Pattern_Builder_Security::guard_theme_write( get_stylesheet_directory() . '/patterns' )
+			: true;
 	}
 
 	/**
@@ -1384,15 +1387,27 @@ class Pattern_Builder_Cloud_Porter {
 			)
 		);
 
-		$saved = $this->store->update_theme_pattern( $pattern );
+		// The post a package's `core/block` names was its author's, and is not on this site
+		// whatever post has that number here: the theme write would name the wrong pattern.
+		if ( Pattern_Builder_Site_Data::site_pattern_references( $content ) ) {
+			return new WP_Error(
+				'pb_cloud_pattern_did_not_travel',
+				__( 'This pattern places a pattern that was kept in its author’s site database and did not travel with it, so it can’t be installed into the theme. It can still be installed as a user pattern, where that part will show nothing.', 'pattern-builder' ),
+				array( 'status' => 400 )
+			);
+		}
+
+		$removed = array();
+		$saved   = $this->store->update_theme_pattern( $pattern, array(), $removed );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
 
 		return array(
-			'type'  => 'theme',
-			'id'    => $saved->name,
-			'title' => $saved->title,
+			'type'    => 'theme',
+			'id'      => $saved->name,
+			'title'   => $saved->title,
+			'removed' => Pattern_Builder_Site_Data::report( $removed ),
 		);
 	}
 }

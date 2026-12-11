@@ -4,8 +4,9 @@ import { Button, Flex, FlexItem, Modal } from '@wordpress/components';
 /**
  * One line for a place that stops the conversion.
  *
- * @param {Object} place A file (`{ kind, file }`), a plugin pattern (`{ kind, name }`), or a
- *                       theme pattern with unsaved changes in this editor (`{ kind, title }`).
+ * @param {Object} place A file (`{ kind, file }`, with `theme` when it is the parent
+ *                       theme's), a plugin pattern (`{ kind, name }`), or a theme pattern
+ *                       with unsaved changes in this editor (`{ kind, title }`).
  * @return {string|Element} What to show.
  */
 function describeBlocker( place ) {
@@ -17,6 +18,10 @@ function describeBlocker( place ) {
 		);
 	}
 
+	if ( place.file && place.theme ) {
+		return <code>{ `${ place.theme }/${ place.file }` }</code>;
+	}
+
 	return <code>{ place.file ?? place.name }</code>;
 }
 
@@ -26,7 +31,7 @@ function describeBlocker( place ) {
  * @param {Object} post `{ id, title, postType, status }`.
  * @return {string} What to show.
  */
-function describePost( post ) {
+export function describePost( post ) {
 	return sprintf(
 		/* translators: 1: a post's title, 2: its post type, e.g. page. */
 		__( '%1$s (%2$s)', 'pattern-builder' ),
@@ -54,12 +59,17 @@ function describeUnsaved( record ) {
  * Asks before a conversion that reaches beyond the pattern itself, or says why one cannot
  * happen.
  *
- * @param {Object}   props           Component props.
- * @param {Object}   props.preview   What `pattern-builder/v1/conversion` answered.
- * @param {boolean}  props.toTheme   Whether the pattern is becoming a theme pattern.
- * @param {boolean}  props.isBusy    Whether the conversion is running.
- * @param {Function} props.onConfirm Called to go ahead.
- * @param {Function} props.onCancel  Called to close without converting.
+ * @param {Object}   props                Component props.
+ * @param {Object}   props.preview        What `pattern-builder/v1/conversion` answered.
+ * @param {boolean}  props.toTheme        Whether the pattern is becoming a theme pattern.
+ * @param {boolean}  props.isBusy         Whether the conversion is running.
+ * @param {Function} props.onConfirm      Called to go ahead.
+ * @param {Function} props.onCancel       Called to close without converting.
+ * @param {string}   [props.title]        The question, where the caller words it itself.
+ * @param {string}   [props.confirmLabel] The button that goes ahead, likewise.
+ * @param {string}   [props.explanation]  What happens to the places that use the
+ *                                        pattern, likewise.
+ * @param {Element}  [props.children]     Anything else to ask, above the buttons.
  */
 export function PatternConversionDialog( {
 	preview,
@@ -67,31 +77,60 @@ export function PatternConversionDialog( {
 	isBusy,
 	onConfirm,
 	onCancel,
+	title,
+	confirmLabel,
+	explanation,
+	children,
 } ) {
 	const blocked = preview.blockers.length > 0;
 	const unnamed = preview.postTotal - preview.posts.length;
 	const unsaved = preview.unsaved ?? [];
+	const inUse =
+		preview.files.length +
+			preview.posts.length +
+			preview.postTotal +
+			unsaved.length >
+		0;
 
 	if ( blocked ) {
 		return (
 			<Modal
-				title={ __(
-					'This pattern is used by the theme',
-					'pattern-builder'
-				) }
+				title={
+					toTheme
+						? __(
+								'This pattern is used where it can’t be updated',
+								'pattern-builder'
+						  )
+						: __(
+								'This pattern is used by the theme',
+								'pattern-builder'
+						  )
+				}
 				onRequestClose={ onCancel }
 				className="pattern-builder-conversion"
 				size="medium"
 			>
 				<p>
-					{ __(
-						'A user pattern lives in this site’s database, and a theme file can’t take a database ID with it to another site. Remove the pattern from these places first, then convert it.',
-						'pattern-builder'
-					) }
+					{ toTheme
+						? __(
+								'Pattern Builder changes only the active theme’s files, so these places would be left pointing at a pattern that is gone. They have to change at their source, in the parent theme or the plugin, before this pattern can be converted.',
+								'pattern-builder'
+						  )
+						: __(
+								'A user pattern lives in this site’s database, and a theme file can’t take a database ID with it to another site. Remove the pattern from these places first, then convert it. A parent theme’s file or a plugin’s pattern has to change at its source.',
+								'pattern-builder'
+						  ) }
 				</p>
 				<ul>
 					{ preview.blockers.map( ( place ) => (
-						<li key={ place.key ?? place.file ?? place.name }>
+						<li
+							key={
+								place.key ??
+								[ place.theme, place.file ?? place.name ]
+									.filter( Boolean )
+									.join( '/' )
+							}
+						>
 							{ describeBlocker( place ) }
 						</li>
 					) ) }
@@ -110,20 +149,24 @@ export function PatternConversionDialog( {
 	return (
 		<Modal
 			title={
-				toTheme
+				title ??
+				( toTheme
 					? __( 'Convert to a Theme Pattern?', 'pattern-builder' )
-					: __( 'Convert to a User Pattern?', 'pattern-builder' )
+					: __( 'Convert to a User Pattern?', 'pattern-builder' ) )
 			}
 			onRequestClose={ isBusy ? () => {} : onCancel }
 			className="pattern-builder-conversion"
 			size="medium"
 		>
-			<p>
-				{ __(
-					'This pattern is in use. Each of these places will be updated to point at the converted pattern, and will keep any content it fills in.',
-					'pattern-builder'
-				) }
-			</p>
+			{ inUse && (
+				<p>
+					{ explanation ??
+						__(
+							'This pattern is in use. Each of these places will be updated to point at the converted pattern, and will keep any content it fills in.',
+							'pattern-builder'
+						) }
+				</p>
+			) }
 			{ unsaved.length > 0 && (
 				<p>
 					{ __(
@@ -132,35 +175,38 @@ export function PatternConversionDialog( {
 					) }
 				</p>
 			) }
-			<ul>
-				{ preview.files.map( ( place ) => (
-					<li key={ place.file }>
-						<code>{ place.file }</code>
-					</li>
-				) ) }
-				{ preview.posts.map( ( post ) => (
-					<li key={ post.id }>{ describePost( post ) }</li>
-				) ) }
-				{ unsaved.map( ( record ) => (
-					<li key={ `${ record.name }:${ record.key }` }>
-						{ describeUnsaved( record ) }
-					</li>
-				) ) }
-				{ unnamed > 0 && (
-					<li>
-						{ sprintf(
-							/* translators: %d: how many more posts. */
-							_n(
-								'and %d more',
-								'and %d more',
-								unnamed,
-								'pattern-builder'
-							),
-							unnamed
-						) }
-					</li>
-				) }
-			</ul>
+			{ inUse && (
+				<ul>
+					{ preview.files.map( ( place ) => (
+						<li key={ place.file }>
+							<code>{ place.file }</code>
+						</li>
+					) ) }
+					{ preview.posts.map( ( post ) => (
+						<li key={ post.id }>{ describePost( post ) }</li>
+					) ) }
+					{ unsaved.map( ( record ) => (
+						<li key={ `${ record.name }:${ record.key }` }>
+							{ describeUnsaved( record ) }
+						</li>
+					) ) }
+					{ unnamed > 0 && (
+						<li>
+							{ sprintf(
+								/* translators: %d: how many more posts. */
+								_n(
+									'and %d more',
+									'and %d more',
+									unnamed,
+									'pattern-builder'
+								),
+								unnamed
+							) }
+						</li>
+					) }
+				</ul>
+			) }
+			{ children }
 			<Flex justify="flex-end">
 				<FlexItem>
 					<Button
@@ -178,7 +224,7 @@ export function PatternConversionDialog( {
 						disabled={ isBusy }
 						onClick={ onConfirm }
 					>
-						{ __( 'Convert', 'pattern-builder' ) }
+						{ confirmLabel ?? __( 'Convert', 'pattern-builder' ) }
 					</Button>
 				</FlexItem>
 			</Flex>
