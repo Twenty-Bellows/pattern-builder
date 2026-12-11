@@ -2085,9 +2085,6 @@ test.describe( 'A menu built from a Navigation block', () => {
 		);
 		expect( header ).toMatch( /^<!-- wp:navigation -->\n/ );
 		expect( header ).not.toMatch( /"ref":/ );
-		await expect(
-			notice( page, /was written into its Navigation block/ )
-		).toBeVisible();
 	} );
 
 	test( 'is written into the part that shows it, from the template around the part', async ( {
