@@ -2508,11 +2508,10 @@ or the editor did not say when it read the template, nothing is known and every
 menu is written out. A block that carried its links in the file is never written
 bare, whatever another block in the same file was.
 
-What happened is always said: a note for a block left bare, naming the menu it
-shows here; a note for a menu written into its block; and a note for a menu
-that can't be read, which leaves the block naming none. A note is said only of
-a block that is still in the file, not of one inside a pattern that went back as
-a reference.
+A block left bare and a menu written into its block go without a note; a menu
+that can't be read is said, and leaves the block naming none. A note is said only
+of a block that is still in the file, not of one inside a pattern that went back
+as a reference.
 
 **A menu's link to a file.** A menu may link to a PDF in the media library,
 which no theme file can reach. `menu_without_files()` leaves that one link out,

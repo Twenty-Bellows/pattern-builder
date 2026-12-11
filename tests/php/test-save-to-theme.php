@@ -1017,10 +1017,7 @@ class Test_Save_To_Theme extends Pattern_Test_Case {
 			. '<!-- /wp:navigation -->' . "\n\n"
 			. '<!-- wp:navigation -->' . "\n" . '<!-- wp:page-list /-->' . "\n" . '<!-- /wp:navigation -->' . "\n";
 		$this->assertSame( $written, $this->file( 'parts/header.html' ) );
-		$notes = $data[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'];
-		$this->assertCount( 2, $notes );
-		$this->assertStringContainsString( 'was written into its Navigation block', $notes[0] );
-		$this->assertStringContainsString( get_the_title( $header ), $notes[0] );
+		$this->assertSame( array(), $data[ Pattern_Builder_Save_To_Theme::RESPONSE_FIELD ]['notes'] );
 
 		// The editor names the menus by ID again the next time; the file does not change.
 		$this->request( 'PUT', '/wp/v2/template-parts/' . get_stylesheet() . '//header', array( 'content' => $saved ) );

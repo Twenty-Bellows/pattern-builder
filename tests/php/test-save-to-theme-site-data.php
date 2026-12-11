@@ -1553,10 +1553,9 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 		$read  = time() - 60;
 		$built = $this->menu( '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->', gmdate( 'Y-m-d H:i:s' ), 'Main' );
 
-		$response = $this->save( '<!-- wp:navigation {"ref":' . $built . '} /-->', array( Pattern_Builder_Save_To_Theme::READ_AT => $read ) );
+		$this->save( '<!-- wp:navigation {"ref":' . $built . '} /-->', array( Pattern_Builder_Save_To_Theme::READ_AT => $read ) );
 
 		$this->assertSame( "<!-- wp:navigation -->\n" . '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->' . "\n<!-- /wp:navigation -->\n", $this->file( 'parts/header.html' ) );
-		$this->assertStringContainsString( 'The menu “Main” was written into its Navigation block', $this->said( $response ) );
 	}
 
 	/**
@@ -1578,10 +1577,9 @@ class Test_Save_To_Theme_Site_Data extends Pattern_Test_Case {
 		file_put_contents( $this->theme_dir . '/parts/header.html', "<!-- wp:navigation /-->\n" );
 		$menu = $this->menu( '<!-- wp:navigation-link {"label":"Shop","url":"/shop/"} /-->', '2020-01-01 00:00:00', 'Main' );
 
-		$response = $this->save( '<!-- wp:navigation {"ref":' . $menu . '} /-->', array( Pattern_Builder_Save_To_Theme::READ_AT => time() ) );
+		$this->save( '<!-- wp:navigation {"ref":' . $menu . '} /-->', array( Pattern_Builder_Save_To_Theme::READ_AT => time() ) );
 
 		$this->assertSame( "<!-- wp:navigation /-->\n", $this->file( 'parts/header.html' ) );
-		$this->assertStringContainsString( 'names no menu in the theme and was left that way. It shows “Main” on this site', $this->said( $response ) );
 	}
 
 	/**
