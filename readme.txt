@@ -12,7 +12,7 @@ Edit your theme's block patterns in the WordPress editor, yourself or with Claud
 
 == Description ==
 
-Pattern Builder lists a theme's pattern files beside the patterns saved in the editor, opens either kind in the WordPress editor, and writes theme patterns back to the theme's files. On WordPress 7.2 that list is the Site Editor's own Patterns list; before 7.2 it is a screen under Appearance. Nothing is mirrored into the database, so the theme in your repository is the theme on the site.
+Pattern Builder lists a theme's pattern files beside the patterns saved in the editor, opens either kind in the WordPress editor, and writes theme patterns back to the theme's files. On WordPress 7.2 that list is the Site Editor's own Patterns list; before 7.2 it is a screen under Appearance. Nothing is mirrored into the database, so the theme in your repository is the theme on the site. On a development or staging site, the Site Editor's templates, template parts, styles and fonts can be saved into the theme's files the same way.
 
 It also gives an AI agent a proper set of tools for the same work. Connect Claude from Appearance > Pattern Builder and it can read the site's design system, write patterns that use it, check them before they're saved, and read and write the theme's templates and template parts. Every operation is a tool of its own, so you can let it read freely and approve each change it makes.
 
@@ -32,11 +32,15 @@ It also gives an AI agent a proper set of tools for the same work. Connect Claud
 
 **Theme and user patterns in one list.** Theme patterns (the PHP files in your theme's patterns folder, parent theme included) and user patterns (the ones saved in the editor) are browsed together, and each opens in the WordPress editor. On WordPress 7.2 they are in the Site Editor's Patterns list, each labelled Theme, Site or Plugin, with its actions in the row's menu; Appearance > Pattern Builder keeps a Theme tab and a Plugin tab, which also show the patterns that are not shown in the inserter. Before 7.2, Appearance > Pattern Builder is the list, with a tab for each kind. A theme pattern is written back to its file with everything in its header: title, description, categories, keywords, block types, post types, template types, viewport width, inserter visibility and synced status.
 
+**Make a theme pattern from blocks on the page.** Select the blocks, choose Create theme pattern from the block's Options menu, give it a name and say whether it's synced. Add Theme Pattern on Appearance > Pattern Builder opens the same dialog. Whatever belongs to this site's database, such as the ids of media, linked posts and menus, is taken out, and the images the pattern shows are copied into the theme.
+
 **Synced theme patterns.** A synced pattern kept in a file is placed through the core pattern block, so inserted copies stay linked to the file and each copy can override the content you've opened up for editing. Design stays locked to the theme. Content stays editable.
 
 **Pattern Bindings.** Bind a block's value to a post type's custom fields, to Advanced Custom Fields, or to any registered binding source, picked per attribute from the fields that post type really offers. Or leave a slot for whoever places the pattern to fill in.
 
 **The patterns your plugins register.** The Plugin tab browses them beside your own, and on WordPress 7.2 they are in the Site Editor's Patterns list as well. A plugin owns those, so they're read-only until you copy one into the theme, which brings its images and every pattern it's built from, and from then on it's yours to edit.
+
+**Templates, styles and fonts go to the theme too.** With Save to the theme on, a Site Editor save writes templates and template parts into the theme's files, and Global Styles into theme.json or the style variation in use, rather than keeping a copy in the database. The patterns a template places stay references to their files, a picture placed straight into a template moves into the theme as a pattern of its own, and a Font Library font the styles use moves into the theme with its files. If a file changed since the editor opened it, the save says which one and offers Save anyway. A template customized before stays as it is until you save it or choose Save to theme. It's on by default on a local, development or staging site, and off on a live site and on a multisite network; Save to the theme, under Configuration in the editor's Pattern Builder sidebar, turns it on or off.
 
 **Shipping the theme.** A production site that only needs to render synced theme patterns can run Synced Patterns for Themes, the free runtime, instead of this plugin. When the theme is updated, only the theme's changes arrive, and the site uses the patterns without being able to change them.
 
@@ -58,7 +62,7 @@ The source is on GitHub, with build instructions in its readme: https://github.c
 
 Everything local works without an account and without sending anything anywhere. The services below are involved only when you choose to use them.
 
-**patternbuilderwp.com:** the cloud library and its directory of curated collections, and the account behind them. When you sign in or create an account from Appearance > Pattern Builder, your email and password are relayed once, server-side, to patternbuilderwp.com; only the returned access token is stored, on this site, for your WordPress user. Browsing the Uploaded and Directory tabs, managing your collections, uploading patterns and installing patterns or whole collections, starting a password reset, and confirming a purchase all talk to patternbuilderwp.com through this site. Pattern Builder is the only way to install anything from patternbuilderwp.com: the website shows collections and sends people here. Anonymous usage reporting, if you allow it, goes there too (see below). Terms: https://patternbuilderwp.com/terms/ and privacy: https://patternbuilderwp.com/privacy/
+**patternbuilderwp.com:** the cloud library and its directory of curated collections, and the account behind them. When you sign in or create an account from Appearance > Pattern Builder, your email and password are relayed once, server-side, to patternbuilderwp.com; only the returned access token is stored, on this site, for your WordPress user. Browsing the My collections and Directory tabs, managing your collections, uploading patterns and installing patterns or whole collections, starting a password reset, and confirming a purchase all talk to patternbuilderwp.com through this site. Pattern Builder is the only way to install anything from patternbuilderwp.com: the website shows collections and sends people here. Anonymous usage reporting, if you allow it, goes there too (see below). Terms: https://patternbuilderwp.com/terms/ and privacy: https://patternbuilderwp.com/privacy/
 
 **Freemius:** the checkout for Pattern Builder Pro. Choosing Go Pro loads Freemius's checkout script (https://checkout.freemius.com/js/v1/) on the Pattern Builder screen and opens their checkout; nothing from Freemius loads anywhere else or before that click. Terms: https://freemius.com/terms/ and privacy: https://freemius.com/privacy/
 
@@ -89,6 +93,10 @@ Yes, with any theme that supports the block editor. It does the most for block t
 = Can I manage existing theme patterns? =
 
 Yes. Theme patterns (the PHP files in your theme's patterns directory) and user patterns (stored in the database) are managed in one interface. The patterns your plugins register are browsable alongside them; a plugin owns those, so they're read-only until you copy one.
+
+= Will Save change my theme's files on a live site? =
+
+Only the files you edit as theme patterns, which are files wherever Pattern Builder runs. Saving templates, template parts, styles and fonts into the theme is on by default only where WordPress's environment type is local, development or staging, and off on a multisite network; elsewhere the Site Editor keeps those changes in the database, as WordPress does, until you turn Save to the theme on. Where the host doesn't allow file changes, or the web server can't write the theme, every save to the theme is refused with that reason before anything is written.
 
 = Does it work with Advanced Custom Fields? =
 
@@ -121,6 +129,8 @@ Yes. Anything registered as post meta with show_in_rest is offered automatically
 * Delete names the pages and theme files that use a pattern before it removes it, Duplicate of a theme pattern makes another theme pattern, and Rename changes the title and nothing else
 * On a host that does not allow file changes, or a theme the web server cannot write, Pattern Builder says so before you start, and every save to the theme is refused with that reason rather than half done, and templates, template parts and styles saved in the Site Editor stay on the site unless you turn Save to the theme on. Under a child theme the parent's files are never changed: editing one of its patterns writes a copy into the child
 * Four new agent tools, 37 in all: read the blocks of a page, make a theme pattern from some of them, duplicate a pattern and delete one. Agent tools need WordPress 6.9 or later, whose Abilities API they register with
+* Fixed: a user pattern created or updated by an agent, or uploaded with its markup, lost every backslash in its block settings, which garbled characters such as & and quotes stored there. The same loss is fixed in the 1.x migration's rewrite of post content, in the title and description of a cloud pattern installed as a user pattern, and in an image's alt text
+* Fixed: opening a theme pattern in the editor no longer asks for an autosave a file can't have, which logged an error in the browser console
 
 = 2.3.4 =
 * Converting a pattern between theme and user updates everything that uses it: pages, posts, other patterns, Site Editor customizations and the theme's own files point at the converted pattern and keep the content they fill in
