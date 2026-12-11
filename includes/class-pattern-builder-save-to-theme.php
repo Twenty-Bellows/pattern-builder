@@ -3910,18 +3910,6 @@ class Pattern_Builder_Save_To_Theme {
 				&& ( empty( $was['attrs']['ref'] ) ? self::default_navigation() : (int) $was['attrs']['ref'] ) === $ref
 				&& self::menu_is_untouched( $ref );
 
-			if ( $bare ) {
-				$block['pbNotes'] = array(
-					sprintf(
-						/* translators: %s: a menu's title, in quotes. */
-						__( 'A Navigation block names no menu in the theme and was left that way. It shows %s on this site, and on another site that site’s own menu.', 'pattern-builder' ),
-						$name
-					),
-				);
-				$blocks[ $index ] = $block;
-				continue;
-			}
-
 			$notes = array();
 			$menu  = self::menu_blocks( $ref, $notes );
 			if ( null === $menu ) {
@@ -3938,14 +3926,6 @@ class Pattern_Builder_Save_To_Theme {
 					)
 				);
 			} else {
-				array_unshift(
-					$notes,
-					sprintf(
-						/* translators: %s: a menu's title, in quotes. */
-						__( 'The menu %s was written into its Navigation block, so the theme carries its links.', 'pattern-builder' ),
-						$name
-					)
-				);
 				$block['innerBlocks']  = $menu;
 				$block['innerContent'] = array( "\n" );
 				foreach ( array_keys( $menu ) as $at ) {
@@ -3963,15 +3943,7 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
-	 * Whether a menu is as it was when the editor read the template: nobody built it or
-	 * changed it in the session that is saving. The menu WordPress makes for a site that
-	 * has none, a list of its pages, is nobody's work whenever it was made.
-	 *
-	 * A menu the editor says it saved in this session was changed, whatever the times say,
-	 * and the menu it says WordPress handed it for blocks that name none is not, whenever
-	 * WordPress made it.
-	 * When the editor did not say when it read the template, nothing is known, and the
-	 * answer is no.
+	 * Determines whether a menu is as it was when the editor read the template
 	 *
 	 * @param int $id A `wp_navigation` post's ID.
 	 * @return bool
@@ -3999,9 +3971,7 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
-	 * A menu as the blocks a theme file can hold: without the rows its links named, with
-	 * its links to this site as paths, and without the links that lead to a file of this
-	 * site, which no theme file can reach.
+	 * A menu as the blocks a theme file can hold
 	 *
 	 * @param int      $id    A `wp_navigation` post's ID.
 	 * @param string[] $notes Collects what a person should know.
@@ -4041,8 +4011,7 @@ class Pattern_Builder_Save_To_Theme {
 	}
 
 	/**
-	 * A menu's blocks with each link to this site as a path, and without each block that
-	 * names a file of this site. The rest of the menu stays.
+	 * A menu's blocks with each link to this site as a path.
 	 *
 	 * @param array[]  $blocks Parsed blocks.
 	 * @param string   $title  The menu's title, in quotes.
@@ -4132,12 +4101,6 @@ class Pattern_Builder_Save_To_Theme {
 
 	/**
 	 * One list of blocks, and every list below it, with each link to this site made a path.
-	 *
-	 * Only an address that is an address is touched: the whole of a block attribute that
-	 * holds one, or an HTML attribute that does. Words someone wrote are theirs, whatever
-	 * they spell. A block that holds a file of the media library or the theme's folder is
-	 * either marked `pbMedia`, for the caller to make a pattern of, or reported; a file
-	 * anywhere else on the site is reported.
 	 *
 	 * @param array[]  $blocks   Parsed blocks.
 	 * @param string[] $problems Collects what cannot be written.
