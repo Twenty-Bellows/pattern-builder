@@ -3910,6 +3910,12 @@ class Pattern_Builder_Save_To_Theme {
 				&& ( empty( $was['attrs']['ref'] ) ? self::default_navigation() : (int) $was['attrs']['ref'] ) === $ref
 				&& self::menu_is_untouched( $ref );
 
+			// A block that named no menu, showing a menu nobody changed, goes back bare: writing
+			// the menu in would put this site's links into the theme.
+			if ( $bare ) {
+				continue;
+			}
+
 			$notes = array();
 			$menu  = self::menu_blocks( $ref, $notes );
 			if ( null === $menu ) {
